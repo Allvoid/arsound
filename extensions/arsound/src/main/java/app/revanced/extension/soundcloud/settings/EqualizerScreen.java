@@ -43,9 +43,6 @@ final class EqualizerScreen extends SectionScreen {
     /** A preamp step: half a decibel. */
     private static final int PREAMP_STEP = 50;
 
-    /** The bands and presets of the phone do not change while the app runs, so they are read once. */
-    private static volatile AudioEqualizer.Info equalizerInfo;
-
     @Override
     String iconKey() {
         return "eq";
@@ -82,20 +79,9 @@ final class EqualizerScreen extends SectionScreen {
         list.addView(ui.createSubHeading(text("Громкость", "Volume")));
         addPreampRow(list);
 
-        AudioEqualizer.Info known = equalizerInfo;
-        if (known != null) {
-            showEqualizerPanel(known, options);
-            return;
-        }
-        // Reading the effect is a series of calls to the audio service, so the screen opens first.
-        Utils.runOnBackgroundThread(() -> {
-            AudioEqualizer.Info info = AudioEqualizer.readInfo();
-            if (isComplete(info)) equalizerInfo = info;
-            Utils.runOnMainThread(() -> {
-                if (activity.isFinishing() || activity.isDestroyed()) return;
-                showEqualizerPanel(info, options);
-            });
-        });
+        // The bands are Arsound's own, and the extended mode moves them, so they are read here and not kept: it is
+        // arithmetic now (the phone's equalizer is not asked), and a kept copy would show the old frequencies (#116).
+        showEqualizerPanel(AudioEqualizer.readInfo(), options);
     }
 
     private static String preampText(int millibels) {
@@ -132,13 +118,6 @@ final class EqualizerScreen extends SectionScreen {
         list.addView(row);
     }
 
-    /** Whether the read got every preset; a failed read is not kept, the next visit tries again. */
-    private static boolean isComplete(AudioEqualizer.Info info) {
-        if (info.centerFrequenciesHz.length == 0 || info.maxLevel <= info.minLevel) return false;
-        if (info.presets.length != info.presetLevels.length) return false;
-        for (short[] levels : info.presetLevels) if (levels == null) return false;
-        return true;
-    }
 
     private void showEqualizerPanel(AudioEqualizer.Info info, LinearLayout options) {
         if (info.centerFrequenciesHz.length == 0) {

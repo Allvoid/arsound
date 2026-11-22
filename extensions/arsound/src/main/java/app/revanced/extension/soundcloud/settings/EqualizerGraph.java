@@ -64,13 +64,7 @@ final class EqualizerGraph extends View {
         shown = new float[centerFrequenciesHz.length];
         labels = new String[centerFrequenciesHz.length];
         boolean russian = Lang.russian();
-        for (int i = 0; i < labels.length; i++) {
-            int hz = centerFrequenciesHz[i];
-            labels[i] = hz >= 1000
-                    ? (hz % 1000 == 0 || hz >= 10000 ? String.valueOf(Math.round(hz / 1000f)) : String.format(Locale.US, "%.1f", hz / 1000f))
-                    + (russian ? " кГц" : " kHz")
-                    : hz + (russian ? " Гц" : " Hz");
-        }
+        for (int i = 0; i < labels.length; i++) labels[i] = labelOf(centerFrequenciesHz[i], russian);
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeWidth(2.5f * density);
         line.setStrokeCap(Paint.Cap.ROUND);
@@ -85,9 +79,27 @@ final class EqualizerGraph extends View {
         setContentDescription(russian ? "Кривая эквалайзера" : "Equalizer curve");
     }
 
-    void setListener(Listener listener) {
-        this.listener = listener;
+    /**
+     * The bands moved on the frequency scale (the extended equalizer, #116): the points keep their places and the curve
+     * its shape, and only the names under the points change.
+     */
+    void setFrequencies(int[] centerFrequenciesHz) {
+        if (centerFrequenciesHz.length != labels.length) return;
+        boolean russian = Lang.russian();
+        for (int i = 0; i < labels.length; i++) labels[i] = labelOf(centerFrequenciesHz[i], russian);
+        invalidate();
     }
+
+    /** The name under a point: "31 Гц", "1 кГц". */
+    private static String labelOf(int hz, boolean russian) {
+        return hz >= 1000
+                ? (hz % 1000 == 0 || hz >= 10000 ? String.valueOf(Math.round(hz / 1000f))
+                : String.format(Locale.US, "%.1f", hz / 1000f)) + (russian ? " кГц" : " kHz")
+                : hz + (russian ? " Гц" : " Hz");
+    }
+
+    void setListener(Listener listener) {
+        this.listener = listener;    }
 
     /** Shows levels in millibels, sliding from the old curve unless told otherwise. */
     void setLevels(short[] levels, boolean animate) {

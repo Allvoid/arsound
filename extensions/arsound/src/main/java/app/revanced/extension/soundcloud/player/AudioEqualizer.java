@@ -32,7 +32,97 @@ public final class AudioEqualizer {
     /** The range of a band, in millibels. */
     public static final short BAND_MIN = -1200, BAND_MAX = 1200;
 
+    /** Whether the extended mode is on: the bands at their own places and widths, and a low shelf of the user's own. */
+    public static final String ADVANCED = "equalizer_advanced";
+    /** The bands of the extended mode: "31.25:1;62.5:1;..." (hertz and octaves), see {@link BandShape}. */
+    public static final String BAND_SHAPE = "equalizer_band_shape";
+    /** The low shelf of the extended mode: "110:0" (its corner in hertz and its gain in millibels). */
+    public static final String SHELF = "equalizer_shelf";
+
+    /** The range of the extended mode's own controls, as {@link BandShape} keeps them; the settings screen's sliders use them. */
+    public static final int BAND_MIN_HZ = 20, BAND_MAX_HZ = 16_000;
+    public static final double BAND_MIN_WIDTH = 0.3, BAND_MAX_WIDTH = 3.0;
+    public static final int SHELF_MIN_HZ = 40, SHELF_MAX_HZ = 400, SHELF_MIN_MB = -1200, SHELF_MAX_MB = 1200;
+
     private AudioEqualizer() {
+    }
+
+    /** Whether the extended mode is on (support ticket #116). */
+    public static boolean isAdvanced() {
+        return Settings.getBoolean(ADVANCED, false);
+    }
+
+    /** Turns the extended mode on or off; the sound that plays follows at once. */
+    public static void setAdvanced(boolean advanced) {
+        Settings.putBoolean(ADVANCED, advanced);
+        SoftEqualizer.publish();
+    }
+
+    /**
+     * The bands of the extended mode, or the classic octaves while it is off. The settings screen draws its curve on
+     * these, so the presets land on the user's own bands.
+     */
+    static BandShape shape() {
+        return isAdvanced() ? storedShape() : BandShape.classic();
+    }
+
+    /** The bands as they were saved, whether the extended mode is on or not. */
+    private static BandShape storedShape() {
+        return BandShape.parse(Settings.getString(BAND_SHAPE, ""), Settings.getString(SHELF, ""),
+                EffectParams.BANDS);
+    }
+
+    /** Moves one band of the extended mode on the scale, or makes it wider or narrower. */
+    public static void setBand(int band, double frequencyHz, double widthOctaves) {
+        saveShape(storedShape().withBand(band, frequencyHz, widthOctaves));
+    }
+
+    /** The low shelf of the extended mode: where it turns and how much it lifts or cuts. */
+    public static void setShelf(double cornerHz, int millibels) {
+        saveShape(storedShape().withShelf(cornerHz, millibels));
+    }
+
+    /** The bands back to the classic octaves at one octave wide, the shelf off; the band levels stay as they are. */
+    public static void resetShape() {
+        saveShape(BandShape.classic());
+    }
+
+    private static void saveShape(BandShape shape) {
+        Settings.putString(BAND_SHAPE, shape.formatBands());
+        Settings.putString(SHELF, shape.formatShelf());
+        SoftEqualizer.publish();
+    }
+
+    /** The centre of each band in hertz, as the extended mode has them (the classic octaves while it is off). */
+    public static int[] bandFrequenciesHz() {
+        return shape().centerFrequenciesHz();
+    }
+
+    /** The width of a band in octaves. */
+    public static double bandWidthOctaves(int band) {
+        BandShape shape = shape();
+        return band >= 0 && band < shape.width.length ? shape.width[band] : 1.0;
+    }
+
+    /** The centre of one band in hertz, exactly as the extended mode keeps it. */
+    public static double bandHz(int band) {
+        BandShape shape = shape();
+        return band >= 0 && band < shape.hz.length ? shape.hz[band] : 1000;
+    }
+
+    /** Where the low shelf of the extended mode turns, in hertz. */
+    public static double shelfHz() {
+        return shape().shelfHz;
+    }
+
+    /** The gain of that shelf in millibels; 0 for none. */
+    public static int shelfMillibels() {
+        return shape().shelfMb;
+    }
+
+    /** Whether the bands are the classic octaves with no shelf: nothing of the extended mode is set. */
+    public static boolean shapeIsClassic() {
+        return shape().isClassic();
     }
 
     public static boolean isEnabled() {
@@ -80,7 +170,10 @@ public final class AudioEqualizer {
         String urn = SlowedPlayback.currentUrn();
         VersionStrength bass = urn == null ? TrackVersions.bass() : TrackSpeeds.bassOf(urn);
         VersionStrength reverb = urn == null ? TrackVersions.reverb() : TrackSpeeds.reverbOf(urn);
-        return new EffectParams(bands, preamp() / 100f, bass.bassShelfDb(), reverb.ordinal());
+        // The extended equalizer's own places, widths and shelf; the plain mode keeps the classic octaves (#116).
+        BandShape shape = shape();
+        return new EffectParams(bands, preamp() / 100f, bass.bassShelfDb(), reverb.ordinal(),
+                shape.hz, shape.width, shape.shelfHz, shape.shelfMb / 100f);
     }
 
     /**
@@ -254,11 +347,10 @@ public final class AudioEqualizer {
         public short[][] presetLevels = new short[0][];
     }
 
-    /** The bands of the equalizer: the same on every phone. */
+    /** The bands of the equalizer: the same on every phone; the extended mode moves them (#116). */
     public static Info readInfo() {
         Info info = new Info();
-        info.centerFrequenciesHz = new int[EffectParams.BANDS];
-        for (int i = 0; i < EffectParams.BANDS; i++) info.centerFrequenciesHz[i] = (int) Math.round(EffectParams.BAND_HZ[i]);
+        info.centerFrequenciesHz = shape().centerFrequenciesHz();
         info.minLevel = BAND_MIN;
         info.maxLevel = BAND_MAX;
         return info;

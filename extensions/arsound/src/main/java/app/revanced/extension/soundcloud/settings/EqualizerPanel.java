@@ -15,9 +15,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.List;
+import java.util.Locale;
 
 import app.revanced.extension.soundcloud.player.AudioEqualizer;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
+import app.revanced.extension.soundcloud.shared.Lang;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme;
 
 /** A drop-down of presets over a curve of the bands that can be dragged; the user's own presets in the same list. */
@@ -102,6 +104,7 @@ final class EqualizerPanel {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         graphParams.leftMargin = graphParams.rightMargin = ui.dimen("spacing_m");
         options.addView(graph, graphParams);
+        addAdvanced(options);
         TextView hint = ui.createText("Body.Secondary", text(
                 "Тяните точки вверх и вниз, чтобы подстроить звук. Свою настройку можно сохранить под своим именем — "
                         + "она появится в списке пресетов; удерживайте её там, чтобы переименовать или удалить.",
@@ -129,9 +132,229 @@ final class EqualizerPanel {
         showHeader();
     }
 
+    // region The extended equalizer (support ticket #116)
+
+    /** The rows of the extended mode; empty while it is off. */
+    private LinearLayout advancedRows;
+    /** The frequency sliders: one step per part of the scale between 20 Hz and 16 kHz. */
+    private static final int FREQUENCY_STEPS = 240;
+    /** The shelf's corner: the same, between 40 and 400 Hz. */
+    private static final int SHELF_STEPS = 90;
+    /** The width: tenths of an octave from 0.3 to 3.0. */
+    private static final int WIDTH_STEPS = 27;
+    /** The shelf's gain: half-decibels from -12 to +12 dB. */
+    private static final int SHELF_GAIN_STEPS = 48;
+
+    /**
+     * The switch of the extended mode and the rows under it: the bands at their own places and widths, and the low
+     * shelf. The classic graphic equalizer stays as it was, and every preset lands on the bands as they are now.
+     */
+    private void addAdvanced(LinearLayout options) {
+        advancedRows = ui.createColumn();
+        ToggleRow toggle = ui.createToggleRow(
+                text("Расширенный режим", "Extended mode"),
+                text("Частота и ширина каждой полосы и низкая полка: точнее обычного эквалайзера. Пресеты ложатся "
+                                + "на ваши полосы.",
+                        "The frequency and width of each band and a low shelf: finer than the plain equalizer. "
+                                + "Presets land on your bands."),
+                AudioEqualizer.isAdvanced(),
+                (button, checked) -> {
+                    AudioEqualizer.setAdvanced(checked);
+                    afterShapeChanged();
+                });
+        toggle.icon("eq").brief(text("Частота и ширина полос, низкая полка.",
+                "The frequency and width of the bands, a low shelf."));
+        options.addView(toggle);
+        options.addView(advancedRows);
+        fillAdvanced();
+    }
+
+    /** The rows of the extended mode: a band each, the low shelf, and the way back to the classic bands. */
+    private void fillAdvanced() {
+        advancedRows.removeAllViews();
+        if (!AudioEqualizer.isAdvanced()) {
+            advancedRows.setVisibility(View.GONE);
+            return;
+        }
+        advancedRows.setVisibility(View.VISIBLE);
+        int[] hz = AudioEqualizer.bandFrequenciesHz();
+        for (int i = 0; i < hz.length; i++) {
+            final int band = i;
+            advancedRows.addView(ui.createActionRow(
+                    text("Полоса ", "Band ") + (i + 1) + " · " + frequency(hz[i]),
+                    text("Ширина ", "Width ") + width(AudioEqualizer.bandWidthOctaves(i)),
+                    v -> editBand(band)));
+        }
+        advancedRows.addView(ui.createActionRow(
+                text("Низкая полка", "Low shelf"),
+                AudioEqualizer.shelfMillibels() == 0
+                        ? text("Выключена", "Off")
+                        : frequency((int) Math.round(AudioEqualizer.shelfHz())) + ", "
+                        + decibels(AudioEqualizer.shelfMillibels()),
+                v -> editShelf()));
+        if (!AudioEqualizer.shapeIsClassic()) {
+            advancedRows.addView(ui.createActionRow(
+                    text("Как у обычного эквалайзера", "Back to the plain equalizer"),
+                    text("Полосы вернутся на классические частоты, полка выключится",
+                            "The bands go back to the classic frequencies, the shelf turns off"),
+                    v -> {
+                        AudioEqualizer.resetShape();
+                        afterShapeChanged();
+                    }));
+        }
+    }
+
+    /** A band moved, the shelf changed or the mode turned: the curve, the preset mapping and the rows follow. */
+    private void afterShapeChanged() {
+        info.centerFrequenciesHz = AudioEqualizer.bandFrequenciesHz();
+        graph.setFrequencies(info.centerFrequenciesHz);
+        fillAdvanced();
+    }
+
+    /** One band: where it sits and how wide it is. Cancel puts both back. */
+    private void editBand(int band) {
+        final double wasHz = AudioEqualizer.bandHz(band);
+        final double wasWidth = AudioEqualizer.bandWidthOctaves(band);
+        final double[] now = {wasHz, wasWidth};
+        LinearLayout box = dialogColumn();
+        box.addView(ui.createSliderRow(text("Частота", "Frequency"), "",
+                FREQUENCY_STEPS, frequencyProgress(wasHz),
+                progress -> frequency((int) Math.round(bandFrequency(progress))),
+                progress -> {
+                    now[0] = bandFrequency(progress);
+                    AudioEqualizer.setBand(band, now[0], now[1]);
+                }, null, null));
+        box.addView(ui.createSliderRow(text("Ширина", "Width"), "",
+                WIDTH_STEPS, widthProgress(wasWidth),
+                progress -> width(bandWidth(progress)),
+                progress -> {
+                    now[1] = bandWidth(progress);
+                    AudioEqualizer.setBand(band, now[0], now[1]);
+                }, null, null));
+        new ArsoundDialog(activity)
+                .setTitle(text("Полоса ", "Band ") + (band + 1))
+                .setView(box)
+                .setPositiveButton(text("Готово", "Done"), (dialog, which) -> afterShapeChanged())
+                .setNegativeButton(text("Отмена", "Cancel"), (dialog, which) -> {
+                    AudioEqualizer.setBand(band, wasHz, wasWidth);
+                    afterShapeChanged();
+                })
+                .show();
+    }
+
+    /** The low shelf: where it turns and how much it lifts or cuts. Cancel puts both back. */
+    private void editShelf() {
+        final double wasHz = AudioEqualizer.shelfHz();
+        final int wasGain = AudioEqualizer.shelfMillibels();
+        final double[] now = {wasHz, wasGain};
+        LinearLayout box = dialogColumn();
+        box.addView(ui.createSliderRow(text("Частота полки", "Shelf corner"), "",
+                SHELF_STEPS, shelfProgress(wasHz),
+                progress -> frequency((int) Math.round(shelfFrequency(progress))),
+                progress -> {
+                    now[0] = shelfFrequency(progress);
+                    AudioEqualizer.setShelf(now[0], (int) now[1]);
+                }, null, null));
+        box.addView(ui.createSliderRow(text("Усиление", "Gain"), "",
+                SHELF_GAIN_STEPS, shelfGainProgress(wasGain),
+                progress -> decibels(shelfGain(progress)),
+                progress -> {
+                    now[1] = shelfGain(progress);
+                    AudioEqualizer.setShelf(now[0], (int) now[1]);
+                }, null, null));
+        new ArsoundDialog(activity)
+                .setTitle(text("Низкая полка", "Low shelf"))
+                .setView(box)
+                .setPositiveButton(text("Готово", "Done"), (dialog, which) -> afterShapeChanged())
+                .setNegativeButton(text("Отмена", "Cancel"), (dialog, which) -> {
+                    AudioEqualizer.setShelf(wasHz, wasGain);
+                    afterShapeChanged();
+                })
+                .show();
+    }
+
+    /** A column for a dialog's contents, with the sides of a settings row. */
+    private LinearLayout dialogColumn() {
+        LinearLayout box = ui.createColumn();
+        int side = ui.dimen("spacing_m");
+        box.setPadding(side, ui.dp(4), side, 0);
+        return box;
+    }
+
+    /** Hertz on the sliders' scale: the same share of the octaves between the lowest and the highest. */
+    static double bandFrequency(int progress) {
+        return onScale(progress, FREQUENCY_STEPS, AudioEqualizer.BAND_MIN_HZ, AudioEqualizer.BAND_MAX_HZ);
+    }
+
+    static int frequencyProgress(double hz) {
+        return onScaleProgress(hz, FREQUENCY_STEPS, AudioEqualizer.BAND_MIN_HZ, AudioEqualizer.BAND_MAX_HZ);
+    }
+
+    static double shelfFrequency(int progress) {
+        return onScale(progress, SHELF_STEPS, AudioEqualizer.SHELF_MIN_HZ, AudioEqualizer.SHELF_MAX_HZ);
+    }
+
+    static int shelfProgress(double hz) {
+        return onScaleProgress(hz, SHELF_STEPS, AudioEqualizer.SHELF_MIN_HZ, AudioEqualizer.SHELF_MAX_HZ);
+    }
+
+    /** The width in octaves at a step of the slider: tenths, from 0.3 to 3.0. */
+    static double bandWidth(int progress) {
+        return AudioEqualizer.BAND_MIN_WIDTH + 0.1 * Math.max(0, Math.min(WIDTH_STEPS, progress));
+    }
+
+    static int widthProgress(double width) {
+        return (int) Math.round((Math.max(AudioEqualizer.BAND_MIN_WIDTH,
+                Math.min(AudioEqualizer.BAND_MAX_WIDTH, width)) - AudioEqualizer.BAND_MIN_WIDTH) / 0.1);
+    }
+
+    /** The shelf's gain in millibels at a step: half-decibels from -12 to +12 dB. */
+    static int shelfGain(int progress) {
+        return AudioEqualizer.SHELF_MIN_MB + 50 * Math.max(0, Math.min(SHELF_GAIN_STEPS, progress));
+    }
+
+    static int shelfGainProgress(int millibels) {
+        return (int) Math.round((Math.max(AudioEqualizer.SHELF_MIN_MB,
+                Math.min(AudioEqualizer.SHELF_MAX_MB, millibels)) - AudioEqualizer.SHELF_MIN_MB) / 50.0);
+    }
+
+    /** The frequency at a step of a slider that runs over the octaves between two hertz. */
+    private static double onScale(int progress, int steps, double low, double high) {
+        int step = Math.max(0, Math.min(steps, progress));
+        return low * Math.pow(high / low, step / (double) steps);
+    }
+
+    private static int onScaleProgress(double hz, int steps, double low, double high) {
+        double value = Math.max(low, Math.min(high, hz));
+        return (int) Math.round(steps * Math.log(value / low) / Math.log(high / low));
+    }
+
+    /** A frequency as the settings screen writes them: "250 Гц", "1 кГц", "16 кГц". */
+    private static String frequency(int hz) {
+        boolean russian = Lang.russian();
+        if (hz < 1000) return hz + (russian ? " Гц" : " Hz");
+        String khz = hz % 1000 == 0 || hz >= 10_000
+                ? String.valueOf(Math.round(hz / 1000f))
+                : String.format(Locale.US, "%.1f", hz / 1000f);
+        return khz + (russian ? " кГц" : " kHz");
+    }
+
+    /** A width in octaves: "1.0 окт.". */
+    private static String width(double octaves) {
+        return String.format(Locale.US, "%.1f", octaves) + text(" окт.", " oct.");
+    }
+
+    /** A gain: "+3.0 дБ". */
+    private static String decibels(int millibels) {
+        String value = String.format(Locale.US, "%+.1f", millibels / 100f);
+        return (millibels == 0 ? "0" : value.replace('.', Lang.russian() ? ',' : '.'))
+                + text(" дБ", " dB");
+    }
+
+    // endregion
+
     /** Name, note and curve of what is chosen now, in the closed drop-down. */
-    private void showHeader() {
-        EqualizerChoice choice = choice();
+    private void showHeader() {        EqualizerChoice choice = choice();
         String title, note;
         short[] shape = levels;
         AudioEqualizer.Preset preset = choice.isBuiltIn() ? AudioEqualizer.preset(choice.value()) : null;

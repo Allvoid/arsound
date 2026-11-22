@@ -36,13 +36,16 @@ public final class SoftEffects {
      * makes a step of 0.2 percent at most, which no one hears.
      */
     private static final double LIMITER_RELEASED = 0.998;
-    /** Width of a band in octaves. */
+    /** Width of a band in octaves, where the extended equalizer of the settings does not say another (#116). */
     private static final double BAND_OCTAVES = 1.0;
     private static final float[] REVERB_FEEDBACK = {0f, 0.78f, 0.85f, 0.91f};
     private static final float[] REVERB_WET = {0f, 0.25f, 0.4f, 0.55f};
-    /** The place of the bass shelf among the filters; the ten bands follow it. */
+    /** The place of the bass shelf of a track's version among the filters. */
     private static final int BASS = 0;
-    private static final int FILTERS = EffectParams.BANDS + 1;
+    /** The place of the user's own low shelf (the extended equalizer); the ten bands follow it. */
+    private static final int EQ_SHELF = 1;
+    private static final int BAND0 = 2;
+    private static final int FILTERS = EffectParams.BANDS + BAND0;
 
     private volatile EffectParams params = EffectParams.NONE;
     private EffectParams applied;
@@ -125,19 +128,25 @@ public final class SoftEffects {
         int frames = before == null ? 0 : glideFrames;
         applied = now;
         if (before == null || before.bassDb != now.bassDb) retune(BASS, now.bassDb, frames);
+        if (before == null || before.shelfDb != now.shelfDb || before.shelfHz != now.shelfHz) {
+            retune(EQ_SHELF, now.shelfDb, frames);
+        }
         for (int i = 0; i < EffectParams.BANDS; i++) {
-            if (before == null || before.bandDb[i] != now.bandDb[i]) retune(BASS + 1 + i, now.bandDb[i], frames);
+            // A band that moved on the scale or changed its width is designed anew; its gain may stay as it was.
+            boolean moved = before != null && (before.hz(i) != now.hz(i) || before.width(i) != now.width(i));
+            if (before == null || before.bandDb[i] != now.bandDb[i] || moved) retune(BAND0 + i, now.bandDb[i], frames);
         }
         if (before == null || before.preampDb != now.preampDb) preamp.glideTo(Math.pow(10, now.preampDb / 20.0), frames);
         if (before == null || before.reverb != now.reverb) retuneReverb(now.reverb, frames);
         if (frames > 0) gliding = true;
     }
 
-    /** Works out the filter of an index (the bass shelf or a band) for a gain in decibels, inside {@code into}. */
+    /** Works out the filter of an index (a shelf or a band) for a gain in decibels, inside {@code into}. */
     private boolean design(Biquad into, int index, float db) {
-        return index == BASS
-                ? into.lowShelf(EffectParams.BASS_CORNER_HZ, db, sampleRate)
-                : into.peaking(EffectParams.BAND_HZ[index - BASS - 1], db, BAND_OCTAVES, sampleRate);
+        if (index == BASS) return into.lowShelf(EffectParams.BASS_CORNER_HZ, db, sampleRate);
+        if (index == EQ_SHELF) return into.lowShelf(applied.shelfHz, db, sampleRate);
+        int band = index - BAND0;
+        return into.peaking(applied.hz(band), db, applied.width(band), sampleRate);
     }
 
     /**
