@@ -29,6 +29,8 @@ final class AiPanel extends LinearLayout {
     private final TextView pill;
     /** A second button under the first, for pasting the words by hand; empty while nothing is offered. */
     private final TextView pasteButton;
+    /** A third button under it, for the words from a file (a Lyricsfile of LRCLIB with its own times). */
+    private final TextView fileButton;
     private final TextView suggestion;
 
     AiPanel(Context context, int accent) {
@@ -83,6 +85,23 @@ final class AiPanel extends LinearLayout {
         pasteParams.topMargin = Math.round(dp(10));
         addView(pasteButton, pasteParams);
 
+        fileButton = new TextView(context);
+        fileButton.setGravity(Gravity.CENTER);
+        fileButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        fileButton.setTextColor(0xE6FFFFFF);
+        fileButton.setMinHeight(Math.round(dp(48)));
+        fileButton.setMinWidth(Math.round(dp(160)));
+        fileButton.setPadding(Math.round(dp(24)), Math.round(dp(10)), Math.round(dp(24)), Math.round(dp(10)));
+        GradientDrawable fileShape = new GradientDrawable();
+        fileShape.setCornerRadius(dp(100));
+        fileShape.setColor(0x1FFFFFFF);
+        fileShape.setStroke(Math.round(dp(1)), 0x55FFFFFF);
+        fileButton.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), fileShape, null));
+        fileButton.setVisibility(GONE);
+        LayoutParams fileParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        fileParams.topMargin = Math.round(dp(8));
+        addView(fileButton, fileParams);
+
         suggestion = new TextView(context);
         suggestion.setGravity(Gravity.CENTER);
         suggestion.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -115,6 +134,8 @@ final class AiPanel extends LinearLayout {
         setTap(suggestion, null);
         pasteButton.setVisibility(GONE);
         setTap(pasteButton, null);
+        fileButton.setVisibility(GONE);
+        setTap(fileButton, null);
         setContentDescription(text);
     }
 
@@ -123,6 +144,13 @@ final class AiPanel extends LinearLayout {
         pasteButton.setText(label);
         pasteButton.setVisibility(VISIBLE);
         setTap(pasteButton, action);
+    }
+
+    /** Under the paste button, one more: the same words from a file; the next {@link #show} removes it. */
+    void offerFile(CharSequence label, Runnable action) {
+        fileButton.setText(label);
+        fileButton.setVisibility(VISIBLE);
+        setTap(fileButton, action);
     }
 
     /** Under the button, a line of advice that taps into a better choice; the next {@link #show} removes it. */

@@ -80,6 +80,43 @@ final class PastedLyrics {
         return pasted != null && pasted.length() > MAX_CHARS;
     }
 
+    /**
+     * Keeps words that came with their own times from a file (a Lyricsfile of LRCLIB) as the user's own text of the
+     * track: they are shown as they are, not aligned or spread. The text of the file goes into the box that edits the
+     * words, so "Edit" works on them like on a pasted text. What was pasted before stays until the file is kept: a file
+     * that cannot be read or kept leaves the old words alone.
+     *
+     * @return The words to show, or null when they could not be kept.
+     */
+    static Lyrics saveImported(TrackInfo info, String raw, Lyrics lyrics) {
+        File folder = folder();
+        return folder == null ? null : saveImported(folder, info, raw, lyrics);
+    }
+
+    /** The same into the given folder, for the tests; the player's folder is the app's files. */
+    static Lyrics saveImported(File folder, TrackInfo info, String raw, Lyrics lyrics) {
+        if (folder == null || lyrics == null || lyrics.lines.length == 0) return null;
+        // The box that edits the text holds the words as one text: a file too long for it keeps its lines instead.
+        String text = raw == null || tooLong(raw) ? join(lyrics.lines) : raw;
+        try {
+            write(folder, info.urn, text, lyrics, info.durationMs);
+        } catch (IOException | RuntimeException ex) {
+            Logger.printException(() -> "Lyrics: could not keep the imported text", ex);
+            return null;
+        }
+        return lyrics;
+    }
+
+    /** The lines as one text, an empty line as the gap it is. */
+    static String join(String[] lines) {
+        StringBuilder text = new StringBuilder();
+        for (String line : lines) {
+            if (text.length() > 0) text.append('\n');
+            text.append(line);
+        }
+        return text.toString();
+    }
+
     /** Forgets the pasted words of the track; false when the file is still there, so the words still show. */
     static boolean remove(TrackInfo info) {
         File folder = folder();

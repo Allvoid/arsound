@@ -1,6 +1,7 @@
 package app.arsound.patches.soundcloud.player
 
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
+import app.arsound.patches.soundcloud.misc.manifest.addApplicationComponent
 import app.arsound.patches.soundcloud.misc.manifest.appendElement
 import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 import app.arsound.util.ResourceGroup
@@ -48,6 +49,14 @@ private val lyricsResourcePatch = resourcePatch {
                 "uses-native-library",
                 "android:name" to "libcdsprpc.so",
                 "android:required" to "false",
+            )
+            // The invisible screen that opens the file picker for a Lyricsfile (LRCLIB's YAML with timed lines).
+            document.addApplicationComponent(
+                "activity",
+                "android:name" to "app.revanced.extension.soundcloud.lyrics.LyricsImportActivity",
+                "android:exported" to "false",
+                "android:theme" to "@android:style/Theme.Translucent.NoTitleBar",
+                "android:excludeFromRecents" to "true",
             )
         }
         copyResources(

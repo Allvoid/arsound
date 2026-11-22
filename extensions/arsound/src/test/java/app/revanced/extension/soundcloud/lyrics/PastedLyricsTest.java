@@ -3,6 +3,7 @@ package app.revanced.extension.soundcloud.lyrics;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -83,5 +84,32 @@ public class PastedLyricsTest {
         assertFalse(PastedLyrics.tooLong(atLimit));
         assertTrue(PastedLyrics.tooLong(overLimit));
         assertFalse(PastedLyrics.tooLong(null));
+    }
+
+    @Test
+    public void anImportedFileKeepsItsOwnTimesInsteadOfGuessedOnes() throws Exception {
+        File folder = temp.newFolder("imported");
+        TrackInfo track = new TrackInfo("soundcloud:tracks:7", "Song", "Artist", 90_000);
+        Lyrics fromFile = new Lyrics(new String[]{"la la la one", "la la la two"}, new long[]{12_000, 42_000},
+                Lyrics.Source.PASTED);
+        Lyrics kept = PastedLyrics.saveImported(folder, track, "from the file", fromFile);
+        assertArrayEquals(new long[]{12_000, 42_000}, kept.times);
+
+        Lyrics read = PastedLyrics.read(folder, "soundcloud:tracks:7");
+        assertArrayEquals(new long[]{12_000, 42_000}, read.times);
+        assertEquals(Lyrics.Source.PASTED, read.source);
+        assertTrue(read.isPasted());
+        assertEquals("from the file", PastedLyrics.readRaw(folder, "soundcloud:tracks:7"));
+    }
+
+    @Test
+    public void anImportedTextTooLongForTheBoxKeepsItsLines() throws Exception {
+        File folder = temp.newFolder("long-import");
+        TrackInfo track = new TrackInfo("soundcloud:tracks:8", "Song", "Artist", 90_000);
+        Lyrics lyrics = new Lyrics(new String[]{"one", "two"}, new long[]{0, 1000}, Lyrics.Source.PASTED);
+        String tooLong = new String(new char[PastedLyrics.MAX_CHARS + 1]).replace('\0', 'x');
+        assertTrue(PastedLyrics.tooLong(tooLong));
+        assertNotNull(PastedLyrics.saveImported(folder, track, tooLong, lyrics));
+        assertEquals("one\ntwo", PastedLyrics.readRaw(folder, "soundcloud:tracks:8"));
     }
 }

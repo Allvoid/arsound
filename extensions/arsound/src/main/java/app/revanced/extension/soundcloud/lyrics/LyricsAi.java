@@ -141,6 +141,68 @@ final class LyricsAi implements TranscriptionManager.Listener {
         final TrackInfo track = info;
         if (track == null) return;
         panel.offerPaste(text("Вставить текст", "Paste the lyrics"), () -> pasteDialog(track));
+        // Next to it, the same words with their own times: a Lyricsfile that LRCLIB gives for every record of its own.
+        panel.offerFile(text("Загрузить файл .yaml", "Load a .yaml file"), () -> importFile(track));
+    }
+
+    /**
+     * Opens the file picker for a Lyricsfile of this song. The words are kept on the phone only after the whole file is
+     * read and its times are found good, so the text the song has now stays if the file is not one; then the page shows
+     * them like any words of the user's own, with the times of the file rather than the aligner's.
+     */
+    void importFile(final TrackInfo track) {
+        info = track;
+        LyricsFileImport.start(panel.getContext(), track, new LyricsFileImport.Done() {
+            @Override
+            public void imported(Lyrics lyrics) {
+                LyricsRepository.rememberPasted(track, lyrics);
+                // A swipe to another song while the picker was open must not show these words on that song's page.
+                if (stillOn(track)) host.showAiWords(lyrics);
+            }
+
+            @Override
+            public void refused(LyricsFile.Failure reason) {
+                Utils.showToastLong(importFailure(reason));
+            }
+
+            @Override
+            public void cancelled() {
+                // The picker was closed with nothing picked: the page stays as it was.
+            }
+        });
+    }
+
+    /** What the page says for each way a file was not taken. */
+    private static String importFailure(LyricsFile.Failure reason) {
+        switch (reason) {
+            case EMPTY:
+                return text("Файл пустой", "The file is empty");
+            case TOO_LARGE:
+                return text("Файл больше 512 КБ: столько слов у песни не бывает",
+                        "The file is bigger than 512 KB: no song has so many words");
+            case UNSUPPORTED_VERSION:
+                return text("Файл нового формата: эта версия его не читает. Обновите Arsound.",
+                        "The file is of a newer format: this version does not read it. Update Arsound.");
+            case TOO_MANY_LINES:
+                return text("В файле больше 2000 строк", "The file has more than 2,000 lines");
+            case NO_LINES:
+                return text("В файле нет строк песни", "The file has no lines of words");
+            case BAD_TIMES:
+                return text("В файле сбиты времена строк: он не открылся",
+                        "The times of the lines in the file are broken: it was not opened");
+            case OTHER_VERSION:
+                return text("Файл от другой записи этой песни: её длина не совпадает с той, что играет",
+                        "The file is for another recording of this song: its length does not match the one playing");
+            case INSTRUMENTAL:
+                return text("В файле сказано, что у песни нет слов", "The file says the song has no words");
+            case NOT_KEPT:
+                return text("Текст прочитан, но не сохранился на телефоне",
+                        "The words were read but could not be kept on the phone");
+            case NOT_LYRICSFILE:
+            default:
+                return text("Это не файл Lyricsfile (.yaml): такой можно скачать на LRCLIB и выбрать здесь",
+                        "This is not a Lyricsfile (.yaml): one can be downloaded from LRCLIB and picked here");
+        }
     }
 
     /**
@@ -217,6 +279,20 @@ final class LyricsAi implements TranscriptionManager.Listener {
         });
         box.addView(fromClipboard);
         box.addView(input);
+        // The same place for a text that already has its times: the dialog goes away, the picker takes its place.
+        final android.app.Dialog[] open = new android.app.Dialog[1];
+        android.widget.TextView fromFile = new android.widget.TextView(context);
+        fromFile.setText(text("Загрузить файл Lyricsfile (.yaml) с готовым временем строк",
+                "Load a Lyricsfile (.yaml) whose lines are already timed"));
+        fromFile.setTextColor(app.revanced.extension.soundcloud.theme.ArsoundTheme.palette(context, "special"));
+        fromFile.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        fromFile.setPadding(0, pad / 4, 0, pad / 2);
+        fromFile.setOnClickListener(v -> {
+            hideKeyboard(input);
+            if (open[0] != null) open[0].dismiss();
+            importFile(track);
+        });
+        box.addView(fromFile, 1);
         android.app.Dialog shown = new ArsoundDialog(context)
                 .setTitle(editing ? text("Изменить текст", "Edit the lyrics") : text("Вставить текст", "Paste the lyrics"))
                 .setView(box)
@@ -228,6 +304,7 @@ final class LyricsAi implements TranscriptionManager.Listener {
                 // Back and a tap outside close the dialog too.
                 .setOnDismissListener(dialog -> hideKeyboard(input))
                 .show();
+        open[0] = shown;
         // The window shrinks above the keyboard: a long text must not push the Save button under it.
         if (shown != null && shown.getWindow() != null) {
             shown.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
