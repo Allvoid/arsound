@@ -13,6 +13,11 @@ with ReVanced or SoundCloud.
 
 > Tested on SoundCloud **2026.10.14-release**, Android 16, arm64.
 > With another SoundCloud version some features may not work.
+>
+> > A 64-bit phone is needed: SoundCloud 2026.10.14 carries libraries for arm64-v8a and x86_64 only, so on a 32-bit phone
+> (armeabi-v7a, a Qin F22 for example) the app will not start — there is nothing to build an ARMv7 version from. Android
+> 12L (API 32) is required by default; an older Android can be had with the experimental "Lower minimum Android version"
+> patch.
 
 ## Features
 

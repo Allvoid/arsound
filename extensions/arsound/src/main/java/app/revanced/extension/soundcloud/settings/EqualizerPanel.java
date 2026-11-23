@@ -16,6 +16,7 @@ import android.widget.TextView;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 import app.revanced.extension.soundcloud.player.AudioEqualizer;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
@@ -136,10 +137,10 @@ final class EqualizerPanel {
 
     /** The rows of the extended mode; empty while it is off. */
     private LinearLayout advancedRows;
-    /** The frequency sliders: one step per part of the scale between 20 Hz and 16 kHz. */
-    private static final int FREQUENCY_STEPS = 240;
+    /** The frequency sliders: fine enough that the classic 1 kHz comes back as 1 kHz, not as 987 Hz. */
+    private static final int FREQUENCY_STEPS = 4000;
     /** The shelf's corner: the same, between 40 and 400 Hz. */
-    private static final int SHELF_STEPS = 90;
+    private static final int SHELF_STEPS = 1500;
     /** The width: tenths of an octave from 0.3 to 3.0. */
     private static final int WIDTH_STEPS = 27;
     /** The shelf's gain: half-decibels from -12 to +12 dB. */
@@ -217,13 +218,21 @@ final class EqualizerPanel {
         final double wasWidth = AudioEqualizer.bandWidthOctaves(band);
         final double[] now = {wasHz, wasWidth};
         LinearLayout box = dialogColumn();
+        // A band cannot be moved over its neighbour: the slider is put back where the band really is then, so the
+        // number under it is the number that will sound.
+        final IntConsumer[] moveHz = new IntConsumer[1];
         box.addView(ui.createSliderRow(text("Частота", "Frequency"), "",
                 FREQUENCY_STEPS, frequencyProgress(wasHz),
                 progress -> frequency((int) Math.round(bandFrequency(progress))),
                 progress -> {
                     now[0] = bandFrequency(progress);
                     AudioEqualizer.setBand(band, now[0], now[1]);
-                }, null, null));
+                    double kept = AudioEqualizer.bandHz(band);
+                    if (Math.abs(kept - now[0]) > 0.5) {
+                        now[0] = kept;
+                        if (moveHz[0] != null) moveHz[0].accept(frequencyProgress(kept));
+                    }
+                }, null, moveHz));
         box.addView(ui.createSliderRow(text("Ширина", "Width"), "",
                 WIDTH_STEPS, widthProgress(wasWidth),
                 progress -> width(bandWidth(progress)),
