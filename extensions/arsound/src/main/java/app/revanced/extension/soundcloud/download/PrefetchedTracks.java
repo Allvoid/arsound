@@ -73,7 +73,8 @@ public final class PrefetchedTracks {
         File folder = folder(context);
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("No folder " + folder);
         HlsDownloader.requireFreeSpace(folder, HlsDownloader.MIN_FREE_BYTES);
-        TrackSource source = DownloadTrackPatch.resolveSource(trackId);
+        if (cancelled.getAsBoolean()) return false;
+        TrackSource source = DownloadTrackPatch.resolveAhead(trackId);
         if (cancelled.getAsBoolean()) return false;
         switch (source.status) {
             case READY:
@@ -111,6 +112,11 @@ public final class PrefetchedTracks {
                         return false;
                     }
                     output.write(buffer, 0, read);
+                }
+                if (total <= 0 || (length > 0 && total < length)) {
+                    final long got = total;
+                    Logger.printInfo(() -> "Next track " + trackId + " ended early (" + got + "/" + length + " bytes)");
+                    return false;
                 }
             } finally {
                 connection.disconnect();

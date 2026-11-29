@@ -73,11 +73,16 @@ final class MainScreen {
     /** Clears the base layers of a screen's views if the view is on a main screen. */
     void relaxIfOnMainScreen(View root) {
         if (!contains(root)) return;
+        relaxView(root);
+        // The search screen's layers hid each other with the fills taken off here.
+        SearchLayers.watch(root);
+    }
+
+    /** Clears opaque surface fills on a view tree that is already known to belong to a main screen. */
+    void relaxView(View root) {
         SurfaceColours colours = surfaces;
         if (colours == null) surfaces = colours = resolveSurfaces(root.getContext());
         ScreenBackgrounds.relax(root, colours);
-        // The search screen's layers hid each other with the fills taken off here.
-        SearchLayers.watch(root);
     }
 
     /**

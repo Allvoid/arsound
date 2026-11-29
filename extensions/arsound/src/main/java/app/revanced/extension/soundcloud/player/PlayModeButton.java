@@ -22,8 +22,8 @@ import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.recommendations.DislikeAction;
 
 /**
- * The play mode button of the media notification: in order, repeat the queue, repeat the track, shuffled.
- * Each tap moves to the next mode. SoundCloud keeps repeat and shuffle on its play queue, and its own buttons
+ * The play mode button of the media notification: in order, repeat the queue, repeat the track, shuffled, shuffled on
+ * repeat. Each tap moves to the next mode. SoundCloud keeps repeat and shuffle on its play queue, and its own buttons
  * for them are deep in the player's queue screen.
  * <p>
  * Android 13 and later draw the media notification from the media session, so the button is a custom action

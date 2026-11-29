@@ -4,6 +4,7 @@ import static app.revanced.extension.soundcloud.shared.Colors.contrast;
 import static app.revanced.extension.soundcloud.shared.Colors.withAlpha;
 import static app.revanced.extension.soundcloud.shared.Lang.text;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -29,6 +30,7 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 import app.revanced.extension.soundcloud.shared.Dimens;
+import app.revanced.extension.soundcloud.shared.Toasts;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme;
 
 /**
@@ -123,6 +125,10 @@ final class ImportedView {
         } catch (Exception ex) {
             return ImportedQuery.Item.other(urn, null);
         }
+        return fileItem(urn, file);
+    }
+
+    private static ImportedQuery.Item fileItem(Object urn, File file) {
         FileTags.Tags tags = FileTags.of(file);
         String name = file.getName();
         int dot = name.lastIndexOf('.');
@@ -132,6 +138,43 @@ final class ImportedView {
         }
         return new ImportedQuery.Item(urn, true, tags.title.isEmpty() ? base : tags.title, tags.artist, tags.album, name,
                 tags.year, tags.track, tags.bitRate, FileTags.isLossless(file), tags.durationMs);
+    }
+
+    static void showAlbums(Context context) {
+        Utils.runOnBackgroundThread(() -> {
+            List<ImportedQuery.Item> items = new ArrayList<>();
+            for (File file : LocalMusic.getFiles(context)) items.add(fileItem(file, file));
+            ImportedQuery.Shown shown = ImportedQuery.shown(items, query, losslessOnly, ImportedQuery.Sort.ALBUM);
+            List<String> labels = new ArrayList<>();
+            List<List<File>> albums = new ArrayList<>();
+            int start = 0;
+            for (ImportedQuery.AlbumGroup group : shown.groups) {
+                List<File> tracks = new ArrayList<>();
+                for (int i = start; i < start + group.count; i++) tracks.add((File) shown.urns.get(i));
+                start += group.count;
+                albums.add(tracks);
+                String label = group.album.isEmpty() ? text("Без альбома", "No album") : group.album;
+                if (!group.artist.isEmpty()) label += " · " + group.artist;
+                if (group.year > 0) label += " · " + group.year;
+                labels.add(label);
+            }
+            Utils.runOnMainThread(() -> {
+                if (context instanceof Activity &&
+                        (((Activity) context).isFinishing() || ((Activity) context).isDestroyed())) return;
+                if (labels.isEmpty()) {
+                    Toasts.showLong(context, text("Нет файлов", "No files"));
+                    return;
+                }
+                new ArsoundDialog(context)
+                        .setTitle(text("Альбомы", "Albums"))
+                        .setItems(labels.toArray(new String[0]), (dialog, which) -> Utils.runOnBackgroundThread(() -> {
+                            if (!LocalMusic.play(albums.get(which), 0, false)) {
+                                Toasts.showLongOnMainThread(context, text("Не удалось запустить альбом", "Could not play the album"));
+                            }
+                        }))
+                        .show();
+            });
+        });
     }
 
     /** The tags of new files were read: a search or order that is on is applied again with them. */

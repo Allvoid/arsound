@@ -6,6 +6,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.player.AudioEqualizer;
 import app.revanced.extension.soundcloud.player.MixWithOtherApps;
 import app.revanced.extension.soundcloud.player.NextTrackPreload;
 import app.revanced.extension.soundcloud.player.PlayerComments;
@@ -47,19 +48,21 @@ final class PlaybackScreen extends SectionScreen {
 
     @Override
     String keywords() {
-        return text("плеер музыка играть тексты песен офлайн переход затухание кроссфейд комментарии предзагрузка",
-                "player music play lyrics offline transition fade crossfade comments preload");
+        return text("плеер музыка играть тексты песен офлайн переход затухание кроссфейд комментарии предзагрузка громкость усреднённая усредненная выравнивание нормализация",
+                "player music play lyrics offline transition fade crossfade comments preload volume loudness average normalization level");
     }
 
     @Override
     String summary() {
         return text("Плавный переход: ", "Smooth transition: ") + (BoolSettings.CROSSFADE.get() ? text("вкл", "on") : text("выкл", "off"))
-                + text(" · тексты: ", " · lyrics: ") + (BoolSettings.LYRICS_ENABLED.get() ? text("вкл", "on") : text("выкл", "off"));
+                + text(" · громкость: ", " · loudness: ") + (BoolSettings.LOUDNESS_NORMALIZATION.get() ? text("авто", "auto") : text("обычн.", "normal"))
+                + text(" · текст: ", " · lyrics: ") + (BoolSettings.LYRICS_ENABLED.get() ? text("вкл", "on") : text("выкл", "off"));
     }
 
     @Override
     void fill(LinearLayout list) {
         addTransitionRows(list);
+        addLoudnessRows(list);
         addPlayerRows(list);
         new VersionRows(ui).addTo(list);
 
@@ -195,6 +198,25 @@ final class PlaybackScreen extends SectionScreen {
                             .keepOnly(context, java.util.Collections.emptyList()));
                 }).icon("offline").brief(text("Следующий трек из облака скачивается, пока играет текущий.",
                 "The next track from the cloud is fetched while the current one plays.")));
+    }
+
+    /** Smooth loudness leveling across tracks, keeping the user's phone volume as the reference. */
+    private void addLoudnessRows(LinearLayout list) {
+        list.addView(ui.createSubHeading(text("Громкость", "Volume")));
+        list.addView(ui.createToggleRow(
+                text("Усреднённая громкость", "Average volume"),
+                text("Плавно выравнивает воспринимаемую громкость разных треков относительно текущей громкости "
+                                + "телефона, чтобы тихие и громкие композиции звучали примерно на одном уровне. "
+                                + "Не сжимает динамику трека: если по задумке автора припев или дроп должен быть "
+                                + "громче куплета, он останется громче. Действует сразу, без перезапуска.",
+                        "Smoothly levels perceived loudness across tracks relative to your phone's current volume, "
+                                + "so quiet and loud songs sound roughly as loud as each other. Preserves the "
+                                + "track's own dynamics: a loud chorus or drop stays louder than a quiet verse. "
+                                + "Applies right away, without a restart."),
+                BoolSettings.LOUDNESS_NORMALIZATION,
+                (button, checked) -> AudioEqualizer.setLoudnessNormalization(checked)
+        ).icon("volume").brief(text("Плавно выравнивает громкость разных треков, сохраняя тихие и громкие моменты.",
+                "Smoothly levels track loudness while keeping quiet and loud moments.")));
     }
 
     /** What the full screen player shows besides the track. */

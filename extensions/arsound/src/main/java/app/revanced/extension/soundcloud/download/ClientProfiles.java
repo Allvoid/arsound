@@ -78,11 +78,12 @@ public final class ClientProfiles {
      *
      * @return A source that can be downloaded, or null if no client offers one.
      */
-    static TrackSource search(String trackId) {
+    static TrackSource search(String trackId) throws java.io.IOException {
         String clientId = clientId();
         if (clientId == null) return null;
 
         TrackSource found = null;
+        java.io.IOException transientError = null;
         for (String userAgent : USER_AGENTS) {
             try {
                 String body = get("https://api-v2.soundcloud.com/tracks/" + trackId + "?client_id=" + clientId,
@@ -99,10 +100,18 @@ public final class ClientProfiles {
                     return source.withTrack(track);
                 }
                 found = source;
+            } catch (RegionGuard.BlockedException ex) {
+                throw ex;
+            } catch (java.io.IOException ex) {
+                transientError = ex;
+                Logger.printInfo(() -> "Profile search failed for " + trackId + ": " + ex);
+                // A rate limit or server error is not specific to the User-Agent: stop hammering with the next one.
+                break;
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Profile search failed for " + trackId + ": " + ex);
             }
         }
+        if (found == null && transientError != null) throw transientError;
         return found;
     }
 
@@ -153,10 +162,8 @@ public final class ClientProfiles {
     private static String resolveStream(String endpoint, String clientId, String authorization, String userAgent)
             throws Exception {
         if (endpoint == null || endpoint.isEmpty()) return null;
-        String url = endpoint + (endpoint.contains("?") ? "&" : "?") + "client_id=" + clientId;
-        if (authorization != null && !authorization.isEmpty()) {
-            url += "&track_authorization=" + java.net.URLEncoder.encode(authorization, "UTF-8");
-        }
+        String url = StreamEndpoint.authorized(endpoint, authorization);
+        url += (url.contains("?") ? "&" : "?") + "client_id=" + clientId;
 
         String body = get(url, userAgent);
         if (body == null) return null;
@@ -325,9 +332,23 @@ public final class ClientProfiles {
      * @return The response body, or null if the request failed.
      */
     private static String get(String url, String userAgent, String clientId) throws Exception {
+        boolean api = url.startsWith("https://api-v2.soundcloud.com/");
+        if (api) DownloadTrackPatch.waitForApiSlot();
         HttpURLConnection connection = connect(url, userAgent);
         try {
             int code = connection.getResponseCode();
+            if (code == 429) {
+                if (api) DownloadTrackPatch.onRateLimited(4_000);
+                throw new java.io.IOException("HTTP 429");
+            }
+            if (code == 403) {
+                if (api) DownloadTrackPatch.onForbidden();
+                throw new java.io.IOException("HTTP 403");
+            }
+            if (code >= 500) {
+                throw new java.io.IOException("HTTP " + code);
+            }
+            if (api && code != HttpURLConnection.HTTP_UNAUTHORIZED) DownloadTrackPatch.onApiAnswered();
             if (code != HttpURLConnection.HTTP_OK) {
                 if (code == HttpURLConnection.HTTP_UNAUTHORIZED && clientId != null) forget(clientId);
                 return null;

@@ -92,6 +92,8 @@ public final class BoolSettings {
     public static final BoolSetting WHOLE_PLAYER_COVER = new BoolSetting(Settings.WHOLE_PLAYER_COVER, true, true);
     /** The end of a track fades out and the next one fades in. Off by default. */
     public static final BoolSetting CROSSFADE = new BoolSetting(Settings.CROSSFADE, false);
+    /** Smooth loudness normalization across tracks, preserving dynamics. Off by default. */
+    public static final BoolSetting LOUDNESS_NORMALIZATION = new BoolSetting(Settings.LOUDNESS_NORMALIZATION, false);
     /**
      * The next track starts without a gap: it is opened in a second player ahead and goes on the moment the first one
      * ends, as on Arsound Desktop; only for a track on the phone (a streamed one starts the usual way). Off by default until it is tried on a phone.

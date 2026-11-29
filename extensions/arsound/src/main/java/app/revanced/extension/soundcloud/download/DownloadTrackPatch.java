@@ -105,6 +105,7 @@ public final class DownloadTrackPatch {
      */
     public static void setOAuth(Object instance) {
         oAuth = instance;
+        OwnDownloadService.onAuthorizationAvailable();
     }
 
     /**
@@ -117,6 +118,7 @@ public final class DownloadTrackPatch {
             if (imported != null) {
                 Utils.runOnMainThread(() -> {
                     app.revanced.extension.soundcloud.local.LocalAdditions.addTrackCoverRow(dialog, imported);
+                    app.revanced.extension.soundcloud.local.TrackRename.addTrackMenuRow(dialog, trackUrn);
                     app.revanced.extension.soundcloud.player.TrackSpeedPanel.addTrackMenuRow(dialog, trackUrn);
                 });
                 return;
@@ -127,6 +129,7 @@ public final class DownloadTrackPatch {
             Utils.runOnMainThread(() -> {
                 addDownloadRow(dialog, trackId);
                 app.revanced.extension.soundcloud.local.LocalAdditions.addTrackMenuRow(dialog, trackUrn);
+                app.revanced.extension.soundcloud.local.TrackRename.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.recommendations.TrackDislikes.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.recommendations.MyWave.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.player.TrackSpeedPanel.addTrackMenuRow(dialog, trackUrn);
@@ -136,18 +139,7 @@ public final class DownloadTrackPatch {
         }
     }
 
-    /**
-     * Downloads the tracks the app fetches itself two at a time: HLS tracks, which are assembled, and single files
-     * for a folder the download manager cannot write to. The shared background pool starts a thread for every task, so a
-     * whole playlist assembled at once held every segment in memory and ran the app out of heap.
-     */
-    private static final java.util.concurrent.ExecutorService ownDownloads =
-            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
-                Thread thread = new Thread(r, "arsound-own-download");
-                thread.setDaemon(true);
-                return thread;
-            });
-
+    /** The menu's track item belongs to the thread drawing its download icon. */
     private static final ThreadLocal<Object> currentTrackItem = new ThreadLocal<>();
 
     /**
@@ -395,13 +387,15 @@ public final class DownloadTrackPatch {
     /** No request is sent before this time: the server asked for a pause, or the network gave no answer. */
     private static long holdUntil;
     private static int networkFailures;
+    /** HTTP 403 answers in a row without a normal answer: SoundCloud escalates sustained 429s to 403 on /media/. */
+    private static int consecutiveForbidden;
 
     /**
      * Spaces the requests out, so a playlist of hundreds of tracks does not hit the server all at once. A pause the
      * server or the network forced holds every thread: one waiting while the three others keep sending only brought
      * more refusals, and a flood of new connections is what a VPN's resolver stops answering.
      */
-    private static void waitForApiSlot() throws InterruptedException {
+    static void waitForApiSlot() throws InterruptedException {
         long wait;
         synchronized (DownloadTrackPatch.class) {
             long now = System.currentTimeMillis();
@@ -413,10 +407,33 @@ public final class DownloadTrackPatch {
     }
 
     /** The server refused with HTTP 429: all requests wait, and the gap between them grows. */
-    private static void onRateLimited(long pauseMs) {
+    static void onRateLimited(long pauseMs) {
         synchronized (DownloadTrackPatch.class) {
             holdUntil = Math.max(holdUntil, System.currentTimeMillis() + pauseMs);
             apiGap = Math.min(apiGap * 2, API_GAP_MAX_MS);
+        }
+    }
+
+    /**
+     * SoundCloud escalates sustained rate limits on /media/ from HTTP 429 to HTTP 403. A single 403 may belong
+     * to one stream, so all threads are held back once several arrive in a row without a normal answer.
+     */
+    static void onForbidden() {
+        long pause = 0;
+        synchronized (DownloadTrackPatch.class) {
+            consecutiveForbidden++;
+            apiGap = Math.min(apiGap * 2, API_GAP_MAX_MS);
+            if (consecutiveForbidden >= 3) {
+                long now = System.currentTimeMillis();
+                if (now >= holdUntil) {
+                    pause = Math.min(4_000L << Math.min(consecutiveForbidden - 3, 4), HOLD_MAX_MS);
+                    holdUntil = now + pause;
+                }
+            }
+        }
+        if (pause > 0) {
+            long waitMs = pause;
+            Logger.printInfo(() -> "API returned HTTP 403 repeatedly, every request waits " + waitMs + " ms");
         }
     }
 
@@ -433,9 +450,10 @@ public final class DownloadTrackPatch {
     }
 
     /** The server answered: the gap between requests shortens again. */
-    private static void onApiAnswered() {
+    static void onApiAnswered() {
         synchronized (DownloadTrackPatch.class) {
             networkFailures = 0;
+            consecutiveForbidden = 0;
             apiGap = Math.max(API_GAP_MIN_MS, apiGap - apiGap / 20 - 1);
         }
     }
@@ -496,7 +514,7 @@ public final class DownloadTrackPatch {
                 if (online) onNetworkFailure();
                 if (attempt >= NETWORK_RETRIES) throw ex;
                 if (!online && !awaitNetworkBriefly(Utils.getContext())) throw ex;
-                Logger.printInfo(() -> "No network answer for " + url + " (" + ex.getClass().getSimpleName()
+                Logger.printInfo(() -> "No network answer for " + app.revanced.extension.soundcloud.debug.SecretRedactor.redact(url) + " (" + ex.getClass().getSimpleName()
                         + "), every request waits and tries again");
                 waitForApiSlot();
             }
@@ -533,12 +551,13 @@ public final class DownloadTrackPatch {
             long pause = retryAfterMs(connection, attempt);
             release(connection);
             onRateLimited(pause);
-            Logger.printInfo(() -> "API rate limit for " + url + ", every request waits " + pause + " ms");
+            Logger.printInfo(() -> "API rate limit for " + app.revanced.extension.soundcloud.debug.SecretRedactor.redact(url) + ", every request waits " + pause + " ms");
         }
-        if (code != 429) onApiAnswered();
+        if (code == 403) onForbidden();
+        else if (code != 429 && code != 401 && code < 500) onApiAnswered();
         if (code != HttpURLConnection.HTTP_OK) {
             int failed = code;
-            Logger.printInfo(() -> "API request failed, HTTP " + failed + " for " + url);
+            Logger.printInfo(() -> "API request failed, HTTP " + failed + " for " + app.revanced.extension.soundcloud.debug.SecretRedactor.redact(url));
             release(connection);
             return new String[]{String.valueOf(code), null};
         }
@@ -610,12 +629,16 @@ public final class DownloadTrackPatch {
      * Starts the download through the download manager, or through the downloader of the app itself: the HLS assembler,
      * and for a folder the download manager cannot write to the downloader of a single file as well.
      */
-    private static void start(Context context, String trackId, TrackSource source, boolean notify, String playlistId) {
+    private static void start(Context context, String trackId, TrackSource source, boolean notify, String playlistId)
+            throws java.io.IOException {
         DownloadIndex.Ref previous = fileRefOf(trackId);
         // Read once: a download that is running when the choice of the folder changes ends where it started.
         DownloadLocation location = DownloadLocation.forNewDownload(context);
         boolean singleFile = source.status == TrackSource.Status.READY;
-        if (singleFile && location.usesDownloadManager()) {
+        // DownloadManager runs as another app: a per-app VPN may carry Arsound but not that service.
+        // Keep the transfer on the same network as the request that obtained the signed URL.
+        if (singleFile && location.usesDownloadManager()
+                && (!usesVpn(context) || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q)) {
             enqueue(context, trackId, source, notify, playlistId, previous, location);
             return;
         }
@@ -632,25 +655,42 @@ public final class DownloadTrackPatch {
                     : text("Собираю трек из потока, это займёт немного времени…",
                     "Assembling the track from its stream, this takes a moment…"));
         }
-        ownDownloads.execute(() -> {
+        try {
+            OwnDownloadService.enqueue(context, new DownloadQueueStore.Task(trackId, location.id(), playlistId, notify), source);
+        } catch (java.io.IOException | RuntimeException ex) {
+            DownloadProgress.onAssemblyFinished(trackId);
+            throw ex;
+        }
+    }
+
+    /** Called only after the download service has entered the foreground. */
+    static void runOwnDownload(Context context, DownloadQueueStore.Task task, TrackSource source,
+                               java.util.function.BooleanSupplier stopped) {
+            String trackId = task.id;
+            boolean notify = task.notify;
+            DownloadLocation location = DownloadLocation.of(task.location);
+            if (location == null) location = DownloadLocation.forNewDownload(context);
+            DownloadIndex.Ref previous = fileRefOf(trackId);
             DownloadIndex.Ref saved = null;
             boolean noSpace = false;
             // The folder this download goes to, looked at again when its turn comes.
             DownloadLocation target = location;
             // Deleting the track while it is assembled stops the assembly at the next segment.
-            java.util.function.BooleanSupplier cancelled = () -> cancelledAssemblies.contains(trackId);
+            java.util.function.BooleanSupplier cancelled = () -> stopped.getAsBoolean() || cancelledAssemblies.contains(trackId);
             try {
                 // Without a network every queued track would fail in turn, each after its retries.
                 // Deleted while it waited in the queue: nothing to assemble.
-                if (!awaitNetwork(context, trackId)) return;
-                TrackSource current = freshSource(trackId, source);
+                if (!awaitNetwork(context, trackId, cancelled)) return;
+                TrackSource current = source == null ? resolveSource(trackId) : freshSource(trackId, source);
+                if (cancelled.getAsBoolean()) return;
+                if (!current.isDownloadable()) throw new java.io.IOException("No downloadable source: " + current.status);
                 // A track of a playlist can wait in the queue for minutes: the card may be out by now, and without this
                 // every track still queued would fail on the folder that was read when the playlist was queued.
                 target = stillUsable(context, location);
                 saved = download(context, trackId, current, target, cancelled);
                 if (saved == null && !isOnline(context)) {
                     // The network went away during the assembly: the track waits for it and is assembled once more.
-                    if (!awaitNetwork(context, trackId) || !isOnline(context)) return;
+                    if (!awaitNetwork(context, trackId, cancelled) || !isOnline(context)) return;
                     current = freshSource(trackId, current);
                     target = stillUsable(context, location);
                     saved = download(context, trackId, current, target, cancelled);
@@ -672,25 +712,30 @@ public final class DownloadTrackPatch {
                     if (notify) {
                         showToast(context, text("Трек сохранён: ", "Saved to ") + saved.location().label());
                     }
-                } else if (notify && !noSpace) {
+                } else if (notify && !noSpace && !stopped.getAsBoolean()) {
                     showToast(context, text("Не удалось собрать трек", "Could not assemble the track"));
-                } else if (!notify && !noSpace) {
+                } else if (!notify && !noSpace && !stopped.getAsBoolean()) {
                     // A playlist starts its tracks quietly: one toast for all of them is shown when the queue is empty.
                     quietFailures.incrementAndGet();
                 }
-                DownloadProgress.onAssemblyFinished(trackId);
-                if (!DownloadProgress.isAnyAssembling()) tellQuietFailures(context);
             }
-        });
     }
 
     /** Tracks that were started without a message of their own and could not be saved, since the last summary. */
     private static final java.util.concurrent.atomic.AtomicInteger quietFailures = new java.util.concurrent.atomic.AtomicInteger();
 
-    private static void tellQuietFailures(Context context) {
+    static void tellQuietFailures(Context context) {
         int failed = quietFailures.getAndSet(0);
         if (failed == 0) return;
         showToast(context, text("Не удалось сохранить треков: " + failed, "Could not save " + failed + " tracks"));
+    }
+
+    /** The durable intention must outlive the batched record of a completed file. Worker thread only. */
+    static boolean commitDownloadRecords() {
+        synchronized (DOWNLOADS_LOCK) {
+            SharedPreferences preferences = getPreferences();
+            return preferences != null && preferences.edit().commit();
+        }
     }
 
     /**
@@ -756,6 +801,16 @@ public final class DownloadTrackPatch {
         }
     }
 
+    private static boolean usesVpn(Context context) {
+        try {
+            android.net.ConnectivityManager manager = context.getSystemService(android.net.ConnectivityManager.class);
+            android.net.NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());
+            return capabilities != null && capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN);
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
     /**
      * The end of the wait for the network, shared by the queued assemblies: once it passes with the network still
      * gone, the rest of the queue goes on at once (and fails) instead of each track waiting the whole time again.
@@ -768,9 +823,10 @@ public final class DownloadTrackPatch {
      *
      * @return False if the track was deleted meanwhile.
      */
-    private static boolean awaitNetwork(Context context, String trackId) throws InterruptedException {
+    private static boolean awaitNetwork(Context context, String trackId,
+                                        java.util.function.BooleanSupplier cancelled) throws InterruptedException {
         while (!isOnline(context)) {
-            if (cancelledAssemblies.contains(trackId)) return false;
+            if (cancelled.getAsBoolean()) return false;
             long now = android.os.SystemClock.elapsedRealtime();
             synchronized (DownloadTrackPatch.class) {
                 // A deadline that ran out longer ago than a whole wait belongs to an outage that ended since, while no
@@ -781,7 +837,7 @@ public final class DownloadTrackPatch {
             Thread.sleep(2_000);
         }
         if (isOnline(context)) networkWaitUntil = 0;
-        return !cancelledAssemblies.contains(trackId);
+        return !cancelled.getAsBoolean();
     }
 
     /** The same source with a link that is not stale; the source itself if no new link can be had. */
@@ -831,6 +887,15 @@ public final class DownloadTrackPatch {
         return resolveSource(trackId, null);
     }
 
+    /** Speculative preloading must not look up original files or scan alternative clients. */
+    static TrackSource resolveAhead(String trackId) throws Exception {
+        String[] response = apiGet(API_ROOT + "/tracks/" + trackId);
+        throwIfTransient(response);
+        if (response[1] == null) return TrackSource.unavailable(TrackSource.Status.UNAVAILABLE);
+        JSONObject track = new JSONObject(response[1]);
+        return sourceOfTrack(trackId, track, DownloadTrackPatch::resolveStreamUrl).withTrack(track);
+    }
+
     /**
      * @param known The track as the API already returned it (for instance in a list of tracks), or null to
      *              request it. It saves one request, and the author-provided file is only asked for when the
@@ -873,10 +938,42 @@ public final class DownloadTrackPatch {
                 transientError = ex;
             }
             if (source.isDownloadable()) return source;
+            // Batch /tracks?ids=... responses from a playlist check can have stale track_authorization or omit
+            // transcodings; re-fetch the individual track like a manual download before giving up on this client.
+            if (known != null && (source.status == TrackSource.Status.REQUIRES_PROFILE_SEARCH
+                    || source.status == TrackSource.Status.UNAVAILABLE)) {
+                String[] freshResponse = apiGet(API_ROOT + "/tracks/" + trackId);
+                if (isTransient(freshResponse)) {
+                    if (transientError == null) transientError = new java.io.IOException("HTTP " + freshResponse[0]);
+                } else if (freshResponse[1] != null) {
+                    JSONObject freshTrack = new JSONObject(freshResponse[1]);
+                    try {
+                        TrackSource freshSource = sourceOfTrack(trackId, freshTrack, DownloadTrackPatch::resolveStreamUrl)
+                                .withTrack(freshTrack);
+                        if (freshSource.isDownloadable()) return freshSource;
+                        if (freshSource.status != TrackSource.Status.REQUIRES_PROFILE_SEARCH) source = freshSource;
+                    } catch (app.revanced.extension.soundcloud.network.RegionGuard.BlockedException ex) {
+                        throw ex;
+                    } catch (java.io.IOException ex) {
+                        transientError = ex;
+                    }
+                }
+            }
         }
 
         // The app is offered less than the web player: a track that is a preview here can be whole there.
-        TrackSource alternative = ClientProfiles.search(trackId);
+        TrackSource alternative = null;
+        try {
+            alternative = ClientProfiles.search(trackId);
+        } catch (app.revanced.extension.soundcloud.network.RegionGuard.BlockedException ex) {
+            throw ex;
+        } catch (java.io.IOException ex) {
+            if (transientError == null
+                    && (source.status == TrackSource.Status.REQUIRES_PROFILE_SEARCH
+                    || source.status == TrackSource.Status.UNAVAILABLE)) {
+                transientError = ex;
+            }
+        }
         if (alternative != null && alternative.isDownloadable()) return alternative;
         if (transientError != null) throw transientError;
         // Neither client can save it: the stricter reason of the two is the one worth showing.
@@ -917,7 +1014,8 @@ public final class DownloadTrackPatch {
             if (lockedProtocols.contains(protocol)) continue;
 
             try {
-                url = resolver.resolve(transcoding.optString("url"));
+                url = resolver.resolve(StreamEndpoint.authorized(transcoding.optString("url"),
+                        track.isNull("track_authorization") ? null : track.optString("track_authorization")));
             } catch (app.revanced.extension.soundcloud.network.RegionGuard.BlockedException ex) {
                 throw ex;
             } catch (java.io.IOException ex) {
@@ -998,8 +1096,16 @@ public final class DownloadTrackPatch {
 
     private static boolean isTransient(String[] response) {
         if (response[1] != null) return false;
-        String code = response[0];
-        return "429".equals(code) || "401".equals(code) || code.startsWith("5");
+        return isTransientCode(response[0]);
+    }
+
+    /**
+     * HTTP codes that may succeed on a later try: rate limit (429), rate-limit/WAF escalation on /media/ (403),
+     * token renewal (401), and server errors (5xx).
+     */
+    static boolean isTransientCode(String code) {
+        return "429".equals(code) || "403".equals(code) || "401".equals(code)
+                || (code != null && code.startsWith("5"));
     }
 
     /** Sends a JSON body with the given method. Returns the response code. */
@@ -1107,26 +1213,47 @@ public final class DownloadTrackPatch {
         if (notify) showToast(context, text("Скачивание началось: ", "Downloading to ") + location.label());
     }
 
+    /** In-flight filename reservations (locationId + "/" + fileName -> trackId) so parallel workers don't collide. */
+    private static final java.util.Map<String, String> inFlightFileNames = new java.util.HashMap<>();
+
+    static void releaseFileName(String trackId) {
+        synchronized (inFlightFileNames) {
+            inFlightFileNames.values().removeIf(owner -> owner.equals(trackId));
+        }
+    }
+
     /**
      * A name no file in the download location has. The download manager renames a file whose name is taken, and the
      * name kept for the track would then point at the other file. The path also shows the files of an earlier
      * install, which this one cannot read, and the listing of the media store the ones it cannot see by path.
      */
     static String freeFileName(DownloadLocation location, String fileName, String trackId) {
-        // Names given to other tracks count too: their files may not exist yet, and a playlist asks for many at once.
-        java.util.Map<String, String> taken = trackIdsByFileName();
-        if (isFree(location, fileName, trackId, taken)) return fileName;
-        int dot = fileName.lastIndexOf('.');
-        String base = dot > 0 ? fileName.substring(0, dot) : fileName;
-        String extension = dot > 0 ? fileName.substring(dot) : "";
-        for (int copy = 1; copy < 100; copy++) {
-            String candidate = base + "-" + trackId + (copy == 1 ? "" : "-" + copy) + extension;
-            if (isFree(location, candidate, trackId, taken)) return candidate;
+        synchronized (inFlightFileNames) {
+            // Names given to other tracks count too: their files may not exist yet, and a playlist asks for many at once.
+            java.util.Map<String, String> taken = trackIdsByFileName();
+            if (isFree(location, fileName, trackId, taken)) {
+                inFlightFileNames.put(location.id() + "/" + fileName, trackId);
+                return fileName;
+            }
+            int dot = fileName.lastIndexOf('.');
+            String base = dot > 0 ? fileName.substring(0, dot) : fileName;
+            String extension = dot > 0 ? fileName.substring(dot) : "";
+            for (int copy = 1; copy < 100; copy++) {
+                String candidate = base + "-" + trackId + (copy == 1 ? "" : "-" + copy) + extension;
+                if (isFree(location, candidate, trackId, taken)) {
+                    inFlightFileNames.put(location.id() + "/" + candidate, trackId);
+                    return candidate;
+                }
+            }
+            String fallback = base + "-" + trackId + "-" + System.currentTimeMillis() + extension;
+            inFlightFileNames.put(location.id() + "/" + fallback, trackId);
+            return fallback;
         }
-        return base + "-" + trackId + "-" + System.currentTimeMillis() + extension;
     }
 
     private static boolean isFree(DownloadLocation location, String fileName, String trackId, java.util.Map<String, String> taken) {
+        String inFlightOwner = inFlightFileNames.get(location.id() + "/" + fileName);
+        if (inFlightOwner != null && !inFlightOwner.equals(trackId)) return false;
         String owner = taken.get(fileName);
         java.io.File file = location.file(fileName);
         return !DownloadIndex.hasFile(new DownloadIndex.Ref(location.id(), fileName, null))
@@ -1472,7 +1599,8 @@ public final class DownloadTrackPatch {
         String title;
         String artist;
         synchronized (DOWNLOADS_LOCK) {
-            // Deleted or downloaded again meanwhile: that newer state is the one that counts.
+            // Deleted or downloaded again meanwhile: that newer state is the one that counts. Its own job holds the
+            // file-name reservation now, so this one leaves it alone.
             if (preferences.getLong(TRACK_JOB_PREFIX + trackId, -1) != job) return true;
             DownloadIndex.Ref file = fileRefOf(trackId);
             replaced = replacedRefOf(trackId);
@@ -1525,9 +1653,11 @@ public final class DownloadTrackPatch {
                 Logger.printInfo(() -> "Could not remove the failed job of " + trackId + ": " + ex);
             }
         }
+        // The job holds no name any more: a finished file is found by its path or its record, and a failed one leaves
+        // the name to the next track (before this the reservations of the download manager's downloads never went).
+        releaseFileName(trackId);
         return true;
     }
-
     /**
      * SoundCloud's OAuth helper has a single public method without parameters returning the header value.
      * Its name is obfuscated, so it is looked up by signature.
@@ -1550,6 +1680,8 @@ public final class DownloadTrackPatch {
         }
         return null;
     }
+
+    static boolean authorizationAvailable() { return getAuthorization() != null; }
 
     public enum DownloadState {NOT_DOWNLOADED, IN_PROGRESS, DOWNLOADED}
 
@@ -1602,6 +1734,7 @@ public final class DownloadTrackPatch {
         }
         // An HLS track being assembled has no file yet; the assembly drops it when it ends.
         if (DownloadProgress.isAssembling(trackId)) cancelledAssemblies.add(trackId);
+        OwnDownloadService.cancel(context, trackId);
 
         DownloadIndex.Ref file = fileRefOf(trackId);
         DownloadIndex.Ref replaced = replacedRefOf(trackId);

@@ -23,7 +23,7 @@ import app.revanced.extension.soundcloud.shared.Dimens;
  * progress of what it started as an arc round the circle, then a tick.
  */
 final class WaveIconButton extends View {
-    enum Kind {GEAR, DOWNLOAD, MORE}
+    enum Kind {GEAR, DOWNLOAD, MORE, REFRESH}
 
     private final Kind kind;
     private final int ink;
@@ -42,6 +42,10 @@ final class WaveIconButton extends View {
     /** The tick after a finished download, shown until it is faded out. */
     private float done;
     private ValueAnimator doneAnimator;
+    /** Rotation angle in degrees for {@link Kind#REFRESH}. */
+    private float spinAngle;
+    private boolean spinning;
+    private ValueAnimator spinAnimator;
 
     /**
      * @param zoneWidth  Width of the touch zone in dp.
@@ -93,6 +97,52 @@ final class WaveIconButton extends View {
         });
         done = 1f;
         doneAnimator.start();
+    }
+
+    /** Triggers one smooth 360-degree clockwise spin on {@link Kind#REFRESH}. */
+    void spinOnce() {
+        if (kind != Kind.REFRESH) return;
+        startSpinTurn();
+    }
+
+    /** Keeps {@link Kind#REFRESH} spinning smoothly while the wave is rebuilding; stops cleanly at the end of a turn. */
+    void setSpinning(boolean active) {
+        if (kind != Kind.REFRESH || spinning == active) return;
+        spinning = active;
+        if (active && (spinAnimator == null || !spinAnimator.isRunning())) {
+            startSpinTurn();
+        }
+    }
+
+    private void startSpinTurn() {
+        if (spinAnimator != null && spinAnimator.isRunning()) return;
+        spinAnimator = ValueAnimator.ofFloat(0f, 360f);
+        spinAnimator.setDuration(560);
+        spinAnimator.setInterpolator(new DecelerateInterpolator(1.4f));
+        spinAnimator.addUpdateListener(a -> {
+            spinAngle = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        spinAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                spinAngle = 0f;
+                invalidate();
+                if (spinning && isAttachedToWindow()) {
+                    post(() -> {
+                        if (spinning && isAttachedToWindow()) startSpinTurn();
+                    });
+                }
+            }
+        });
+        spinAnimator.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        spinning = false;
+        if (spinAnimator != null) spinAnimator.cancel();
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -169,6 +219,9 @@ final class WaveIconButton extends View {
             case DOWNLOAD:
                 drawDownload(canvas);
                 break;
+            case REFRESH:
+                drawRefresh(canvas);
+                break;
             default:
                 drawMore(canvas);
                 break;
@@ -228,6 +281,25 @@ final class WaveIconButton extends View {
         path.lineTo(12, 16f);
         path.lineTo(15.5f, 12.5f);
         canvas.drawPath(path, stroke);
+    }
+
+    private void drawRefresh(Canvas canvas) {
+        canvas.save();
+        if (spinAngle != 0f) canvas.rotate(spinAngle, 12f, 12f);
+        stroke.setPathEffect(null);
+        stroke.setAlpha(255);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(1.9f);
+        // Open ~295-degree circular arc with a rounded arrowhead at top-right (matches desktop refresh.svg).
+        box.set(4.2f, 4.2f, 19.8f, 19.8f);
+        canvas.drawArc(box, 12f, 298f, false, stroke);
+        path.reset();
+        path.moveTo(19.6f, 4.2f);
+        path.lineTo(19.6f, 8.6f);
+        path.lineTo(15.2f, 8.6f);
+        canvas.drawPath(path, stroke);
+        canvas.restore();
     }
 
     private void drawMore(Canvas canvas) {

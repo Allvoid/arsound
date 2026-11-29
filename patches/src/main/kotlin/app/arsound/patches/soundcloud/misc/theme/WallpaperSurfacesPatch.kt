@@ -423,5 +423,72 @@ val wallpaperSurfacesPatch = bytecodePatch {
             val replaced = firstClassDef(type).methods.sumOf { it.replaceSurfaceColours(surfaceName) }
             if (replaced == 0) throw PatchException("$type has no surface colour any more")
         }
+
+        // Fan Leaderboard card container (opaque ExtendedPalette.e) and its "Top / First" PillTabRow (solid Color.Black).
+        listOf(
+            "Lcom/soundcloud/android/topfans/ui/FansLeaderboardFanViewKt;",
+            "Lcom/soundcloud/android/topfans/ui/FansLeaderboardArtistViewKt;",
+        ).forEach { type ->
+            val replaced = firstClassDef(type).methods.sumOf { method ->
+                val indices = method.findInstructionIndicesReversed {
+                    opcode == Opcode.INVOKE_STATIC && methodReference?.let {
+                        it.definingClass == "Lcom/soundcloud/android/ui/components/compose/ExtendedPalette;" &&
+                            it.name == "e" && it.returnType == "J"
+                    } == true
+                }
+                indices.forEach { index ->
+                    val composer = method.getInstruction<FiveRegisterInstruction>(index).registerC
+                    method.replaceInstruction(
+                        index,
+                        "invoke-static { v$composer }, $SURFACES->cardSurface(Landroidx/compose/runtime/Composer;)J",
+                    )
+                }
+                indices.size
+            }
+            if (replaced == 0) throw PatchException("$type has no ExtendedPalette.e card surface any more")
+        }
+
+        val pillTrackReplaced = firstClassDef("Lcom/soundcloud/android/ui/components/compose/tabs/PillTabRowKt;").methods.sumOf { method ->
+            val indices = method.findInstructionIndicesReversed {
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.let {
+                    it.definingClass == "Landroidx/compose/ui/graphics/Color\$Companion;" &&
+                        it.name == "getBlack-0d7_KjU" && it.returnType == "J"
+                } == true
+            }
+            indices.forEach { index ->
+                method.replaceInstruction(index, "invoke-static {}, $SURFACES->pillTabTrackColour()J")
+            }
+            indices.size
+        }
+        if (pillTrackReplaced == 0) throw PatchException("PillTabRowKt has no Color.Black track fill any more")
+
+        // User Profile screen's top bar computes Colors.j(composer).copy(alpha = scrollProgress) and passes it to
+        // TopAppBarKt.c, bypassing TopAppBarKt's default colour hook. Zeroing scrollProgress over a wallpaper removes
+        // the dark top band while keeping the list cleanly below it.
+        var profileBars = 0
+        firstClassDef("Lcom/soundcloud/android/profile/ProfileScreenKt;").methods.forEach { method ->
+            method.findInstructionIndicesReversed { isColourCall(surfaceName) }.forEach { colourIdx ->
+                val composer = method.getInstruction<FiveRegisterInstruction>(colourIdx).registerC
+                val copyIdx = (colourIdx + 1 until minOf(colourIdx + 20, method.implementation!!.instructions.size))
+                    .firstOrNull { idx ->
+                        val insn = method.getInstruction(idx)
+                        insn.opcode == Opcode.INVOKE_STATIC_RANGE && insn.methodReference?.let {
+                            it.definingClass == "Landroidx/compose/ui/graphics/Color;" && it.name.startsWith("copy-")
+                        } == true
+                    } ?: return@forEach
+                val copyCall = method.getInstruction<RegisterRangeInstruction>(copyIdx)
+                // copy-wmQWz5c$default(J color, F alpha, F red, F green, F blue, I mask, Object) -> alpha is at +2.
+                val alphaReg = copyCall.startRegister + 2
+                method.addInstructions(
+                    copyIdx,
+                    """
+                        invoke-static { v$alphaReg, v$composer }, $SURFACES->profileTopBarAlpha(FLandroidx/compose/runtime/Composer;)F
+                        move-result v$alphaReg
+                    """,
+                )
+                profileBars++
+            }
+        }
+        if (profileBars == 0) throw PatchException("ProfileScreenKt has no top bar Colors.j.copy any more")
     }
 }

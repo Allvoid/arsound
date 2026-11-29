@@ -73,4 +73,24 @@ public class WaveDedupeTest {
         WaveDedupe dedupe = new WaveDedupe(songs);
         assertFalse(dedupe.admit(song("Amber Road", 190_000)));
     }
+
+    @Test
+    public void enDashEmDashAndTrailingNoiseMatchAsCopies() {
+        WaveDedupe dedupe = new WaveDedupe(Collections.singletonList(song("Artist - Blue Sky", 200_000)));
+        assertFalse(dedupe.admit(song("Artist \u2013 Blue Sky", 204_000)));
+        assertFalse(dedupe.admit(song("Artist \u2014 Blue Sky - Official Audio", 197_000)));
+        assertFalse(dedupe.admit(song("Blue Sky (Full Version)", 202_000)));
+        assertEquals(3, dedupe.dropped());
+    }
+
+    @Test
+    public void reorderedEditMarkersMatchAndMergeEditedBlocksVariants() {
+        WaveDedupe separate = new WaveDedupe(Collections.singletonList(song("Moonlight (slowed + reverb)", 220_000)), false);
+        assertFalse(separate.admit(song("Moonlight [reverb + slowed]", 222_000)));
+        assertTrue(separate.admit(song("Moonlight", 180_000)));
+
+        WaveDedupe merged = new WaveDedupe(Collections.singletonList(song("Moonlight", 180_000)), true);
+        assertFalse(merged.admit(song("Moonlight (slowed + reverb)", 220_000)));
+        assertFalse(merged.admit(song("Moonlight (1.25x sped up)", 145_000)));
+    }
 }

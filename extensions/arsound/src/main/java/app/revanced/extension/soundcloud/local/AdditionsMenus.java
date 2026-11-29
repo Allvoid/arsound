@@ -153,6 +153,8 @@ final class AdditionsMenus {
             if (SavedPlaylist.isSavedPlaylist(playlistUrn)) {
                 MenuRows.append(menuItems, MenuRows.opening(dialog, text("Поиск и сортировка", "Search and sort"),
                         "ic_actions_search", ImportedView::show));
+                MenuRows.append(menuItems, MenuRows.opening(dialog, text("Альбомы", "Albums"),
+                        "ic_actions_playlist_add_to_playlist", ImportedView::showAlbums));
             } else {
                 PlaylistMerge.addMenuRow(dialog, menuItems, playlistUrn, menuData);
             }

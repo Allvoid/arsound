@@ -135,7 +135,14 @@ final class LyricsFile {
                     break;
             }
         }
-        if (version != null && !version.startsWith("1")) throw new Refused(Failure.UNSUPPORTED_VERSION);
+        // The major number alone: "1", "1.0" and "1.2" are this format, "10" and "2.0" are not. A future format must be
+        // refused instead of parsed as this one.
+        if (version != null) {
+            String major = version.trim();
+            int dot = major.indexOf('.');
+            if (dot >= 0) major = major.substring(0, dot);
+            if (!major.equals("1")) throw new Refused(Failure.UNSUPPORTED_VERSION);
+        }
         if (metadata != null) {
             for (Line line : metadata) {
                 if (line.blank || line.trimmed.startsWith("#")) continue;

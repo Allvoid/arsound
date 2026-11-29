@@ -172,6 +172,7 @@ private val playModeResourcePatch = resourcePatch {
                 "arsound_play_mode_repeat_all.xml",
                 "arsound_play_mode_repeat_one.xml",
                 "arsound_play_mode_shuffle.xml",
+                "arsound_play_mode_shuffle_repeat_all.xml",
             ),
         )
         document("AndroidManifest.xml").use { document ->
@@ -186,7 +187,7 @@ private val playModeResourcePatch = resourcePatch {
 
 /**
  * Play mode button: A button in the media notification that switches between playing in order, repeating the queue,
- * repeating the track and shuffling. On Android 12L and older the notification is also rebuilt when the like changes,
+ * repeating the track, shuffling, and shuffling with queue repeat. On Android 12L and older the notification is also rebuilt when the like changes,
  * so its heart follows a like from the notification. Part of the "Arsound" patch, not shown on its own.
  */
 val playModePatch = bytecodePatch {

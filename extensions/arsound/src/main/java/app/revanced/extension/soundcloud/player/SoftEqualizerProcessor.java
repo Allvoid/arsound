@@ -34,6 +34,10 @@ public final class SoftEqualizerProcessor implements AudioProcessor {
         effects.setParams(params);
     }
 
+    void onNewTrack() {
+        effects.onNewTrack();
+    }
+
     /** configure: the format goes out as it came in; a stream this cannot shape (24-bit) is left alone. */
     @Override
     public AudioFormat f(AudioFormat format) {

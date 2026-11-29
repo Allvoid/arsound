@@ -140,7 +140,21 @@ final class PastedLyrics {
 
     /** The name of the file of a track: every character that a file name may not have is replaced. */
     static File fileOf(File folder, String urn) {
-        return new File(folder, urn.replaceAll("[^A-Za-z0-9._-]", "_") + ".json");
+        String safe = urn.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (safe.length() > 180) {
+            String hash;
+            try {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(urn.getBytes(StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder(32);
+                for (int i = 0; i < 16; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
+                hash = hex.toString();
+            } catch (Exception ex) {
+                hash = Integer.toHexString(urn.hashCode());
+            }
+            safe = safe.substring(0, 120) + "_" + hash;
+        }
+        return new File(folder, safe + ".json");
     }
 
     static void write(File folder, String urn, String raw, Lyrics lyrics, long durationMs) throws IOException {

@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 final class FileIo {
     private static final int BUFFER_BYTES = 64 * 1024;
     /** Characters a file name cannot hold on the shared storage. */
-    private static final Pattern FORBIDDEN_IN_NAMES = Pattern.compile("[\\\\/:*?\"<>|]");
+    private static final Pattern FORBIDDEN_IN_NAMES = Pattern.compile("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]");
 
     private FileIo() {
     }

@@ -28,10 +28,18 @@
  * <p>Settings: {@code intercept_download_buttons} (default on), {@code download_folder}, {@code downloads_unplayed_*}.
  * Per-track records are in the preferences {@code revanced_soundcloud_downloads} ({@code track_uri_}, {@code track_dir_},
  * {@code track_file_}, ...); others: {@code arsound_downloaded_playlists}, {@code arsound_music_access},
- * {@code arsound_played_downloads}, {@code arsound_unavailable_tracks}, {@code revanced_soundcloud_download_parts}.
+ * {@code arsound_played_downloads}, {@code arsound_unavailable_tracks_v2}, {@code revanced_soundcloud_download_parts}.
  * The per-track records and {@code arsound_played_downloads} go through {@code shared.BatchedPreferences}: changes reach
  * the disk together, at most every two seconds and when a screen leaves the front; never open those files directly.
  * The set of downloaded ids is read once and kept ({@code DownloadTrackPatch.getDownloadedTracks}, not to be changed).
+ * Transcoding requests carry the metadata's {@code track_authorization}; a web fallback must not append it twice.
+ * On Android 10+ with a VPN, progressive files are fetched by the app into a pending MediaStore row too: Android's
+ * download service can be excluded from a per-app VPN. The row is published only when complete, removed on failure.
+ * Speculative {@code PrefetchedTracks} uses {@code resolveAhead}, without original-file or alternative-client searches.
+ * In-app transfers run under {@code OwnDownloadService} (dataSync, quiet notification, at most two workers).
+ * {@code DownloadQueueStore} saves intentions in {@code files/arsound-download-queue}, without signed URLs or tokens;
+ * after process death they are resolved again. A missing account or a refused foreground start waits for app resume.
+ * Cancelling removes the durable intention; Android's dataSync timeout leaves unfinished intentions for the next resume.
  *
  * <p>Gotchas: <b>DRM work in progress, do not edit</b> {@code ClientProfiles}, {@code DownloadTrackPatch},
  * {@code DownloadPlaylistPatch}, {@code HlsDownloader}, {@code TrackSource}, {@code UnavailableTracks}. FairPlay and

@@ -50,6 +50,7 @@ public final class PlaybackEvents {
             failed("crossfade, start", ex);
         }
         if (newTrack) {
+            SoftEqualizer.onNewTrack();
             try {
                 NextTrackPreload.onTrackChanged();
             } catch (Throwable ex) {
@@ -66,6 +67,18 @@ public final class PlaybackEvents {
             SlowedPlayback.onPlay(exoPlayer, urn);
         } catch (Throwable ex) {
             failed("speed, start", ex);
+        }
+    }
+
+    /** Injection point: start of {@code BaseExoPlayer$exoPlayerEventListener$1.onPlayerStateChanged(boolean, int)}. */
+    public static void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
+        // Player.STATE_READY == 3
+        if (playWhenReady && playbackState == 3) {
+            try {
+                CrossfadeOverlap.onPlayerReady();
+            } catch (Throwable ex) {
+                failed("crossfade overlap, ready", ex);
+            }
         }
     }
 

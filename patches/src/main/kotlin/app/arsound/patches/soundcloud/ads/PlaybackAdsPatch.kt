@@ -1,6 +1,7 @@
 package app.arsound.patches.soundcloud.ads
 
 import app.revanced.patcher.definingClass
+import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
@@ -109,6 +110,18 @@ private val BytecodePatchContext.bannerSectionsMethod by gettingFirstMethodDecla
     returnType("Z")
 }
 
+/** Converts domain sections (Search, Home, Feed) into UI items, including PromotedTrack ad cards. */
+private val BytecodePatchContext.sectionsViewStateMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/sections/ui/models/SectionsViewStateKt;")
+    name("e")
+    returnType("Ljava/util/ArrayList;")
+    parameterTypes(
+        "Ljava/util/List;",
+        "Lcom/soundcloud/android/sections/ui/models/SearchQueryViewState;",
+        "Lcom/soundcloud/android/sections/domain/TrackingLevel;",
+    )
+}
+
 /** Control playback advertisements: Adds an option to prevent SoundCloud from requesting audio, video and banner advertisements. Part of the "Arsound" patch, not shown on its own. */
 val playbackAdsPatch = bytecodePatch {
     dependsOn(settingsPatch)
@@ -117,6 +130,16 @@ val playbackAdsPatch = bytecodePatch {
 
     apply {
         val isAdsBlocked = "invoke-static { }, $EXTENSION_CLASS_DESCRIPTOR->isAdsBlocked()Z"
+
+        // Drop PromotedTrack ad cards and ad/upsell placeholders before their UI items and dividers are created.
+        // Uses range invocation because this method has 30 locals, so p0 is outside the 4-bit register range.
+        sectionsViewStateMethod.addInstructions(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS_DESCRIPTOR->filterSections(Ljava/util/List;)Ljava/util/List;
+                move-result-object p0
+            """,
+        )
 
         // Full screen ad on app start: the call returns right away, as if no ad was available.
         interstitialAdShowMethod.insertGuard(isAdsBlocked, GuardExit.ReturnUnit)

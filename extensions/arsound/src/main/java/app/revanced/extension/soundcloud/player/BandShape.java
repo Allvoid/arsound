@@ -58,8 +58,9 @@ final class BandShape {
     }
 
     /**
-     * One band moved on the scale, or made wider or narrower. The neighbours are pushed aside where needed, so the order
-     * (lowest first) always holds; the first band cannot go under {@link #MIN_HZ}, the last one over {@link #MAX_HZ}.
+     * One band moved on the scale, or made wider or narrower. The moved band is kept between its neighbours (the order
+     * always holds; the first band cannot go under {@link #MIN_HZ}, the last one over {@link #MAX_HZ}); the neighbours
+     * themselves stay where they are, and a move that would cross one stops at it.
      */
     BandShape withBand(int index, double frequencyHz, double widthOctaves) {
         if (index < 0 || index >= hz.length) return this;
@@ -117,18 +118,24 @@ final class BandShape {
      */
     static BandShape parse(String bands, String shelf, int count) {
         BandShape shape = classic();
+        double[] hz = shape.hz.clone();
+        double[] widths = shape.width.clone();
         int howMany = Math.max(1, Math.min(count, shape.hz.length));
         if (bands != null && !bands.trim().isEmpty()) {
             String[] pairs = bands.split(";");
             for (int i = 0; i < pairs.length && i < howMany; i++) {
                 String[] parts = pairs[i].split(":");
                 if (parts.length != 2) continue;
-                double frequency = read(parts[0], shape.hz[i]);
-                double width = read(parts[1], shape.width[i]);
-                // Each band moved alone, in order, so the bounds of its neighbours hold.
-                shape = shape.withBand(i, frequency, width);
+                hz[i] = clampHz(read(parts[0], hz[i]));
+                widths[i] = roundWidth(clamp(read(parts[1], widths[i]), MIN_WIDTH, MAX_WIDTH));
             }
         }
+        // Restore the entire grid before enforcing spacing. A valid saved grid must not be constrained by the
+        // classic position of a neighbour that has not been read yet.
+        for (int i = 1; i < hz.length; i++) hz[i] = Math.max(hz[i], hz[i - 1] * MIN_GAP);
+        hz[hz.length - 1] = Math.min(MAX_HZ, hz[hz.length - 1]);
+        for (int i = hz.length - 2; i >= 0; i--) hz[i] = Math.min(hz[i], hz[i + 1] / MIN_GAP);
+        shape = new BandShape(hz, widths, shape.shelfHz, shape.shelfMb);
         if (shelf != null && !shelf.trim().isEmpty()) {
             String[] parts = shelf.split(":");
             double corner = parts.length == 2 ? read(parts[0], shape.shelfHz) : shape.shelfHz;

@@ -31,6 +31,7 @@ final class LocalMusicScreen extends SettingsScreen {
     static final String ID = "local_music";
 
     private static final int REQUEST_IMPORT = 1;
+    private static final int REQUEST_LINK = 2;
 
     /** The tracks, in a list that makes rows only for what is on screen: a library may hold thousands of files. */
     private ListView trackList;
@@ -64,21 +65,13 @@ final class LocalMusicScreen extends SettingsScreen {
                 text("Импортировать файлы", "Import files"),
                 text("MP3, M4A, FLAC, OGG, WAV. Файлы копируются в память приложения.",
                         "MP3, M4A, FLAC, OGG, WAV. Files are copied into the app storage."),
-                v -> {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("audio/*")
-                            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                    try {
-                        activity.startActivityForResult(intent, REQUEST_IMPORT);
-                    } catch (ActivityNotFoundException | SecurityException ex) {
-                        // Some firmware has no system document picker.
-                        Logger.printException(() -> "Could not open the file picker", ex);
-                        Toast.makeText(activity, text("Не найдено приложение для выбора файлов",
-                                "No app to pick files was found"), Toast.LENGTH_LONG).show();
-                    }
-                }
+                v -> pickFiles(REQUEST_IMPORT)
         ));
+        header.addView(ui.createActionRow(
+                text("Добавить файлы без копирования", "Link files without copying"),
+                text("Для аудиофайлов, доступных на устройстве. Если файл переместить, ссылка перестанет работать.",
+                        "For audio files readable on the device. Moving a file breaks its link."),
+                v -> pickFiles(REQUEST_LINK)));
         header.addView(ui.createSubHeading(text("Треки", "Tracks")));
         emptyNote = ui.createText("Body.Secondary", text("Пока пусто. Нажмите «Импортировать файлы».",
                 "Nothing here yet. Tap \"Import files\"."));
@@ -102,6 +95,20 @@ final class LocalMusicScreen extends SettingsScreen {
                 showLocalTracks(tracks);
             });
         });
+    }
+
+    private void pickFiles(int request) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("audio/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            activity.startActivityForResult(intent, request);
+        } catch (ActivityNotFoundException | SecurityException ex) {
+            Logger.printException(() -> "Could not open the file picker", ex);
+            Toast.makeText(activity, text("Не найдено приложение для выбора файлов",
+                    "No app to pick files was found"), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showLocalTracks(List<LocalMusic.Track> tracks) {
@@ -152,7 +159,8 @@ final class LocalMusicScreen extends SettingsScreen {
                 .setNeutralButton(text("В плейлист…", "To playlist…"), (dialog, which) ->
                         LocalAdditions.pickPlaylist(activity, LocalAdditions.fileEntry(track.file)))
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(text("Удалить файл", "Delete file"), (dialog, which) ->
+                .setPositiveButton(LocalMusic.isLinked(track.file) ? text("Убрать ссылку", "Remove link")
+                        : text("Удалить файл", "Delete file"), (dialog, which) ->
                         // Deleting also writes the cover prefs and scans the covers folder.
                         Utils.runOnBackgroundThread(() -> {
                             try {
@@ -186,7 +194,8 @@ final class LocalMusicScreen extends SettingsScreen {
 
     @Override
     void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode != REQUEST_IMPORT || resultCode != Activity.RESULT_OK || data == null) return;
+        boolean link = requestCode == REQUEST_LINK;
+        if ((!link && requestCode != REQUEST_IMPORT) || resultCode != Activity.RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null) {
             for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -196,9 +205,13 @@ final class LocalMusicScreen extends SettingsScreen {
 
         Toast.makeText(activity, text("Импортирую…", "Importing…"), Toast.LENGTH_SHORT).show();
         Utils.runOnBackgroundThread(() -> {
-            int count = LocalMusic.importFiles(activity, uris);
+            int count = link ? LocalMusic.linkFiles(activity, uris).size() : LocalMusic.importFiles(activity, uris);
             Utils.runOnMainThread(() -> {
-                Toast.makeText(activity, text("Импортировано: " + count, "Imported: " + count), Toast.LENGTH_SHORT).show();
+                String message = link
+                        ? text("Добавлено ссылок: " + count + " из " + uris.size(),
+                            "Files linked: " + count + " of " + uris.size())
+                        : text("Импортировано: " + count, "Imported: " + count);
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
                 reloadLocalTracks();
             });
         });

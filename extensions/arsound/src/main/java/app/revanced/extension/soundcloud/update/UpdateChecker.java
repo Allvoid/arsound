@@ -45,7 +45,7 @@ import app.revanced.extension.soundcloud.shared.Screens;
 @SuppressWarnings("unused")
 public final class UpdateChecker {
     /** Must match {@code version} in gradle.properties. */
-    public static final String VERSION = "1.3.1";
+    public static final String VERSION = "1.3.2-test.1";
 
     public static final String REPOSITORY_URL = "https://github.com/Allvoid/arsound";
     /** The ready APK of every version is posted here. */
@@ -89,6 +89,7 @@ public final class UpdateChecker {
                 .add("permissions", WelcomePermissions::onActivityResumed)
                 .add("music access", MusicAccess::onActivityResumed)
                 .add("download index", DownloadIndex::onActivityResumed)
+                .add("download queue", app.revanced.extension.soundcloud.download.OwnDownloadService::onActivityResumed)
                 .add("vivo card", VivoMusicCard::onActivityResumed)
                 .add("download progress", DownloadProgress::onActivityResumed, DownloadProgress::onActivityPaused)
                 .add("progress pill", ProgressPill::onActivityResumed)

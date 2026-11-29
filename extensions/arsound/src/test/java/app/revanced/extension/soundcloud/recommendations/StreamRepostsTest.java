@@ -40,4 +40,22 @@ public class StreamRepostsTest {
         List<String> items = Collections.emptyList();
         assertSame(items, StreamReposts.without(items, item -> true));
     }
+
+    private static final class ApiRepostedFeedItem {
+    }
+
+    private static final class ApiPostedFeedItem {
+    }
+
+    private static final class ApiPromotedFeedItem {
+    }
+
+    @Test
+    public void followingFeedHidesOnlyApiRepostedFeedItem() {
+        Object post = new ApiPostedFeedItem();
+        Object repost = new ApiRepostedFeedItem();
+        Object promoted = new ApiPromotedFeedItem();
+        List<Object> items = Arrays.asList(post, repost, promoted);
+        assertEquals(Arrays.asList(post, promoted), StreamReposts.without(items, StreamReposts::isFollowingRepost));
+    }
 }

@@ -63,7 +63,7 @@ final class SearchLayers implements ViewTreeObserver.OnPreDrawListener, View.OnA
     @Override
     public boolean onPreDraw() {
         boolean cover = upper.getVisibility() == View.VISIBLE;
-        if (cover) clearEmptyStates();
+        clearEmptyStates(cover);
         if (cover != covered) {
             covered = cover;
             for (View view : lower) {
@@ -78,11 +78,17 @@ final class SearchLayers implements ViewTreeObserver.OnPreDrawListener, View.OnA
      * long after the screen: its container is filled with the surface colour, a plate over the whole wallpaper. Cleared
      * as it comes, and only that container: the rows of a list keep their own fills.
      */
-    private void clearEmptyStates() {
+    private void clearEmptyStates(boolean cover) {
         long now = android.os.SystemClock.uptimeMillis();
         if (emptyId == 0 || now - lastEmptyLook < EMPTY_LOOK_MS) return;
         lastEmptyLook = now;
-        clearEmptyStates(upper, 0);
+        if (cover) {
+            clearEmptyStates(upper, 0);
+        } else {
+            for (View view : lower) {
+                if (view != null) clearEmptyStates(view, 0);
+            }
+        }
     }
 
     private void clearEmptyStates(View view, int depth) {

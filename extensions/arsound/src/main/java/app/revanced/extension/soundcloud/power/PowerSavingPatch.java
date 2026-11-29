@@ -23,6 +23,7 @@ public final class PowerSavingPatch {
         host = host.toLowerCase(java.util.Locale.US);
         if (host.equals("events.statsigapi.net")) return true;
         if (host.endsWith("prodregistryv2.org") && path.contains("log_event")) return true;
+        if (host.contains("appsflyer.com") || host.contains("appsflyersdk.com")) return true;
         return host.contains("moengage.com");
     }
 

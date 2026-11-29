@@ -51,6 +51,8 @@ public final class PlayerStatusBar {
     private static WeakReference<Drawable> measured = new WeakReference<>(null);
     private static boolean measuredLight;
     private static int generation;
+    /** Whether an activity of the app is currently in the foreground; polling pauses in the background. */
+    private static boolean foreground = true;
 
     private PlayerStatusBar() {
     }
@@ -63,8 +65,26 @@ public final class PlayerStatusBar {
     /** Called by {@link PlayerSheet} with every state of the sheet. */
     static void onSheet(int state) {
         handler.removeCallbacks(check);
-        if (state == PlayerSheet.EXPANDED) handler.post(check);
-        else restore();
+        if (state == PlayerSheet.EXPANDED) {
+            if (foreground) handler.post(check);
+        } else {
+            restore();
+        }
+    }
+
+    /** Resumes cover brightness checks when the app returns to the foreground with the player open. */
+    public static void onActivityResumed(Activity activity) {
+        foreground = true;
+        if (PlayerSheet.isExpanded()) {
+            handler.removeCallbacks(check);
+            handler.post(check);
+        }
+    }
+
+    /** Stops the periodic cover check while the app is paused or the screen is off. */
+    public static void onActivityPaused(Activity activity) {
+        foreground = false;
+        handler.removeCallbacks(check);
     }
 
     private static void check() {
@@ -73,6 +93,7 @@ public final class PlayerStatusBar {
             restore();
             return;
         }
+        if (!foreground) return;
         handler.postDelayed(check, CHECK_MS);
         try {
             View artwork = currentArtwork();

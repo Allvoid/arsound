@@ -55,6 +55,9 @@ public final class PlaybackTimeline extends Timber.Tree {
     private static String lastError;
     private static boolean playing;
     private static long stallAt;
+    /** Last logged PlaybackState code per tag, to suppress 500 ms progress ticks with unchanged state. */
+    private static volatile String lastMediaServiceState;
+    private static volatile String lastMediaControllerState;
 
     private PlaybackTimeline() {
     }
@@ -99,12 +102,47 @@ public final class PlaybackTimeline extends Timber.Tree {
         try {
             boolean wanted = tag != null && TAGS.contains(tag);
             if (!wanted && priority < WARN) return;
+            if (priority < WARN && isProgressSpam(tag, message)) return;
 
             PlaybackLog.append((tag == null ? "?" : tag) + "/" + level(priority), message);
             if (wanted) track(tag, priority, message);
         } catch (Exception ignored) {
             // Logging must never break playback.
         }
+    }
+
+    /**
+     * SoundCloud logs playback position three times every 500 ms while playing, waking the writer thread and flushing
+     * disk constantly without adding diagnostic value. Skip those ticks, keeping state changes and warnings/errors.
+     */
+    private static boolean isProgressSpam(String tag, String message) {
+        if (tag == null || message == null) return false;
+        if (tag.equals("ExoPlayerAdapter")) {
+            return message.startsWith("onProgressChanged(");
+        }
+        if ((tag.equals("MediaService") || tag.equals("MediaControllerCallback"))
+                && message.startsWith("onPlaybackStateChanged")) {
+            String state = playbackStateCode(message);
+            if (state == null) return false;
+            if (tag.equals("MediaService")) {
+                if (state.equals(lastMediaServiceState)) return true;
+                lastMediaServiceState = state;
+            } else {
+                if (state.equals(lastMediaControllerState)) return true;
+                lastMediaControllerState = state;
+            }
+        }
+        return false;
+    }
+
+    private static String playbackStateCode(String message) {
+        int start = message.indexOf("state=");
+        if (start < 0) return null;
+        start += 6;
+        int end = message.indexOf(',', start);
+        if (end < 0) end = message.indexOf('}', start);
+        if (end <= start) return null;
+        return message.substring(start, end);
     }
 
     private static synchronized void track(String tag, int priority, String message) {

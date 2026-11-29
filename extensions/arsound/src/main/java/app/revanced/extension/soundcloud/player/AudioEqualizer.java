@@ -154,6 +154,17 @@ public final class AudioEqualizer {
         SoftEqualizer.publish();
     }
 
+    /** Whether smooth loudness normalization is enabled. */
+    public static boolean isLoudnessNormalizationEnabled() {
+        return app.revanced.extension.soundcloud.settings.BoolSettings.LOUDNESS_NORMALIZATION.get();
+    }
+
+    /** Turns smooth loudness normalization on or off; the sound that plays now follows at once. */
+    public static void setLoudnessNormalization(boolean enabled) {
+        app.revanced.extension.soundcloud.settings.BoolSettings.LOUDNESS_NORMALIZATION.set(enabled);
+        SoftEqualizer.publish();
+    }
+
     /** The chosen reverb or bass changed: the sound that plays now follows. */
     public static void onVersionsChanged() {
         SoftEqualizer.publish();
@@ -161,19 +172,28 @@ public final class AudioEqualizer {
 
     /** What the sound is shaped by now, from the settings. */
     static EffectParams currentParams() {
-        float[] bands = new float[EffectParams.BANDS];
-        if (isEnabled()) {
-            short[] levels = levels(EffectParams.BANDS);
-            for (int i = 0; i < bands.length; i++) bands[i] = levels[i] / 100f;
-        }
+        boolean enabled = isEnabled();
         // The track that plays may keep a reverb or a bass boost of its own (TrackSpeeds); the others follow the common choice.
         String urn = SlowedPlayback.currentUrn();
         VersionStrength bass = urn == null ? TrackVersions.bass() : TrackSpeeds.bassOf(urn);
         VersionStrength reverb = urn == null ? TrackVersions.reverb() : TrackSpeeds.reverbOf(urn);
         // The extended equalizer's own places, widths and shelf; the plain mode keeps the classic octaves (#116).
-        BandShape shape = shape();
-        return new EffectParams(bands, preamp() / 100f, bass.bassShelfDb(), reverb.ordinal(),
-                shape.hz, shape.width, shape.shelfHz, shape.shelfMb / 100f);
+        return currentParams(enabled, enabled ? levels(EffectParams.BANDS) : new short[EffectParams.BANDS],
+                shape(), preamp() / 100f, bass.bassShelfDb(), reverb.ordinal(), isLoudnessNormalizationEnabled());
+    }
+
+    /** The EQ switch gates both bands and its shelf; preamp and track-version effects have their own switches. */
+    static EffectParams currentParams(boolean enabled, short[] levels, BandShape shape, float preampDb,
+                                      float bassDb, int reverb) {
+        return currentParams(enabled, levels, shape, preampDb, bassDb, reverb, false);
+    }
+
+    static EffectParams currentParams(boolean enabled, short[] levels, BandShape shape, float preampDb,
+                                      float bassDb, int reverb, boolean loudnessNormalization) {
+        float[] bands = new float[EffectParams.BANDS];
+        if (enabled) for (int i = 0; i < bands.length; i++) bands[i] = levels[i] / 100f;
+        return new EffectParams(bands, preampDb, bassDb, reverb,
+                shape.hz, shape.width, shape.shelfHz, enabled ? shape.shelfMb / 100f : 0f, loudnessNormalization);
     }
 
     /**

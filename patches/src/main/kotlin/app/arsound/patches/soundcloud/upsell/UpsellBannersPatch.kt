@@ -25,6 +25,20 @@ private val BytecodePatchContext.bannerAdPlaceholderRenderMethod by gettingFirst
     parameterTypes("Lcom/soundcloud/android/sdui/components/SDUIView\$BannerAdPlaceholder;", "Landroidx/compose/runtime/Composer;", "I")
 }
 
+/** The "UPGRADE" / "УЛУЧШИТЬ" button in the Library top app bar, which sells an unusable subscription and truncates the title. */
+private val BytecodePatchContext.libraryUpgradeButtonMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/features/library/main/ui/LibraryAppBarKt;")
+    name("c")
+    returnType("V")
+    parameterTypes(
+        "Lcom/soundcloud/android/upsell/UpsellType;",
+        "Lkotlin/jvm/functions/Function0;",
+        "Landroidx/compose/ui/Modifier;",
+        "Landroidx/compose/runtime/Composer;",
+        "I",
+    )
+}
+
 /** Decides whether the library may show its own "Get SoundCloud Go+" banner. */
 private val BytecodePatchContext.canDisplayUpsellBannerMethod by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/upsell/InlineUpsellOperations;")
@@ -37,7 +51,7 @@ private val BytecodePatchContext.canDisplayUpsellBannerMethod by gettingFirstMet
 internal val upsellBannersPatch = bytecodePatch {
     apply {
         // Returning before the render method starts its Compose group leaves nothing on screen.
-        listOf(upsellPlaceholderRenderMethod, bannerAdPlaceholderRenderMethod).forEach { method ->
+        listOf(upsellPlaceholderRenderMethod, bannerAdPlaceholderRenderMethod, libraryUpgradeButtonMethod).forEach { method ->
             method.insertGuard(HIDE_IN_APP_MESSAGES_CALL, GuardExit.ReturnVoid)
         }
 

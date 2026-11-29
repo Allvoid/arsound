@@ -349,6 +349,60 @@ abstract class DownloadLocation {
             request.setDestinationInExternalPublicDir(directory, subFolder + "/" + fileName);
         }
 
+        /** In-app transfers (notably per-app VPNs) write directly, hidden until complete. Android 10+. */
+        @Override
+        Writing startFile(Context context, String fileName, String mimeType) throws IOException {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return super.startFile(context, fileName, mimeType);
+            android.content.ContentResolver resolver = context.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, path());
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri uri = resolver.insert(collection(), values);
+            if (uri == null) throw new IOException("The file could not be created in " + id());
+            try {
+                OutputStream initial = resolver.openOutputStream(uri, "wt");
+                if (initial == null) throw new IOException("The file could not be opened");
+                return new Writing() {
+                    private OutputStream output = initial;
+
+                    @Override public OutputStream stream() { return output; }
+
+                    @Override public OutputStream restart() throws IOException {
+                        output.close();
+                        output = resolver.openOutputStream(uri, "wt");
+                        if (output == null) throw new IOException("The file could not be reopened");
+                        return output;
+                    }
+
+                    @Override public long freeBytes() {
+                        return Environment.getExternalStorageDirectory().getUsableSpace();
+                    }
+
+                    @Override public Saved finish() throws IOException {
+                        output.close();
+                        ContentValues done = new ContentValues();
+                        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        if (resolver.update(uri, done, null, null) != 1) throw new IOException("The file could not be published");
+                        String actual = savedName(context, uri);
+                        return new Saved(actual == null ? fileName : actual, uri);
+                    }
+
+                    @Override public void abort() {
+                        try { if (output != null) output.close(); } catch (IOException ignored) { }
+                        try { resolver.delete(uri, null, null); } catch (Exception ex) {
+                            Logger.printInfo(() -> "Could not remove unfinished download " + uri + ": " + ex);
+                        }
+                    }
+                };
+            } catch (Exception ex) {
+                resolver.delete(uri, null, null);
+                if (ex instanceof IOException) throw (IOException) ex;
+                throw new IOException(ex);
+            }
+        }
+
         @Override
         boolean isAvailable(Context context) {
             return true;

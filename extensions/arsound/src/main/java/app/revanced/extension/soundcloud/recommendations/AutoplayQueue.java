@@ -114,6 +114,22 @@ public final class AutoplayQueue {
         }
     }
 
+    /** The normalized urn of the currently playing track, or null if it cannot be read. */
+    static String playingUrn() {
+        Object manager = queueManager.get();
+        if (manager == null) return null;
+        try {
+            Object queue = queueOf(manager);
+            int position = positionOf(manager);
+            List<?> items = (List<?>) queue.getClass().getMethod("items").invoke(queue);
+            if (position < 0 || position >= items.size()) return null;
+            Object urn = items.get(position).getClass().getMethod("getUrn").invoke(items.get(position));
+            return urn == null ? null : TrackUrn.normalize(urn);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     /** The class loader of SoundCloud's classes, once the queue manager exists; null before. */
     static ClassLoader classLoader() {
         Object manager = queueManager.get();
@@ -152,6 +168,39 @@ public final class AutoplayQueue {
         } catch (Exception ex) {
             Logger.printException(() -> "Autoplay: could not add tracks to the queue", ex);
             return false;
+        }
+    }
+
+    /**
+     * Removes upcoming queue entries (after the playing position) whose normalized URN matches {@code shouldRemove}.
+     * Only entries after the playing position are touched so the playing track's index stays intact. Main thread only.
+     *
+     * @return How many upcoming items were removed.
+     */
+    static int removeUpcomingMatching(java.util.function.Predicate<String> shouldRemove) {
+        Object manager = queueManager.get();
+        if (manager == null || shouldRemove == null) return 0;
+        try {
+            Object queue = queueOf(manager);
+            int position = positionOf(manager);
+            List<?> entries = (List<?>) queue.getClass().getMethod("getEntries").invoke(queue);
+            int removed = 0;
+            synchronized (entries) {
+                for (int index = entries.size() - 1; index > position; index--) {
+                    Object item = Getters.get(entries.get(index), "getPlayQueueItem");
+                    if (item == null) continue;
+                    Object urn = Getters.get(item, "getUrn");
+                    if (urn == null) continue;
+                    if (shouldRemove.test(TrackUrn.normalize(urn))) {
+                        entries.remove(index);
+                        removed++;
+                    }
+                }
+            }
+            return removed;
+        } catch (Exception ex) {
+            Logger.printException(() -> "Autoplay: could not remove matching upcoming tracks", ex);
+            return 0;
         }
     }
 

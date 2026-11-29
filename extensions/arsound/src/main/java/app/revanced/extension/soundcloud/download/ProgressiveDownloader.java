@@ -12,15 +12,15 @@ import java.util.function.BooleanSupplier;
 import app.revanced.extension.shared.Logger;
 
 /**
- * Saves a track that SoundCloud offers as one file, into a location the download manager cannot write to (a folder the
- * user picked): the app fetches the file itself and writes it into the folder as it arrives.
+ * Saves a track that SoundCloud offers as one file, into a picked folder or, with a VPN on Android 10+, the public
+ * music folder: the app fetches the file itself and writes it into the folder as it arrives.
  * <p>
  * Nothing is staged in the cache of the phone first, unlike an HLS track, which has to be a file on the phone to be
  * packed. The room of the phone is often the very reason a folder on a card is picked, and a download of an author
  * can be hundreds of megabytes.
  * <p>
  * Where the download manager can write, it fetches the file itself and does so in the background even when the app
- * is closed ({@link DownloadTrackPatch#enqueue}); this class is the way into the other locations. It runs on the
+ * is closed ({@link DownloadTrackPatch#enqueue}); a VPN uses this class to retain the app's network route. It runs on the
  * same pool as the HLS assembly and is counted the same way, so the progress counter, the spinner of the track and
  * the check of a playlist see no difference.
  */
@@ -58,6 +58,7 @@ final class ProgressiveDownloader {
             }
             DownloadLocation.Saved saved = writing.finish();
             finished = true;
+            if (saved.uri != null) MediaTags.tag(context, saved.uri, track.title, track.artist);
             DownloadIndex.Ref file = new DownloadIndex.Ref(location.id(), saved.name,
                     saved.uri == null ? null : saved.uri.toString());
             DownloadIndex.noteSaved(context, file, written);
@@ -97,6 +98,7 @@ final class ProgressiveDownloader {
         int failures = 0;
         int breaks = 0;
         while (true) {
+            if (cancelled.getAsBoolean()) return -1;
             HttpURLConnection connection = null;
             // Whether this try got any of the file: a long file over a poor link breaks more than three times.
             boolean progressed = false;
@@ -135,6 +137,7 @@ final class ProgressiveDownloader {
                 // total still ends a link that never holds.
                 if (progressed) failures = 0;
                 breaks++;
+                if (cancelled.getAsBoolean()) return -1;
                 if (ex instanceof HlsDownloader.NoSpaceException || DownloadLocation.isFull(ex)
                         || failures >= DownloadHttp.MAX_RETRIES || breaks >= MAX_BREAKS || !DownloadHttp.isTransient(ex)
                         || Thread.currentThread().isInterrupted()) {
@@ -145,6 +148,7 @@ final class ProgressiveDownloader {
                 Logger.printInfo(() -> "Download of " + url + " failed after " + kept + " bytes (" + ex + "), trying again in "
                         + pause + " ms");
                 Thread.sleep(pause);
+                if (cancelled.getAsBoolean()) return -1;
             } finally {
                 if (connection != null) connection.disconnect();
             }

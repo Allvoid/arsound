@@ -26,13 +26,16 @@ public class PlayModeTest {
         assertEquals(PlayMode.REPEAT_ALL, PlayMode.ORDER.next());
         assertEquals(PlayMode.REPEAT_ONE, PlayMode.REPEAT_ALL.next());
         assertEquals(PlayMode.SHUFFLE, PlayMode.REPEAT_ONE.next());
-        assertEquals(PlayMode.ORDER, PlayMode.SHUFFLE.next());
+        assertEquals(PlayMode.SHUFFLE_REPEAT_ALL, PlayMode.SHUFFLE.next());
+        assertEquals(PlayMode.ORDER, PlayMode.SHUFFLE_REPEAT_ALL.next());
     }
 
     @Test
-    public void shuffledQueueIsShuffleWhateverItRepeats() {
+    public void shuffledQueueSeparatesRepeatAllFromPlainShuffle() {
         assertEquals(PlayMode.SHUFFLE, PlayMode.of(true, null));
-        assertEquals(PlayMode.SHUFFLE, PlayMode.of(true, "REPEAT_ALL"));
+        assertEquals(PlayMode.SHUFFLE, PlayMode.of(true, "REPEAT_NONE"));
+        assertEquals(PlayMode.SHUFFLE, PlayMode.of(true, "REPEAT_ONE"));
+        assertEquals(PlayMode.SHUFFLE_REPEAT_ALL, PlayMode.of(true, "REPEAT_ALL"));
     }
 
     @Test
@@ -47,8 +50,10 @@ public class PlayModeTest {
     public void titleFollowsTheLanguage() {
         Locale.setDefault(new Locale("ru"));
         assertEquals("Вперемешку", PlayMode.SHUFFLE.title());
+        assertEquals("Вперемешку по кругу", PlayMode.SHUFFLE_REPEAT_ALL.title());
         Locale.setDefault(Locale.ENGLISH);
         assertEquals("Repeat track", PlayMode.REPEAT_ONE.title());
+        assertEquals("Shuffle & repeat", PlayMode.SHUFFLE_REPEAT_ALL.title());
     }
 
     @Test
@@ -57,5 +62,6 @@ public class PlayModeTest {
         assertEquals("arsound_play_mode_repeat_all", PlayMode.REPEAT_ALL.icon);
         assertEquals("arsound_play_mode_repeat_one", PlayMode.REPEAT_ONE.icon);
         assertEquals("arsound_play_mode_shuffle", PlayMode.SHUFFLE.icon);
+        assertEquals("arsound_play_mode_shuffle_repeat_all", PlayMode.SHUFFLE_REPEAT_ALL.icon);
     }
 }

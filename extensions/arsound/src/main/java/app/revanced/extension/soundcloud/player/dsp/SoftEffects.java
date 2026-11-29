@@ -60,6 +60,9 @@ public final class SoftEffects {
     /** A scratch filter to work a design out in, so the real one can glide to it. */
     private final Biquad designer = new Biquad();
     private final SoftReverb reverb = new SoftReverb();
+    private final LoudnessNormalizer normalizer = new LoudnessNormalizer();
+    private volatile int trackGeneration;
+    private int appliedTrackGeneration;
     private final Ramp preamp = new Ramp(1);
     private final Ramp wet = new Ramp(0);
     private final Ramp feedback = new Ramp(0);
@@ -86,6 +89,11 @@ public final class SoftEffects {
         this.params = params == null ? EffectParams.NONE : params;
     }
 
+    /** Called when playback moves to a different track so loudness normalization re-acquires cleanly. */
+    public void onNewTrack() {
+        trackGeneration++;
+    }
+
     /** A new stream: its format. The state of the filters is cleared, and the settings are taken at once on the first buffer. */
     public void configure(int sampleRate, int channels, int encoding) {
         this.sampleRate = sampleRate;
@@ -93,6 +101,8 @@ public final class SoftEffects {
         this.encoding = encoding;
         for (Biquad filter : filters) filter.setChannels(channels);
         reverb.configure(sampleRate, channels);
+        normalizer.configure(sampleRate, channels);
+        appliedTrackGeneration = trackGeneration;
         releasePerSample = 1 - Math.exp(-1.0 / (RELEASE_MS / 1000.0 * sampleRate));
         flatReleasePerSample = 1 - Math.exp(-1.0 / (FLAT_RELEASE_MS / 1000.0 * sampleRate));
         glideFrames = Math.max(1, (int) Math.round(GLIDE_MS / 1000.0 * sampleRate));
@@ -113,6 +123,7 @@ public final class SoftEffects {
     public void flush() {
         for (Biquad filter : filters) filter.clear();
         reverb.clear();
+        normalizer.flush();
         limiterGain = 1;
     }
 
@@ -213,10 +224,10 @@ public final class SoftEffects {
         }
     }
 
-    /** Whether nothing is left in the chain: no filter, no reverb, the preamp at rest at 1. */
+    /** Whether nothing is left in the chain: no filter, no reverb, the preamp at rest at 1, loudness bypass settled. */
     private boolean isChainIdle() {
         for (boolean on : filterOn) if (on) return false;
-        return !reverbOn && !preamp.isGliding() && preamp.value() == 1.0;
+        return !reverbOn && !preamp.isGliding() && preamp.value() == 1.0 && normalizer.isBypassSettled();
     }
 
     /** One frame of everything that glides. */
@@ -243,6 +254,11 @@ public final class SoftEffects {
         // What settled since the last buffer goes out first, so a setting that brings it back starts it from nothing.
         retireSettled();
         refresh();
+        int gen = trackGeneration;
+        if (gen != appliedTrackGeneration) {
+            appliedTrackGeneration = gen;
+            normalizer.onNewTrack();
+        }
         // Flat settings are a plain copy, but only once the glide to flat is over and the limiter let go, or the sound would jump.
         boolean flat = applied.isNeutral() && isChainIdle();
         if (flat && limiterGain >= LIMITER_RELEASED) {
@@ -253,6 +269,7 @@ public final class SoftEffects {
         // go and holds nothing down (a loud master would else be held under the ceiling for as long as it plays).
         boolean clamp = !flat;
         double release = applied.isNeutral() ? flatReleasePerSample : releasePerSample;
+        boolean runNormalizer = applied.loudnessNormalization || !normalizer.isBypassSettled();
         boolean isFloat = encoding == ENCODING_PCM_FLOAT;
         int sampleBytes = isFloat ? 4 : 2;
         int frames = input.remaining() / (sampleBytes * channels);
@@ -265,6 +282,15 @@ public final class SoftEffects {
                 double y = shape(channel, x);
                 frameBuffer[channel] = y;
                 peak = Math.max(peak, Math.abs(y));
+            }
+            if (runNormalizer) {
+                double normGain = normalizer.nextGain(frameBuffer, applied.loudnessNormalization);
+                peak = 0;
+                for (int channel = 0; channel < channels; channel++) {
+                    double y = frameBuffer[channel] * normGain;
+                    frameBuffer[channel] = y;
+                    peak = Math.max(peak, Math.abs(y));
+                }
             }
             // One gain for all the channels of a frame, so the stereo image does not shift.
             double gain = limitGain(peak, clamp, release);

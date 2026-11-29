@@ -31,6 +31,37 @@ private val BytecodePatchContext.inboxPollingMethod by gettingFirstMethodDeclara
 }
 
 /**
+ * FCM token registration: always fails with FIS_AUTH_ERROR on a renamed/re-signed package,
+ * waking GMS IPC and the network radio repeatedly during playback.
+ */
+private val BytecodePatchContext.fcmRegisterTokenMethod by gettingFirstMethodDeclaratively {
+    name("registerToken")
+    definingClass("Lcom/soundcloud/android/fcm/DefaultFcmRegistrationController;")
+    parameterTypes("Lkotlin/coroutines/Continuation;")
+    returnType("Ljava/lang/Object;")
+}
+
+private val BytecodePatchContext.fcmRegisterTokenIfNeededMethod by gettingFirstMethodDeclaratively {
+    name("registerTokenIfNeeded")
+    definingClass("Lcom/soundcloud/android/fcm/DefaultFcmRegistrationController;")
+    parameterTypes("Lkotlin/coroutines/Continuation;")
+    returnType("Ljava/lang/Object;")
+}
+
+/**
+ * AppsFlyer SDK startup: always fails with HTTP 404 on a renamed package and retries in the background.
+ */
+private val BytecodePatchContext.appsFlyerStartMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/analytics/appsflyer/CatchingAppsFlyerLibWrapper;")
+    parameterTypes(
+        "Landroid/content/Context;",
+        "Lkotlin/jvm/functions/Function0;",
+        "Lkotlin/coroutines/jvm/internal/ContinuationImpl;",
+    )
+    returnType("Ljava/lang/Object;")
+}
+
+/**
  * Updates the wake and Wi-Fi locks from the playback state: {@code ExoPlayerImpl.R()}. The only method
  * without parameters that calls the Wi-Fi lock; its obfuscated name changes between versions.
  */
@@ -81,5 +112,28 @@ val powerSavingPatch = bytecodePatch {
                 """,
             )
         }
+
+        // Skip futile FCM registration & AppsFlyer startup on re-signed/renamed packages.
+        fcmRegisterTokenMethod.addInstructions(
+            0,
+            """
+                const/4 p0, 0x0
+                return-object p0
+            """,
+        )
+        fcmRegisterTokenIfNeededMethod.addInstructions(
+            0,
+            """
+                const/4 p0, 0x0
+                return-object p0
+            """,
+        )
+        appsFlyerStartMethod.addInstructions(
+            0,
+            """
+                sget-object p0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
+                return-object p0
+            """,
+        )
     }
 }

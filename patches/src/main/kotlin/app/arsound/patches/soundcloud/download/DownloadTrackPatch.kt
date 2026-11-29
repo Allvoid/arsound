@@ -27,6 +27,19 @@ private const val EXTENSION_CLASS_DESCRIPTOR =
 private val downloadPermissionPatch = resourcePatch {
     apply {
         document("AndroidManifest.xml").use { document ->
+            for (permission in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK")) {
+                document.getNode("manifest").appendChild(
+                    document.createElement("uses-permission").apply {
+                        setAttribute("android:name", "android.permission.$permission")
+                    },
+                )
+            }
+            document.addApplicationComponent(
+                "service",
+                "android:name" to "app.revanced.extension.soundcloud.download.OwnDownloadService",
+                "android:exported" to "false",
+                "android:foregroundServiceType" to "dataSync",
+            )
             // Allows downloads without a system notification.
             document.getNode("manifest").appendChild(
                 document.createElement("uses-permission").apply {

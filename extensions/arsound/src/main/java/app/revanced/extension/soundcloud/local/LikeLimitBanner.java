@@ -82,7 +82,12 @@ final class LikeLimitBanner {
 
     private static int topInset(View view) {
         WindowInsets insets = view.getRootWindowInsets();
-        return insets == null ? 0 : insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+        if (insets == null) return 0;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+        }
+        //noinspection deprecation
+        return insets.getSystemWindowInsetTop();
     }
 
     private static View build(Context context, Kind kind, int count) {

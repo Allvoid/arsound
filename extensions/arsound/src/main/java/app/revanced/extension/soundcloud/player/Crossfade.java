@@ -25,6 +25,12 @@ public final class Crossfade {
     private static final long REPORT_GAP_MS = 1500;
     /** How close to its end the last track must have been for the next one to fade in: it ended by itself. */
     private static final long ENDED_SLACK_MS = 1500;
+    /**
+     * Maximum gap between the previous track's last progress report and the next track's start. Kept short on purpose:
+     * after a pause the last report is still recent, and a track the person picks then must start at full volume
+     * rather than fade in as if it had followed on by itself.
+     */
+    private static final long TRACK_SWITCH_WAIT_MS = REPORT_GAP_MS + ENDED_SLACK_MS;
     /** How long a track that fades in is kept silent while it has not started yet. */
     private static final long START_WAIT_MS = 15_000;
 
@@ -55,20 +61,24 @@ public final class Crossfade {
      */
     static void onPlay(Object exoPlayer, boolean newTrack, boolean overlapped) {
         try {
+            boolean muteNow;
             synchronized (lock) {
                 PlayerVolume.bind(exoPlayer);
                 handler = PlayerVolume.handler();
                 if (!newTrack) return;
                 boolean ended = duration > 0
-                        && SystemClock.uptimeMillis() - reportedAt < REPORT_GAP_MS + ENDED_SLACK_MS
+                        && SystemClock.uptimeMillis() - reportedAt < TRACK_SWITCH_WAIT_MS
                         && duration - position <= fadeLength(duration) + ENDED_SLACK_MS;
                 fadingIn = isEnabled() && ended && !overlapped;
+                muteNow = fadingIn;
                 position = 0;
                 duration = 0;
                 reported = false;
                 reportedAt = SystemClock.uptimeMillis();
             }
-            // SoundCloud may set full volume while it starts the item: the volume is set right after it.
+            // Silence immediately on the player thread so there is no loud blip before TICK runs, then reassert via TICK
+            // in case SoundCloud sets full volume right after onPlay.
+            if (muteNow) PlayerVolume.set(PlayerVolume.Source.CROSSFADE, 0f);
             handler.post(TICK);
         } catch (Throwable ex) {
             Logger.printException(() -> "Crossfade: could not follow the new track", ex);
@@ -102,11 +112,14 @@ public final class Crossfade {
             // Between two reports the position runs on at the track's speed: wall milliseconds times the factor (review r16: at 140 %
             // the fade-out lagged up to 200 ms behind the overlap's fade-in, which runs on the wall clock, and jumped at each report).
             long at = position + (reporting && reported ? mediaElapsed(now - reportedAt, CrossfadeOverlap.playingFactor()) : 0);
-            target = isEnabled() ? volumeAt(at, duration, fadingIn, fadeLength(duration)) : 1f;
-            if (target >= 1f && at >= fadeLength(duration)) fadingIn = false;
+            long fade = fadeLength(duration);
+            target = isEnabled() ? volumeAt(at, duration, fadingIn, fade) : 1f;
+            if (target >= 1f && at >= fade) fadingIn = false;
             // A track that fades in may buffer for a while before its first report: its silence is kept until then.
             boolean starting = fadingIn && !reported && now - reportedAt < START_WAIT_MS;
-            again = (reporting || starting) && target < 1f;
+            // Keep ticking within 1 s of the fade-out boundary so the fade starts on the exact frame instead of up to 500 ms late.
+            boolean nearFadeOut = isEnabled() && duration > 0 && duration - at <= fade + 1_000;
+            again = (reporting || starting) && (target < 1f || nearFadeOut);
         }
         PlayerVolume.set(PlayerVolume.Source.CROSSFADE, target);
         if (again) handler.postDelayed(TICK, TICK_MS);
@@ -124,8 +137,8 @@ public final class Crossfade {
 
     /**
      * The volume at a place of a track: fading in from its start (when it fades in), fading out towards its end, full
-     * in between. The fade follows the square of the way through it, so it sounds even rather than sudden at the
-     * quiet end.
+     * in between. Uses an equal-power sine curve ({@code sin(level * pi/2)}) matching {@link CrossfadeOverlap}, so the
+     * combined loudness of two overlapping tracks stays level ({@code sin^2 + cos^2 = 1}) with no midpoint dip.
      *
      * @param duration 0 while the length is not known yet: then only the fade in applies.
      */
@@ -134,6 +147,6 @@ public final class Crossfade {
         if (fadeIn && position < fade) level = Math.min(level, position / (float) fade);
         if (duration > 0 && duration - position < fade) level = Math.min(level, (duration - position) / (float) fade);
         level = Math.max(0f, Math.min(1f, level));
-        return level * level;
+        return (float) Math.sin(level * (Math.PI * 0.5));
     }
 }

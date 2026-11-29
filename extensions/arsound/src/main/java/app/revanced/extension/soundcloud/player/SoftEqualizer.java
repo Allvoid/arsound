@@ -49,6 +49,17 @@ public final class SoftEqualizer {
         }
     }
 
+    /** Notifies every active processor that a new track started so loudness normalization re-acquires smoothly. */
+    static void onNewTrack() {
+        synchronized (PROCESSORS) {
+            for (Iterator<WeakReference<SoftEqualizerProcessor>> it = PROCESSORS.iterator(); it.hasNext(); ) {
+                SoftEqualizerProcessor processor = it.next().get();
+                if (processor == null) it.remove();
+                else processor.onNewTrack();
+            }
+        }
+    }
+
     /** Reads the settings and hands the result to every processor: the sound that plays now follows at once. */
     static void publish() {
         try {

@@ -25,11 +25,15 @@ import app.revanced.extension.soundcloud.shared.Dimens;
  * Driven by {@link LyricsAi}, which says what each state reads and does.
  */
 final class AiPanel extends LinearLayout {
+    private static final float BUTTON_WIDTH_DP = 264f;
+
     private final TextView message;
     private final TextView pill;
+    /** Horizontal row holding the secondary actions ("Paste text" and "Load .yaml") side by side. */
+    private final LinearLayout secondaryRow;
     /** A second button under the first, for pasting the words by hand; empty while nothing is offered. */
     private final TextView pasteButton;
-    /** A third button under it, for the words from a file (a Lyricsfile of LRCLIB with its own times). */
+    /** A third button beside the paste button, for the words from a file (a Lyricsfile with its own times). */
     private final TextView fileButton;
     private final TextView suggestion;
 
@@ -40,78 +44,93 @@ final class AiPanel extends LinearLayout {
         setClickable(false);
         setVisibility(GONE);
 
+        int buttonWidth = Math.round(dp(BUTTON_WIDTH_DP));
+
         message = new TextView(context);
         message.setGravity(Gravity.CENTER);
-        message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         message.setTextColor(0xCCFFFFFF);
         message.setShadowLayer(dp(8), 0, dp(1.5f), 0x99000000);
-        message.setLineSpacing(dp(3), 1f);
-        message.setMinHeight(Math.round(dp(48)));
-        message.setPadding(Math.round(dp(32)), Math.round(dp(10)), Math.round(dp(32)), Math.round(dp(10)));
+        message.setLineSpacing(dp(2.5f), 1f);
+        message.setMinHeight(Math.round(dp(36)));
+        message.setPadding(Math.round(dp(24)), Math.round(dp(6)), Math.round(dp(24)), Math.round(dp(8)));
         addView(message, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         pill = new TextView(context);
         pill.setGravity(Gravity.CENTER);
-        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         pill.setTypeface(Typeface.DEFAULT_BOLD);
         pill.setTextColor(0xFFFFFFFF);
-        pill.setMinHeight(Math.round(dp(48)));
-        pill.setMinWidth(Math.round(dp(160)));
-        pill.setPadding(Math.round(dp(24)), Math.round(dp(10)), Math.round(dp(24)), Math.round(dp(10)));
+        pill.setSingleLine(true);
+        pill.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        pill.setMinHeight(Math.round(dp(44)));
+        pill.setPadding(Math.round(dp(18)), Math.round(dp(10)), Math.round(dp(18)), Math.round(dp(10)));
         GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(100));
-        shape.setColor(Colors.withAlpha(accent, 0x40));
-        shape.setStroke(Math.round(dp(2)), accent);
+        shape.setCornerRadius(dp(14));
+        shape.setColor(Colors.withAlpha(accent, 0x38));
+        shape.setStroke(Math.round(dp(1.5f)), Colors.withAlpha(accent, 0xCC));
         pill.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.withAlpha(accent, 0x55)), shape, null));
         pill.setVisibility(GONE);
-        LayoutParams pillParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        LayoutParams pillParams = new LayoutParams(buttonWidth, LayoutParams.WRAP_CONTENT);
         pillParams.topMargin = Math.round(dp(4));
         addView(pill, pillParams);
 
-        pasteButton = new TextView(context);
-        pasteButton.setGravity(Gravity.CENTER);
-        pasteButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        pasteButton.setTextColor(0xE6FFFFFF);
-        pasteButton.setMinHeight(Math.round(dp(48)));
-        pasteButton.setMinWidth(Math.round(dp(160)));
-        pasteButton.setPadding(Math.round(dp(24)), Math.round(dp(10)), Math.round(dp(24)), Math.round(dp(10)));
-        GradientDrawable pasteShape = new GradientDrawable();
-        pasteShape.setCornerRadius(dp(100));
-        pasteShape.setColor(0x1FFFFFFF);
-        pasteShape.setStroke(Math.round(dp(1)), 0x55FFFFFF);
-        pasteButton.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pasteShape, null));
-        pasteButton.setVisibility(GONE);
-        LayoutParams pasteParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        pasteParams.topMargin = Math.round(dp(10));
-        addView(pasteButton, pasteParams);
+        secondaryRow = new LinearLayout(context);
+        secondaryRow.setOrientation(HORIZONTAL);
+        secondaryRow.setGravity(Gravity.CENTER);
+        secondaryRow.setVisibility(GONE);
+        LayoutParams rowParams = new LayoutParams(buttonWidth, LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = Math.round(dp(8));
+        addView(secondaryRow, rowParams);
 
-        fileButton = new TextView(context);
-        fileButton.setGravity(Gravity.CENTER);
-        fileButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        fileButton.setTextColor(0xE6FFFFFF);
-        fileButton.setMinHeight(Math.round(dp(48)));
-        fileButton.setMinWidth(Math.round(dp(160)));
-        fileButton.setPadding(Math.round(dp(24)), Math.round(dp(10)), Math.round(dp(24)), Math.round(dp(10)));
-        GradientDrawable fileShape = new GradientDrawable();
-        fileShape.setCornerRadius(dp(100));
-        fileShape.setColor(0x1FFFFFFF);
-        fileShape.setStroke(Math.round(dp(1)), 0x55FFFFFF);
-        fileButton.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), fileShape, null));
-        fileButton.setVisibility(GONE);
-        LayoutParams fileParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        fileParams.topMargin = Math.round(dp(8));
-        addView(fileButton, fileParams);
+        pasteButton = secondaryActionButton(context);
+        LayoutParams pasteParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        secondaryRow.addView(pasteButton, pasteParams);
+
+        fileButton = secondaryActionButton(context);
+        LayoutParams fileParams = new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        secondaryRow.addView(fileButton, fileParams);
 
         suggestion = new TextView(context);
         suggestion.setGravity(Gravity.CENTER);
-        suggestion.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        suggestion.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         suggestion.setTextColor(accent);
         suggestion.setPaintFlags(suggestion.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         suggestion.setShadowLayer(dp(8), 0, dp(1.5f), 0x99000000);
-        suggestion.setMinHeight(Math.round(dp(48)));
-        suggestion.setPadding(Math.round(dp(32)), Math.round(dp(12)), Math.round(dp(32)), Math.round(dp(4)));
+        suggestion.setMinHeight(Math.round(dp(36)));
+        suggestion.setPadding(Math.round(dp(24)), Math.round(dp(8)), Math.round(dp(24)), Math.round(dp(4)));
         suggestion.setVisibility(GONE);
         addView(suggestion, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+    }
+
+    private TextView secondaryActionButton(Context context) {
+        TextView button = new TextView(context);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        button.setTextColor(0xE6FFFFFF);
+        button.setSingleLine(true);
+        button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        button.setMinHeight(Math.round(dp(40)));
+        button.setPadding(Math.round(dp(12)), Math.round(dp(8)), Math.round(dp(12)), Math.round(dp(8)));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(12));
+        shape.setColor(0x1EFFFFFF);
+        shape.setStroke(Math.round(dp(1)), 0x38FFFFFF);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null));
+        button.setVisibility(GONE);
+        return button;
+    }
+
+    private void updateSecondaryRow() {
+        boolean hasPaste = pasteButton.getVisibility() == VISIBLE;
+        boolean hasFile = fileButton.getVisibility() == VISIBLE;
+        secondaryRow.setVisibility(hasPaste || hasFile ? VISIBLE : GONE);
+        LayoutParams fileParams = (LayoutParams) fileButton.getLayoutParams();
+        int gap = hasPaste && hasFile ? Math.round(dp(8)) : 0;
+        if (fileParams.leftMargin != gap) {
+            fileParams.leftMargin = gap;
+            fileButton.setLayoutParams(fileParams);
+        }
     }
 
     private float dp(float value) {
@@ -136,6 +155,7 @@ final class AiPanel extends LinearLayout {
         setTap(pasteButton, null);
         fileButton.setVisibility(GONE);
         setTap(fileButton, null);
+        updateSecondaryRow();
         setContentDescription(text);
     }
 
@@ -144,13 +164,15 @@ final class AiPanel extends LinearLayout {
         pasteButton.setText(label);
         pasteButton.setVisibility(VISIBLE);
         setTap(pasteButton, action);
+        updateSecondaryRow();
     }
 
-    /** Under the paste button, one more: the same words from a file; the next {@link #show} removes it. */
+    /** Beside the paste button, one more: the same words from a file; the next {@link #show} removes it. */
     void offerFile(CharSequence label, Runnable action) {
         fileButton.setText(label);
         fileButton.setVisibility(VISIBLE);
         setTap(fileButton, action);
+        updateSecondaryRow();
     }
 
     /** Under the button, a line of advice that taps into a better choice; the next {@link #show} removes it. */

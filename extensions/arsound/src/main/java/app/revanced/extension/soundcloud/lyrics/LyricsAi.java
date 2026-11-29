@@ -155,9 +155,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
         LyricsFileImport.start(panel.getContext(), track, new LyricsFileImport.Done() {
             @Override
             public void imported(Lyrics lyrics) {
-                LyricsRepository.rememberPasted(track, lyrics);
                 // A swipe to another song while the picker was open must not show these words on that song's page.
-                if (stillOn(track)) host.showAiWords(lyrics);
+                if (stillOn(track) && panel.isAttachedToWindow()) host.showAiWords(lyrics);
             }
 
             @Override

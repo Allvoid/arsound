@@ -1,29 +1,49 @@
 package app.arsound.patches.soundcloud.analytics
 
+import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
+import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.patch.bytecodePatch
-import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 
 private const val EXTENSION_CLASS_DESCRIPTOR =
     "Lapp/revanced/extension/soundcloud/analytics/DisableTelemetryPatch;"
 
-/** Disable telemetry: Adds an option to disable SoundCloud's telemetry system. Part of the "Arsound" patch, not shown on its own. */
+/**
+ * Disable telemetry: drops UI, screen, ad, error and performance analytics when telemetry is disabled, while still
+ * allowing `PlaybackSessionEvent` through so 30-second track plays register on SoundCloud (Play History, Fan Leaderboard).
+ * Part of the "Arsound" patch, not shown on its own.
+ */
 val disableTelemetryPatch = bytecodePatch {
     dependsOn(settingsPatch)
 
     compatibleWith(
-        "com.soundcloud.android"("2025.05.27-release", "2026.10.14-release"),
+        "com.soundcloud.android"(SOUNDCLOUD_VERSION),
     )
 
     apply {
-        // An empty "backend" argument aborts the initializer, so the extension
-        // replaces the argument when telemetry is disabled in the ReVanced settings.
-        createTrackingApiMethod.addInstructions(
+        trackEventMethod.addInstructions(
             0,
             """
-                invoke-static { p1 }, $EXTENSION_CLASS_DESCRIPTOR->getTrackingBackend(Ljava/lang/String;)Ljava/lang/String;
-                move-result-object p1
+                invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->shouldTrackEvent(Ljava/lang/Object;)Z
+                move-result v0
+                if-nez v0, :allow_event
+                return-void
+                :allow_event
+                nop
             """,
         )
+        listOf(trackPlaybackPerformanceMethod, trackPlaybackErrorMethod).forEach { method ->
+            method.addInstructions(
+                0,
+                """
+                    invoke-static {}, $EXTENSION_CLASS_DESCRIPTOR->shouldTrackTelemetry()Z
+                    move-result v0
+                    if-nez v0, :allow_telemetry
+                    return-void
+                    :allow_telemetry
+                    nop
+                """,
+            )
+        }
     }
 }

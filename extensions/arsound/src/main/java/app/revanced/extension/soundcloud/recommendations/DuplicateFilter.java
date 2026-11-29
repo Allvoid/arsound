@@ -3,6 +3,8 @@ package app.revanced.extension.soundcloud.recommendations;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.settings.Settings;
@@ -87,31 +89,78 @@ public final class DuplicateFilter {
         // While "My Wave" plays, SoundCloud's own recommendations would queue up in front of the wave's next batch.
         if (MyWave.isActive()) return new ArrayList<>().iterator();
         boolean duplicates = Settings.isDuplicateFilterEnabled();
-        List<Object> result = new ArrayList<>();
+        boolean merge = Settings.isMergeEditedVersions();
         try {
-            DuplicatePass pass = new DuplicatePass();
-            boolean merge = Settings.isMergeEditedVersions();
-            SongRef seed = duplicates ? KnownTracks.get(TrackUrn.normalize(seedUrn)) : null;
-            if (seed != null) pass.keep(seed.fingerprint(merge));
-            for (String urn : AutoplayQueue.stayingUrns()) {
-                pass.keepTrack(urn);
-                SongRef queued = duplicates ? KnownTracks.get(urn) : null;
-                if (queued != null) pass.keep(queued.fingerprint(merge));
-            }
-
-            for (Object track : apiTracks) {
-                Object urn = TrackItems.urnOf(track);
-                if (pass.hasTrack(urn) || pass.dislikes(urn)) continue;
-                SongFingerprint song = duplicates ? fingerprintOf(track) : null;
-                if (pass.keeps(song)) result.add(track);
-            }
-            int removed = pass.removed(), kept = result.size();
+            List<Object> incoming = new ArrayList<>();
+            for (Object track : apiTracks) incoming.add(track);
+            String seed = seedUrn == null ? null : TrackUrn.normalize(seedUrn);
+            List<Object> result = filterAutoplayTracks(
+                    incoming, seed, AutoplayQueue.stayingUrns(), AutoplayQueue.playingUrn(),
+                    duplicates, merge, TrackDislikes::isDisliked, KnownTracks::get, TrackItems::urnOf,
+                    track -> {
+                        SongRef song = TrackItems.songOf(track);
+                        return song == null ? null : song.fingerprint(merge);
+                    });
+            int total = incoming.size(), kept = result.size(), removed = total - kept;
             Logger.printInfo(() -> "Autoplay checked, hidden: " + removed + ", queued: " + kept);
+            return result.iterator();
         } catch (Exception ex) {
             Logger.printException(() -> "Could not filter autoplay duplicates", ex);
             return apiTracks.iterator();
         }
-        return result.iterator();
+    }
+
+    /**
+     * Filters SoundCloud's autoplay response. When every returned track is already in {@code stayingUrns} (SoundCloud
+     * keeps asking for the same seed and returning the same 24 tracks), recycles non-disliked tracks except the
+     * currently playing one so autoplay does not run dry and stall at the end of the last track.
+     */
+    static List<Object> filterAutoplayTracks(
+            Iterable<?> apiTracks,
+            String seedUrn,
+            List<String> stayingUrns,
+            String playingUrn,
+            boolean duplicates,
+            boolean merge,
+            Predicate<Object> isDisliked,
+            Function<String, SongRef> knownTracks,
+            Function<Object, Object> urnOf,
+            Function<Object, SongFingerprint> fingerprintOf) {
+        List<Object> incoming = new ArrayList<>();
+        for (Object track : apiTracks) incoming.add(track);
+
+        List<Object> result = new ArrayList<>();
+        DuplicatePass pass = new DuplicatePass(isDisliked);
+        SongRef seed = duplicates && seedUrn != null ? knownTracks.apply(seedUrn) : null;
+        if (seed != null) pass.keep(seed.fingerprint(merge));
+        for (String urn : stayingUrns) {
+            pass.keepTrack(urn);
+            SongRef queued = duplicates ? knownTracks.apply(urn) : null;
+            if (queued != null) pass.keep(queued.fingerprint(merge));
+        }
+
+        for (Object track : incoming) {
+            Object urn = urnOf.apply(track);
+            if (pass.hasTrack(urn) || pass.dislikes(urn)) continue;
+            SongFingerprint song = duplicates ? fingerprintOf.apply(track) : null;
+            if (pass.keeps(song)) result.add(track);
+        }
+
+        if (result.isEmpty() && !incoming.isEmpty()) {
+            DuplicatePass fallback = new DuplicatePass(isDisliked);
+            if (playingUrn != null) {
+                fallback.keepTrack(playingUrn);
+                SongRef playingSong = duplicates ? knownTracks.apply(playingUrn) : null;
+                if (playingSong != null) fallback.keep(playingSong.fingerprint(merge));
+            }
+            for (Object track : incoming) {
+                Object urn = urnOf.apply(track);
+                if (fallback.hasTrack(urn) || fallback.dislikes(urn)) continue;
+                SongFingerprint song = duplicates ? fingerprintOf.apply(track) : null;
+                if (fallback.keeps(song)) result.add(track);
+            }
+        }
+        return result;
     }
 
     /**

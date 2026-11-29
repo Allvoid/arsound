@@ -63,8 +63,9 @@ public final class TrackOrder {
                     Logger.printInfo(() -> "Track order: no list found");
                     return;
                 }
-                new DragReorder((ViewGroup) list, TrackOrder::isTrackRow, TrackOrder::save)
-                        .onDropped(TrackOrder::reload)
+                DragReorder reorder = new DragReorder((ViewGroup) list, TrackOrder::isTrackRow, TrackOrder::save)
+                        .onDropped(TrackOrder::reload);
+                reorder.withModeHost(new PlaylistMultiSelect(root, (ViewGroup) list, reorder))
                         .install();
             } catch (Exception ex) {
                 Logger.printException(() -> "Could not set up track rearranging", ex);

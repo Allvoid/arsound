@@ -35,7 +35,7 @@ public class CrossfadeOverlapTest {
     public void theFadeInIsSilentBeforeItStartsAndFullAtItsEnd() {
         assertEquals(0f, CrossfadeOverlap.fadeInLevel(FADE_STARTS - 1, FADE_STARTS, FADE), 0f);
         assertEquals(0f, CrossfadeOverlap.fadeInLevel(FADE_STARTS, FADE_STARTS, FADE), 0f);
-        assertEquals(0.25f, CrossfadeOverlap.fadeInLevel(FADE_STARTS + FADE / 2, FADE_STARTS, FADE), 1e-6f);
+        assertEquals((float) Math.sin(Math.PI / 4), CrossfadeOverlap.fadeInLevel(FADE_STARTS + FADE / 2, FADE_STARTS, FADE), 1e-6f);
         assertEquals(1f, CrossfadeOverlap.fadeInLevel(FADE_STARTS + FADE, FADE_STARTS, FADE), 0f);
         assertEquals(1f, CrossfadeOverlap.fadeInLevel(FADE_STARTS + 2 * FADE, FADE_STARTS, FADE), 0f);
     }
@@ -48,9 +48,29 @@ public class CrossfadeOverlapTest {
     @Test
     public void theHandoffFadesOutUnderSoundCloud() {
         assertEquals(1f, CrossfadeOverlap.handoffLevel(500, 500), 0f);
-        assertEquals(0.5f, CrossfadeOverlap.handoffLevel(580, 500), 1e-6f);
-        assertEquals(0f, CrossfadeOverlap.handoffLevel(660, 500), 0f);
+        assertEquals(0.5f, CrossfadeOverlap.handoffLevel(530, 500), 1e-6f);
+        assertEquals(0f, CrossfadeOverlap.handoffLevel(560, 500), 0f);
         assertEquals(0f, CrossfadeOverlap.handoffLevel(9_000, 500), 0f);
+    }
+
+    @Test
+    public void handoffStartPositionAddsLeadScaledBySpeed() {
+        assertEquals(5_943, CrossfadeOverlap.handoffStartPosition(5_763, 180, 1f));
+        assertEquals(5_916, CrossfadeOverlap.handoffStartPosition(5_763, 180, 0.85f));
+        assertEquals(6_015, CrossfadeOverlap.handoffStartPosition(5_763, 180, 1.4f));
+    }
+
+    @Test
+    public void adaptiveHandoffLeadConvergesClampsAndIgnoresSeeks() {
+        // ExoPlayer started 50 ms behind MediaPlayer (used 180 ms lead, real lag +50 ms -> true lead 230 ms).
+        assertEquals(196, CrossfadeOverlap.nextHandoffLead(180, 180, 6_421, 6_371, 1f));
+        // ExoPlayer started 30 ms ahead (lag -30 ms -> true lead 150 ms).
+        assertEquals(170, CrossfadeOverlap.nextHandoffLead(180, 180, 6_421, 6_451, 1f));
+        // Clamped at bounds [60, 400].
+        assertEquals((180 * 2 + 400) / 3, CrossfadeOverlap.nextHandoffLead(180, 180, 6_800, 6_300, 1f));
+        assertEquals((180 * 2 + 60) / 3, CrossfadeOverlap.nextHandoffLead(180, 180, 6_000, 6_180, 1f));
+        // Huge jump (e.g. user seeked right after handoff) is ignored.
+        assertEquals(180, CrossfadeOverlap.nextHandoffLead(180, 180, 6_400, 20_000, 1f));
     }
 
     @Test
@@ -65,9 +85,13 @@ public class CrossfadeOverlapTest {
     }
 
     @Test
-    public void aSilenceWithAFadeIsAPause() {
+    public void aSilenceWithAFadeIsAPauseOnlyWhenNotAtTrackEnd() {
+        // Still receiving reports: not paused.
         assertFalse(CrossfadeOverlap.isPaused(6_000, 11_000, 10_000, 15_000));
-        assertTrue(CrossfadeOverlap.isPaused(6_000, 11_501, 10_000, 10_200));
+        // Paused mid-fade with 5 s left: detected as pause.
+        assertTrue(CrossfadeOverlap.isPaused(6_000, 11_501, 10_000, 15_000));
+        // Track reached its end (200 ms left at last report) and SoundCloud is handing off: must NOT kill overlap!
+        assertFalse(CrossfadeOverlap.isPaused(6_000, 11_501, 10_000, 10_200));
     }
 
     @Test
@@ -146,7 +170,9 @@ public class CrossfadeOverlapTest {
         assertTrue(CrossfadeOverlap.outsideChain(true, 0));
         assertTrue(CrossfadeOverlap.outsideChain(false, -2000));
         assertTrue(CrossfadeOverlap.outsideChain(false, 500));
+        assertTrue(CrossfadeOverlap.outsideChain(false, 0, true));
         assertFalse(CrossfadeOverlap.outsideChain(false, 0));
+        assertFalse(CrossfadeOverlap.outsideChain(false, 0, false));
     }
 
     @Test
@@ -211,8 +237,8 @@ public class CrossfadeOverlapTest {
         assertEquals(end - 4_286, CrossfadeOverlap.fadeStartFor(end, FADE, 1.4f));
         long start = CrossfadeOverlap.fadeStartFor(end, FADE, 0.85f);
         long wallFade = CrossfadeOverlap.wallLeft(FADE, 0.85f);
-        // Half way through the fade on the wall clock the second player is at a quarter, as the first one is at its half.
-        assertEquals(0.25f, CrossfadeOverlap.fadeInLevel(start + wallFade / 2, start, wallFade), 1e-3f);
+        // Half way through the fade on the wall clock the second player is at sin(pi/4), matching Crossfade's equal-power curve.
+        assertEquals((float) Math.sin(Math.PI / 4), CrossfadeOverlap.fadeInLevel(start + wallFade / 2, start, wallFade), 1e-3f);
         assertEquals(1f, CrossfadeOverlap.fadeInLevel(end, start, wallFade), 0f);
         // The gapless change has no fade at any speed.
         assertEquals(end, CrossfadeOverlap.fadeStartFor(end, 0, 0.85f));

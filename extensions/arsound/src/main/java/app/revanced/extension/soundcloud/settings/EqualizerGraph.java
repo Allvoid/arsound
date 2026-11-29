@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 import app.revanced.extension.soundcloud.shared.Lang;
 
@@ -49,8 +50,10 @@ final class EqualizerGraph extends View {
     private final String[] values;
     private ValueAnimator morph, grow, shrink;
     private int dragging = -1;
+    private int selected = -1;
     private float dragGrow;
     private Listener listener;
+    private IntConsumer selectListener;
 
     EqualizerGraph(Context context, int[] centerFrequenciesHz, short min, short max, int accent, int text, int card) {
         super(context);
@@ -99,7 +102,21 @@ final class EqualizerGraph extends View {
     }
 
     void setListener(Listener listener) {
-        this.listener = listener;    }
+        this.listener = listener;
+    }
+
+    /** Notified when the user touches a band handle on the graph. */
+    void setSelectListener(IntConsumer selectListener) {
+        this.selectListener = selectListener;
+    }
+
+    /** Highlights a band handle and its frequency label (used while extended mode is open; -1 clears). */
+    void setSelectedBand(int band) {
+        int next = band >= 0 && band < shown.length ? band : -1;
+        if (selected == next) return;
+        selected = next;
+        invalidate();
+    }
 
     /** Shows levels in millibels, sliding from the old curve unless told otherwise. */
     void setLevels(short[] levels, boolean animate) {
@@ -186,7 +203,8 @@ final class EqualizerGraph extends View {
         grid.setColor((text & 0x00FFFFFF) | 0x40000000);
         canvas.drawLine(16 * density, yOf(0), w - 16 * density, yOf(0), grid);
         for (int i = 0; i < shown.length; i++) {
-            grid.setColor(faint);
+            boolean isSelected = i == selected || i == dragging;
+            grid.setColor(isSelected ? ((accent & 0x00FFFFFF) | 0x4D000000) : faint);
             grid.setPathEffect(null);
             canvas.drawLine(xOf(i), yOf(max), xOf(i), yOf(min), grid);
         }
@@ -219,22 +237,27 @@ final class EqualizerGraph extends View {
         for (int i = 0; i < n; i++) {
             float x = xOf(i), y = yOf(shown[i]);
             boolean active = i == dragging;
-            float radius = (7 + (active ? 3 * dragGrow : 0)) * density;
+            boolean picked = i == selected;
+            float radius = (7 + (active ? 3 * dragGrow : (picked ? 1.5f : 0))) * density;
             if (active) {
                 dot.setColor((accent & 0x00FFFFFF) | 0x33000000);
                 canvas.drawCircle(x, y, radius + 9 * density * dragGrow, dot);
+            } else if (picked) {
+                dot.setColor((accent & 0x00FFFFFF) | 0x2B000000);
+                canvas.drawCircle(x, y, radius + 6 * density, dot);
             }
             dot.setColor(accent);
             canvas.drawCircle(x, y, radius, dot);
             dot.setColor(card);
             canvas.drawCircle(x, y, radius * .42f, dot);
 
-            label.setColor(active ? accent : (text & 0x00FFFFFF) | 0xB3000000);
-            label.setFakeBoldText(active);
+            label.setColor(active || picked ? accent : (text & 0x00FFFFFF) | 0xB3000000);
+            label.setFakeBoldText(active || picked);
             canvas.drawText(valueOf(i), x, Math.max(top() - 12 * density, y - radius - 8 * density), label);
-            label.setFakeBoldText(false);
-            label.setColor((text & 0x00FFFFFF) | 0x99000000);
+            label.setFakeBoldText(picked);
+            label.setColor(picked ? accent : (text & 0x00FFFFFF) | 0x99000000);
             canvas.drawText(labels[i], x, h - 12 * density, label);
+            label.setFakeBoldText(false);
         }
     }
 
@@ -253,6 +276,7 @@ final class EqualizerGraph extends View {
                 if (shrink != null) shrink.cancel();
                 if (grow != null) grow.cancel();
                 dragging = nearest;
+                if (selectListener != null) selectListener.accept(nearest);
                 getParent().requestDisallowInterceptTouchEvent(true);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 grow = ValueAnimator.ofFloat(dragGrow, 1);

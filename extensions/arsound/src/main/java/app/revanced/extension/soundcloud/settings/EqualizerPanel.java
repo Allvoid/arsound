@@ -3,20 +3,27 @@ package app.revanced.extension.soundcloud.settings;
 import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 import app.revanced.extension.soundcloud.player.AudioEqualizer;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
@@ -100,7 +107,9 @@ final class EqualizerPanel {
             levels[band] = level;
             AudioEqualizer.setLevel(band, level, bands);
             showHeader();
+            updateSelectedBandGainBadge();
         });
+        graph.setSelectListener(this::onGraphBandTouched);
         LinearLayout.LayoutParams graphParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         graphParams.leftMargin = graphParams.rightMargin = ui.dimen("spacing_m");
@@ -135,8 +144,19 @@ final class EqualizerPanel {
 
     // region The extended equalizer (support ticket #116)
 
-    /** The rows of the extended mode; empty while it is off. */
-    private LinearLayout advancedRows;
+    /** Target index for the low shelf tab inside the inline extended equalizer card. */
+    private static final int TARGET_SHELF = -1;
+    /** The expanded editor inside the extended equalizer card; hidden while extended mode is off. */
+    private LinearLayout advancedBody;
+    private HorizontalScrollView chipScroll;
+    private LinearLayout chipStrip;
+    private LinearLayout editorArea;
+    private TextView shelfChipView;
+    private TextView[] bandChipViews;
+    private TextView editorGainBadge;
+    private TextView resetShapeBtn;
+    /** Currently selected target in extended mode: 0..bands-1 for a band, or TARGET_SHELF (-1) for low shelf. */
+    private int selectedTarget = 0;
     /** The frequency sliders: fine enough that the classic 1 kHz comes back as 1 kHz, not as 987 Hz. */
     private static final int FREQUENCY_STEPS = 4000;
     /** The shelf's corner: the same, between 40 and 400 Hz. */
@@ -147,82 +167,282 @@ final class EqualizerPanel {
     private static final int SHELF_GAIN_STEPS = 48;
 
     /**
-     * The switch of the extended mode and the rows under it: the bands at their own places and widths, and the low
-     * shelf. The classic graphic equalizer stays as it was, and every preset lands on the bands as they are now.
+     * Compact inline card right under the equalizer curve: a toggle at the top, and when enabled, a scrollable
+     * strip of band/shelf chips plus live sliders directly inside the card so the curve stays visible while tuning.
      */
     private void addAdvanced(LinearLayout options) {
-        advancedRows = ui.createColumn();
-        ToggleRow toggle = ui.createToggleRow(
-                text("Расширенный режим", "Extended mode"),
-                text("Частота и ширина каждой полосы и низкая полка: точнее обычного эквалайзера. Пресеты ложатся "
-                                + "на ваши полосы.",
-                        "The frequency and width of each band and a low shelf: finer than the plain equalizer. "
-                                + "Presets land on your bands."),
-                AudioEqualizer.isAdvanced(),
-                (button, checked) -> {
-                    AudioEqualizer.setAdvanced(checked);
-                    afterShapeChanged();
-                });
-        toggle.icon("eq").brief(text("Частота и ширина полос, низкая полка.",
-                "The frequency and width of the bands, a low shelf."));
-        options.addView(toggle);
-        options.addView(advancedRows);
+        LinearLayout cardBox = ui.createColumn();
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(card);
+        cardBg.setCornerRadius(ui.dp(18));
+        cardBg.setStroke(Math.max(1, ui.dp(1)), (accent & 0x00FFFFFF) | 0x40000000);
+        cardBox.setBackground(cardBg);
+        cardBox.setClipToOutline(true);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.leftMargin = cardParams.rightMargin = ui.dimen("spacing_m");
+        cardParams.topMargin = ui.dp(12);
+
+        // Header row: title + brief subtitle on the left, switch on the right.
+        LinearLayout headerRow = new LinearLayout(activity);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        headerRow.setPadding(ui.dp(16), ui.dp(14), ui.dp(14), ui.dp(14));
+
+        LinearLayout titles = ui.createColumn();
+        TextView title = ui.createText("H4.Primary", text("Расширенный режим", "Extended mode"));
+        TextView sub = ui.createText("Body.Secondary", text(
+                "Частота и ширина полос, низкая полка",
+                "Band frequency, width and low shelf"));
+        sub.setPadding(0, ui.dp(2), 0, 0);
+        titles.addView(title);
+        titles.addView(sub);
+        headerRow.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(activity);
+        sw.setChecked(AudioEqualizer.isAdvanced());
+        sw.setSaveEnabled(false);
+        ColorStateList thumbTint = new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{0xFFFFFFFF, (primary & 0x00FFFFFF) | 0xCC000000});
+        ColorStateList trackTint = new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{accent, (primary & 0x00FFFFFF) | 0x33000000});
+        sw.setThumbTintList(thumbTint);
+        sw.setTrackTintList(trackTint);
+        sw.setOnCheckedChangeListener((button, checked) -> {
+            AudioEqualizer.setAdvanced(checked);
+            afterShapeChanged();
+        });
+        headerRow.setOnClickListener(v -> sw.toggle());
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.leftMargin = ui.dp(10);
+        headerRow.addView(sw, swLp);
+        cardBox.addView(headerRow);
+
+        // Expandable body inside the same card.
+        advancedBody = ui.createColumn();
+
+        View divider = new View(activity);
+        divider.setBackgroundColor((primary & 0x00FFFFFF) | 0x1A000000);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, ui.dp(1)));
+        divLp.leftMargin = divLp.rightMargin = ui.dp(14);
+        advancedBody.addView(divider, divLp);
+
+        chipScroll = new HorizontalScrollView(activity);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        chipStrip = new LinearLayout(activity);
+        chipStrip.setOrientation(LinearLayout.HORIZONTAL);
+        chipStrip.setGravity(Gravity.CENTER_VERTICAL);
+        chipStrip.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(4));
+        chipScroll.addView(chipStrip);
+        advancedBody.addView(chipScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        editorArea = ui.createColumn();
+        editorArea.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(14));
+        advancedBody.addView(editorArea);
+
+        cardBox.addView(advancedBody);
+        options.addView(cardBox, cardParams);
         fillAdvanced();
     }
 
-    /** The rows of the extended mode: a band each, the low shelf, and the way back to the classic bands. */
+    /** When a band handle is touched on the graph above, select that band in the inline card. */
+    private void onGraphBandTouched(int band) {
+        if (!AudioEqualizer.isAdvanced()) return;
+        if (selectedTarget == band) return;
+        selectTarget(band, true);
+    }
+
+    /** Rebuilds the chip strip and inline controls whenever extended mode is toggled or reset. */
     private void fillAdvanced() {
-        advancedRows.removeAllViews();
         if (!AudioEqualizer.isAdvanced()) {
-            advancedRows.setVisibility(View.GONE);
+            advancedBody.setVisibility(View.GONE);
+            graph.setSelectedBand(-1);
             return;
         }
-        advancedRows.setVisibility(View.VISIBLE);
+        advancedBody.setVisibility(View.VISIBLE);
+        if (selectedTarget >= bands) selectedTarget = 0;
+
+        chipStrip.removeAllViews();
         int[] hz = AudioEqualizer.bandFrequenciesHz();
+        bandChipViews = new TextView[hz.length];
+
+        // Low shelf chip first
+        shelfChipView = makeChip(shelfChipLabel(), selectedTarget == TARGET_SHELF);
+        shelfChipView.setOnClickListener(v -> selectTarget(TARGET_SHELF, false));
+        chipStrip.addView(shelfChipView, chipParams(false));
+
+        // Band chips
         for (int i = 0; i < hz.length; i++) {
             final int band = i;
-            advancedRows.addView(ui.createActionRow(
-                    text("Полоса ", "Band ") + (i + 1) + " · " + frequency(hz[i]),
-                    text("Ширина ", "Width ") + width(AudioEqualizer.bandWidthOctaves(i)),
-                    v -> editBand(band)));
+            TextView chip = makeChip(frequency(hz[i]), selectedTarget == band);
+            chip.setOnClickListener(v -> selectTarget(band, false));
+            bandChipViews[i] = chip;
+            chipStrip.addView(chip, chipParams(true));
         }
-        advancedRows.addView(ui.createActionRow(
-                text("Низкая полка", "Low shelf"),
-                AudioEqualizer.shelfMillibels() == 0
-                        ? text("Выключена", "Off")
-                        : frequency((int) Math.round(AudioEqualizer.shelfHz())) + ", "
-                        + decibels(AudioEqualizer.shelfMillibels()),
-                v -> editShelf()));
-        if (!AudioEqualizer.shapeIsClassic()) {
-            advancedRows.addView(ui.createActionRow(
-                    text("Как у обычного эквалайзера", "Back to the plain equalizer"),
-                    text("Полосы вернутся на классические частоты, полка выключится",
-                            "The bands go back to the classic frequencies, the shelf turns off"),
-                    v -> {
-                        AudioEqualizer.resetShape();
-                        afterShapeChanged();
-                    }));
+
+        graph.setSelectedBand(selectedTarget);
+        renderEditor();
+    }
+
+    private void selectTarget(int target, boolean scrollChipIntoView) {
+        selectedTarget = target;
+        updateChipStyles();
+        graph.setSelectedBand(selectedTarget);
+        renderEditor();
+        if (scrollChipIntoView) {
+            View chip = target == TARGET_SHELF
+                    ? shelfChipView
+                    : (bandChipViews != null && target >= 0 && target < bandChipViews.length ? bandChipViews[target] : null);
+            if (chip != null) {
+                chipScroll.post(() -> {
+                    int center = chip.getLeft() - (chipScroll.getWidth() - chip.getWidth()) / 2;
+                    chipScroll.smoothScrollTo(Math.max(0, center), 0);
+                });
+            }
         }
     }
 
-    /** A band moved, the shelf changed or the mode turned: the curve, the preset mapping and the rows follow. */
-    private void afterShapeChanged() {
-        info.centerFrequenciesHz = AudioEqualizer.bandFrequenciesHz();
-        graph.setFrequencies(info.centerFrequenciesHz);
-        fillAdvanced();
+    private void updateChipStyles() {
+        if (shelfChipView != null) {
+            shelfChipView.setText(shelfChipLabel());
+            styleChip(shelfChipView, selectedTarget == TARGET_SHELF);
+        }
+        if (bandChipViews != null) {
+            for (int i = 0; i < bandChipViews.length; i++) {
+                styleChip(bandChipViews[i], selectedTarget == i);
+            }
+        }
     }
 
-    /** One band: where it sits and how wide it is. Cancel puts both back. */
-    private void editBand(int band) {
-        final double wasHz = AudioEqualizer.bandHz(band);
-        final double wasWidth = AudioEqualizer.bandWidthOctaves(band);
-        final double[] now = {wasHz, wasWidth};
-        LinearLayout box = dialogColumn();
-        // A band cannot be moved over its neighbour: the slider is put back where the band really is then, so the
-        // number under it is the number that will sound.
+    private String shelfChipLabel() {
+        int gain = AudioEqualizer.shelfMillibels();
+        String base = text("Полка", "Shelf");
+        return gain == 0 ? base : base + " " + decibels(gain);
+    }
+
+    private TextView makeChip(String label, boolean active) {
+        TextView chip = new TextView(activity);
+        chip.setText(label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(ui.dp(12), ui.dp(7), ui.dp(12), ui.dp(7));
+        chip.setMinHeight(ui.dp(34));
+        styleChip(chip, active);
+        return chip;
+    }
+
+    private void styleChip(TextView chip, boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(ui.dp(100));
+        if (active) {
+            bg.setColor((accent & 0x00FFFFFF) | 0x33000000);
+            bg.setStroke(Math.max(1, ui.dp(1)), accent);
+            chip.setTextColor(accent);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+        } else {
+            bg.setColor((primary & 0x00FFFFFF) | 0x12000000);
+            bg.setStroke(Math.max(1, ui.dp(1)), (primary & 0x00FFFFFF) | 0x1A000000);
+            chip.setTextColor((primary & 0x00FFFFFF) | 0xCC000000);
+            chip.setTypeface(Typeface.DEFAULT);
+        }
+        chip.setBackground(new RippleDrawable(
+                ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), bg, null));
+    }
+
+    private LinearLayout.LayoutParams chipParams(boolean withLeftGap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (withLeftGap) lp.leftMargin = ui.dp(6);
+        return lp;
+    }
+
+    /** Renders the inline controls (title + live sliders) for the currently selected band or low shelf. */
+    private void renderEditor() {
+        editorArea.removeAllViews();
+        editorGainBadge = null;
+
+        // Top row of the editor: selected item title + gain badge on the left, Reset pill on the right.
+        LinearLayout topRow = new LinearLayout(activity);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView itemTitle = new TextView(activity);
+        itemTitle.setTextColor(primary);
+        itemTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        itemTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        itemTitle.setSingleLine(true);
+        itemTitle.setEllipsize(TextUtils.TruncateAt.END);
+        if (selectedTarget == TARGET_SHELF) {
+            itemTitle.setText(text("Низкая полка", "Low shelf"));
+        } else {
+            itemTitle.setText(text("Полоса ", "Band ") + (selectedTarget + 1));
+        }
+        topRow.addView(itemTitle);
+
+        editorGainBadge = new TextView(activity);
+        editorGainBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        editorGainBadge.setTextColor((primary & 0x00FFFFFF) | 0x99000000);
+        editorGainBadge.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        updateSelectedBandGainBadge();
+        topRow.addView(editorGainBadge, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        resetShapeBtn = new TextView(activity);
+        resetShapeBtn.setText(text("Сбросить", "Reset"));
+        resetShapeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        resetShapeBtn.setTextColor(accent);
+        resetShapeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        resetShapeBtn.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(5));
+        GradientDrawable resetBg = new GradientDrawable();
+        resetBg.setCornerRadius(ui.dp(100));
+        resetBg.setColor((accent & 0x00FFFFFF) | 0x1F000000);
+        resetShapeBtn.setBackground(new RippleDrawable(
+                ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), resetBg, null));
+        resetShapeBtn.setOnClickListener(v -> {
+            AudioEqualizer.resetShape();
+            afterShapeChanged();
+        });
+        updateResetVisibility();
+        topRow.addView(resetShapeBtn);
+        editorArea.addView(topRow);
+
+        if (selectedTarget == TARGET_SHELF) {
+            addShelfControls();
+        } else {
+            addBandControls(selectedTarget);
+        }
+    }
+
+    private void updateSelectedBandGainBadge() {
+        if (editorGainBadge == null) return;
+        if (selectedTarget == TARGET_SHELF) {
+            int mb = AudioEqualizer.shelfMillibels();
+            editorGainBadge.setText(mb == 0 ? text("выключена", "off") : decibels(mb));
+        } else if (levels != null && selectedTarget >= 0 && selectedTarget < levels.length) {
+            editorGainBadge.setText(decibels(levels[selectedTarget]));
+        }
+    }
+
+    private void updateResetVisibility() {
+        if (resetShapeBtn != null) {
+            resetShapeBtn.setVisibility(AudioEqualizer.shapeIsClassic() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private void addBandControls(int band) {
+        final double[] now = {AudioEqualizer.bandHz(band), AudioEqualizer.bandWidthOctaves(band)};
         final IntConsumer[] moveHz = new IntConsumer[1];
-        box.addView(ui.createSliderRow(text("Частота", "Frequency"), "",
-                FREQUENCY_STEPS, frequencyProgress(wasHz),
+
+        editorArea.addView(createInlineSlider(
+                text("Частота", "Frequency"),
+                FREQUENCY_STEPS, frequencyProgress(now[0]),
                 progress -> frequency((int) Math.round(bandFrequency(progress))),
                 progress -> {
                     now[0] = bandFrequency(progress);
@@ -232,62 +452,128 @@ final class EqualizerPanel {
                         now[0] = kept;
                         if (moveHz[0] != null) moveHz[0].accept(frequencyProgress(kept));
                     }
-                }, null, moveHz));
-        box.addView(ui.createSliderRow(text("Ширина", "Width"), "",
-                WIDTH_STEPS, widthProgress(wasWidth),
+                    syncBandFrequencyUi(band, (int) Math.round(now[0]));
+                    updateResetVisibility();
+                },
+                moveHz));
+
+        editorArea.addView(createInlineSlider(
+                text("Ширина", "Width"),
+                WIDTH_STEPS, widthProgress(now[1]),
                 progress -> width(bandWidth(progress)),
                 progress -> {
                     now[1] = bandWidth(progress);
                     AudioEqualizer.setBand(band, now[0], now[1]);
-                }, null, null));
-        new ArsoundDialog(activity)
-                .setTitle(text("Полоса ", "Band ") + (band + 1))
-                .setView(box)
-                .setPositiveButton(text("Готово", "Done"), (dialog, which) -> afterShapeChanged())
-                .setNegativeButton(text("Отмена", "Cancel"), (dialog, which) -> {
-                    AudioEqualizer.setBand(band, wasHz, wasWidth);
-                    afterShapeChanged();
-                })
-                .show();
+                    updateResetVisibility();
+                },
+                null));
     }
 
-    /** The low shelf: where it turns and how much it lifts or cuts. Cancel puts both back. */
-    private void editShelf() {
-        final double wasHz = AudioEqualizer.shelfHz();
-        final int wasGain = AudioEqualizer.shelfMillibels();
-        final double[] now = {wasHz, wasGain};
-        LinearLayout box = dialogColumn();
-        box.addView(ui.createSliderRow(text("Частота полки", "Shelf corner"), "",
-                SHELF_STEPS, shelfProgress(wasHz),
+    private void addShelfControls() {
+        final double[] now = {AudioEqualizer.shelfHz(), AudioEqualizer.shelfMillibels()};
+
+        editorArea.addView(createInlineSlider(
+                text("Частота полки", "Shelf corner"),
+                SHELF_STEPS, shelfProgress(now[0]),
                 progress -> frequency((int) Math.round(shelfFrequency(progress))),
                 progress -> {
                     now[0] = shelfFrequency(progress);
                     AudioEqualizer.setShelf(now[0], (int) now[1]);
-                }, null, null));
-        box.addView(ui.createSliderRow(text("Усиление", "Gain"), "",
-                SHELF_GAIN_STEPS, shelfGainProgress(wasGain),
-                progress -> decibels(shelfGain(progress)),
+                    updateResetVisibility();
+                },
+                null));
+
+        editorArea.addView(createInlineSlider(
+                text("Усиление", "Gain"),
+                SHELF_GAIN_STEPS, shelfGainProgress((int) now[1]),
+                progress -> {
+                    int mb = shelfGain(progress);
+                    return mb == 0 ? text("Выкл", "Off") : decibels(mb);
+                },
                 progress -> {
                     now[1] = shelfGain(progress);
                     AudioEqualizer.setShelf(now[0], (int) now[1]);
-                }, null, null));
-        new ArsoundDialog(activity)
-                .setTitle(text("Низкая полка", "Low shelf"))
-                .setView(box)
-                .setPositiveButton(text("Готово", "Done"), (dialog, which) -> afterShapeChanged())
-                .setNegativeButton(text("Отмена", "Cancel"), (dialog, which) -> {
-                    AudioEqualizer.setShelf(wasHz, wasGain);
-                    afterShapeChanged();
-                })
-                .show();
+                    if (shelfChipView != null) shelfChipView.setText(shelfChipLabel());
+                    updateSelectedBandGainBadge();
+                    updateResetVisibility();
+                },
+                null));
     }
 
-    /** A column for a dialog's contents, with the sides of a settings row. */
-    private LinearLayout dialogColumn() {
-        LinearLayout box = ui.createColumn();
-        int side = ui.dimen("spacing_m");
-        box.setPadding(side, ui.dp(4), side, 0);
-        return box;
+    /** Updates the graph labels and active chip text live while dragging a band's frequency slider. */
+    private void syncBandFrequencyUi(int band, int hz) {
+        info.centerFrequenciesHz = AudioEqualizer.bandFrequenciesHz();
+        graph.setFrequencies(info.centerFrequenciesHz);
+        if (bandChipViews != null && band >= 0 && band < bandChipViews.length) {
+            bandChipViews[band].setText(frequency(hz));
+        }
+    }
+
+    /** Compact slider block: label on the left, bold accent readout on the right, SeekBar underneath. */
+    private View createInlineSlider(String title, int max, int initialProgress,
+                                    IntFunction<String> formatter, IntConsumer onChange,
+                                    IntConsumer[] externalSet) {
+        LinearLayout block = ui.createColumn();
+        block.setPadding(0, ui.dp(10), 0, 0);
+
+        LinearLayout labelRow = new LinearLayout(activity);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView label = new TextView(activity);
+        label.setText(title);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        label.setTextColor((primary & 0x00FFFFFF) | 0xCC000000);
+        labelRow.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView value = new TextView(activity);
+        value.setText(formatter.apply(initialProgress));
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        value.setTextColor(accent);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        labelRow.addView(value);
+        block.addView(labelRow);
+
+        SeekBar slider = new SeekBar(activity);
+        slider.setMax(max);
+        slider.setProgress(initialProgress);
+        slider.setProgressTintList(ColorStateList.valueOf(accent));
+        slider.setThumbTintList(ColorStateList.valueOf(accent));
+        slider.setSaveEnabled(false);
+        slider.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(2));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                value.setText(formatter.apply(progress));
+                onChange.accept(progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+            }
+        });
+        block.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (externalSet != null) {
+            externalSet[0] = newValue -> {
+                slider.setProgress(newValue);
+                value.setText(formatter.apply(newValue));
+            };
+        }
+        return block;
+    }
+
+    /** A band moved, the shelf changed or the mode turned: the curve, the preset mapping and the card follow. */
+    private void afterShapeChanged() {
+        info.centerFrequenciesHz = AudioEqualizer.bandFrequenciesHz();
+        graph.setFrequencies(info.centerFrequenciesHz);
+        fillAdvanced();
     }
 
     /** Hertz on the sliders' scale: the same share of the octaves between the lowest and the highest. */

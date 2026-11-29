@@ -22,7 +22,7 @@ import app.revanced.extension.soundcloud.theme.ArsoundTheme;
 /**
  * An invisible screen that opens the system file picker for a Lyricsfile and gives the words it holds to the song the
  * lyrics page asked for ({@link LyricsFileImport}). The file is read and kept in the background, off the main thread,
- * and the screen is closed before that: the picker is a screen of another app, and the user goes back to the player.
+ * and the screen stays alive until the file is read so its temporary URI grant remains valid.
  * <p>
  * Nothing here shows a picture, so the theme is only for the moment the window exists: dark, like the rest.
  */
@@ -31,6 +31,9 @@ public final class LyricsImportActivity extends Activity {
     private static final int REQUEST_PICK = 1;
     /** A Lyricsfile is a text file of the words: even a byte per letter of the limit is far less than this. */
     private static final int MAX_BYTES = LyricsFile.MAX_CHARS * 4;
+    private static final String READING = "arsound_reading_lyrics_file";
+    private boolean reading;
+    private boolean finishedResult;
 
     @Override
     protected void attachBaseContext(android.content.Context base) {
@@ -43,7 +46,13 @@ public final class LyricsImportActivity extends Activity {
         super.onCreate(savedInstanceState);
         // Turning the phone while the picker is open must not start a second picker.
         if (savedInstanceState != null) {
-            finish();
+            // The result was already handed to a worker before recreation. That worker will save the text and update
+            // the repository; the replacement must not wait for an activity result that has already been consumed.
+            if (savedInstanceState.getBoolean(READING)) {
+                reading = true;
+                finishedResult = true;
+                finish();
+            }
             return;
         }
         if (LyricsFileImport.urnOf(getIntent()) == null) {
@@ -71,15 +80,56 @@ public final class LyricsImportActivity extends Activity {
         if (requestCode != REQUEST_PICK) return;
         final String urn = LyricsFileImport.urnOf(getIntent());
         final TrackInfo track = LyricsFileImport.trackOf(getIntent());
-        finish();
-        if (urn == null) return;
+        if (urn == null) { finish(); return; }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            finishedResult = true;
             LyricsFileImport.cancelled(urn);
+            finish();
             return;
         }
         final Uri file = data.getData();
         final ContentResolver resolver = getApplicationContext().getContentResolver();
-        Utils.runOnBackgroundThread(() -> take(urn, track, resolver, file));
+        reading = true;
+        finishedResult = true;
+        boolean releaseGrant = false;
+        try {
+            boolean hadRead = false;
+            for (android.content.UriPermission permission : resolver.getPersistedUriPermissions()) {
+                if (file.equals(permission.getUri()) && permission.isReadPermission()) hadRead = true;
+            }
+            if (!hadRead) {
+                resolver.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                releaseGrant = true;
+            }
+        } catch (RuntimeException ex) {
+            // Some third-party providers grant only temporary access; keep the activity alive while reading those.
+            Logger.printInfo(() -> "Lyrics file provider did not persist read access");
+        }
+        final boolean release = releaseGrant;
+        // Keep the receiving activity (and the temporary URI grant) until the file has actually been read.
+        Utils.runOnBackgroundThread(() -> {
+            try { take(urn, track, resolver, file); }
+            finally {
+                if (release) {
+                    try { resolver.releasePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+                    catch (RuntimeException ignored) { }
+                }
+                Utils.runOnMainThread(this::finish);
+            }
+        });
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        state.putBoolean(READING, reading);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override protected void onDestroy() {
+        if (isFinishing() && !reading && !finishedResult) {
+            String urn = LyricsFileImport.urnOf(getIntent());
+            if (urn != null) LyricsFileImport.cancelled(urn);
+        }
+        super.onDestroy();
     }
 
     /** Reads the picked file, reads the words out of it and keeps them; then tells the page, on the main thread. */
@@ -94,6 +144,7 @@ public final class LyricsImportActivity extends Activity {
                 failure = LyricsFile.Failure.NOT_KEPT;
             } else {
                 lyrics = kept;
+                LyricsRepository.rememberPasted(track, kept);
                 Logger.printInfo(() -> "Lyrics: a Lyricsfile was imported: " + parsed.lines.length + " lines"
                         + (parsed.wordLevel ? ", word timings not used" : "")
                         + (parsed.title.isEmpty() ? "" : ", for \"" + parsed.title + "\""));
@@ -114,6 +165,7 @@ public final class LyricsImportActivity extends Activity {
     }
 
     private void finishWithFailure(LyricsFile.Failure reason) {
+        finishedResult = true;
         String urn = LyricsFileImport.urnOf(getIntent());
         finish();
         if (urn != null) LyricsFileImport.refused(urn, reason);

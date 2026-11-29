@@ -12,7 +12,6 @@ import java.lang.ref.WeakReference;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
-import app.revanced.extension.soundcloud.debug.LogExport;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 import app.revanced.extension.soundcloud.shared.Lang;
 import app.revanced.extension.soundcloud.shared.Toasts;
@@ -117,13 +116,25 @@ public final class SignInAccount {
 
     private static void explain() {
         String message = Lang.text(
-                "SoundCloud пустил вас, но Android не дал сохранить аккаунт на телефоне. Чаще всего так бывает, когда "
-                        + "на телефоне больше 100 аккаунтов всех приложений. Откройте Настройки → Аккаунты "
-                        + "(на Xiaomi: «Аккаунты и синхронизация»), удалите ненужные и войдите снова. Не помогло — "
-                        + "сохраните логи и пришлите их нам.",
-                "SoundCloud let you in, but Android would not keep the account on the phone. Most often the phone "
-                        + "holds more than 100 accounts of all apps. Open Settings → Accounts, remove the ones you "
-                        + "do not need and sign in again. If that does not help, save the logs and send them to us.");
+                "SoundCloud пустил вас, но система Android на этом телефоне отказалась сохранить аккаунт. "
+                        + "Это ошибка системы на устройстве, а не Arsound (в оригинальном SoundCloud будет та же ошибка) — "
+                        + "писать в поддержку Arsound по ней не нужно.\n\n"
+                        + "Возможные причины и что сделать:\n"
+                        + "1. На телефоне больше 100 аккаунтов всех приложений (Google, Telegram и др.). "
+                        + "Откройте Настройки → Аккаунты (на Xiaomi: «Аккаунты и синхронизация», это НЕ «Mi Аккаунт») "
+                        + "и удалите лишние.\n"
+                        + "2. Сбой системной службы аккаунтов Android / HyperOS (особенно если не даёт войти и в "
+                        + "оригинальный SoundCloud или в «Mi Аккаунт» в настройках). Перезагрузите телефон, проверьте "
+                        + "обновления системы или очистите лишние профили / Второе пространство.",
+                "SoundCloud let you in, but Android on this phone refused to save the account. "
+                        + "This is a system issue on the device, not an Arsound bug (the official SoundCloud app fails "
+                        + "the same way) — there is no need to report it to Arsound.\n\n"
+                        + "Likely causes and what to try:\n"
+                        + "1. The phone holds more than 100 accounts across all apps (Google, Telegram, etc.). "
+                        + "Open Settings → Accounts (on Xiaomi: Accounts & sync — NOT Mi Account) and remove unused ones.\n"
+                        + "2. A broken Android / HyperOS account service (especially if adding accounts also fails in "
+                        + "the official SoundCloud app or Mi Account in Settings). Reboot the phone, check for system "
+                        + "updates, or check Second Space / extra user profiles.");
         Activity activity = signInScreen.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             Context context = Utils.getContext();
@@ -132,11 +143,10 @@ public final class SignInAccount {
         }
         try {
             new ArsoundDialog(activity)
-                    .setTitle(Lang.text("Android не сохранил аккаунт", "Android did not keep the account"))
+                    .setTitle(Lang.text("Проблема на телефоне: Android не сохранил аккаунт",
+                            "Device issue: Android did not save the account"))
                     .setMessage(message)
                     .setPositiveButton(Lang.text("Понятно", "OK"), null)
-                    .setNegativeButton(Lang.text("Сохранить логи", "Save logs"),
-                            (dialog, which) -> LogExport.save(activity, false))
                     .show();
         } catch (RuntimeException ex) {
             Logger.printException(() -> "Sign-in: the explanation was not shown", ex);

@@ -3,7 +3,6 @@ package app.revanced.extension.soundcloud.settings;
 import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 /** Battery saving and telemetry. */
 final class PrivacyScreen extends SectionScreen {
@@ -60,14 +59,10 @@ final class PrivacyScreen extends SectionScreen {
         list.addView(ui.createSubHeading(text("Приватность", "Privacy")));
         list.addView(ui.createToggleRow(
                 text("Телеметрия", "Telemetry"),
-                text("Отправка статистики использования в SoundCloud. Применится после перезапуска.",
-                        "Sends usage statistics to SoundCloud. Applies after a restart."),
-                BoolSettings.TELEMETRY_ENABLED,
-                (button, checked) -> {
-                    Toast.makeText(activity,
-                            text("Перезапустите SoundCloud, чтобы применить", "Restart SoundCloud to apply"),
-                            Toast.LENGTH_SHORT).show();
-                }
+                text("Отправка статистики использования в SoundCloud (учёт прослушиваний для истории и топа фанатов "
+                                + "работает всегда).",
+                        "Sends usage statistics to SoundCloud (play counts for history and Fan Leaderboard are always kept)."),
+                BoolSettings.TELEMETRY_ENABLED
         ).icon("privacy"));
     }
 }

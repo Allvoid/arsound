@@ -27,7 +27,9 @@ final class WallhavenRequest {
         String typed = text == null ? "" : text.trim();
         if (!typed.isEmpty()) url.append("&q=").append(URLEncoder.encode(typed, "UTF-8"));
         if (Wallhaven.TOPLIST.equals(sorting)) url.append("&topRange=").append(range);
-        if (Wallhaven.RANDOM.equals(sorting) && seed != null && !seed.isEmpty()) url.append("&seed=").append(seed);
+        if (Wallhaven.RANDOM.equals(sorting) && seed != null && !seed.isEmpty()) {
+            url.append("&seed=").append(URLEncoder.encode(seed, "UTF-8"));
+        }
         return url.append(shapeParams(shape)).toString();
     }
 

@@ -303,7 +303,7 @@ final class YandexMusic {
 
     private static String encode(String value) {
         try {
-            return URLEncoder.encode(value, "UTF-8");
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
         } catch (java.io.UnsupportedEncodingException ex) {
             return value;
         }

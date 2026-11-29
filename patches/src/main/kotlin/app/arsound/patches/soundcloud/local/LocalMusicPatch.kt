@@ -82,6 +82,7 @@ val localMusicPatch = bytecodePatch {
         trackCellMarksPatch,
         importedLikesPatch,
         localCoversPatch,
+        trackRenamePatch,
         playlistHeaderPatch,
         playlistCellCountPatch,
         playlistOrderPatch,

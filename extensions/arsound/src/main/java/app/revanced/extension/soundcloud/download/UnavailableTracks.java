@@ -15,7 +15,8 @@ import app.revanced.extension.shared.Utils;
  * per track. A second check of the same playlist reuses the answer instead of asking again.
  */
 final class UnavailableTracks {
-    private static final String PREFERENCES_NAME = "arsound_unavailable_tracks";
+    // Old checks omitted track_authorization and cached playable tracks as unavailable.
+    private static final String PREFERENCES_NAME = "arsound_unavailable_tracks_v2";
     private static final long LIFETIME_MS = 12 * 60 * 60 * 1000L;
     /**
      * The verdicts that depend on where the user is and on the account (a region block, a subscription) are kept only
@@ -50,15 +51,28 @@ final class UnavailableTracks {
         if (any) editor.apply();
     }
 
-    /** A value that cannot be read counts as expired, like in {@link #get}. */
+    /** A value that cannot be read or is no longer cacheable counts as expired, like in {@link #get}. */
     private static boolean isExpired(Object value, long now) {
         try {
             String text = (String) value;
-            long savedAt = Long.parseLong(text.substring(0, text.indexOf('|')));
-            return now - savedAt > LIFETIME_MS;
+            int separator = text.indexOf('|');
+            long savedAt = Long.parseLong(text.substring(0, separator));
+            TrackSource.Status status = TrackSource.Status.valueOf(text.substring(separator + 1));
+            return !isCacheable(status) || now - savedAt > lifetimeOf(status);
         } catch (Exception ex) {
             return true;
         }
+    }
+
+    /**
+     * Only confirmed SoundCloud restrictions (preview, subscription, region block, DRM) are worth caching.
+     * "No stream" ({@link TrackSource.Status#REQUIRES_PROFILE_SEARCH}) and generic {@link TrackSource.Status#UNAVAILABLE}
+     * often come from temporary rate limits or web-client hiccups and must not poison future playlist checks.
+     */
+    static boolean isCacheable(TrackSource.Status status) {
+        return status != null
+                && status != TrackSource.Status.REQUIRES_PROFILE_SEARCH
+                && status != TrackSource.Status.UNAVAILABLE;
     }
 
     /** @return The remembered verdict, or null if there is none or it is too old. */
@@ -72,7 +86,7 @@ final class UnavailableTracks {
             int separator = value.indexOf('|');
             long savedAt = Long.parseLong(value.substring(0, separator));
             TrackSource.Status status = TrackSource.Status.valueOf(value.substring(separator + 1));
-            if (System.currentTimeMillis() - savedAt > lifetimeOf(status)) {
+            if (!isCacheable(status) || System.currentTimeMillis() - savedAt > lifetimeOf(status)) {
                 preferences.edit().remove(trackId).apply();
                 return null;
             }
@@ -90,6 +104,7 @@ final class UnavailableTracks {
     }
 
     static void put(String trackId, TrackSource.Status status) {
+        if (!isCacheable(status)) return;
         SharedPreferences preferences = preferences();
         if (preferences == null) return;
         sweepOnce(preferences);

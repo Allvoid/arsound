@@ -22,6 +22,8 @@ import app.revanced.extension.soundcloud.settings.Settings;
 public final class StreamReposts {
     /** The fields of {@code ApiStreamItem} that hold a repost, read by name (the class is not shrunk). */
     private static final String[] REPOST_FIELDS = {"apiTrackRepost", "apiPlaylistRepost"};
+    /** Simple class name of repost items in the GraphQL Feed -> Following tab ({@code ApiFollowingFeedItem$ApiRepostedFeedItem}). */
+    private static final String FOLLOWING_REPOST_CLASS = "ApiRepostedFeedItem";
     /** The repost fields found for each item class, looked up once per class (a subclass of the item has its own). */
     private static final Map<Class<?>, Field[]> REPOST_FIELDS_BY_CLASS = new ConcurrentHashMap<>();
     private static final Field[] NO_FIELDS = new Field[0];
@@ -48,6 +50,29 @@ public final class StreamReposts {
             Logger.printException(() -> "Could not hide the reposts of the Feed", ex);
             return collection;
         }
+    }
+
+    /**
+     * Injection point. Called at the start of {@code ApiFollowingFeed.<init>(List, ApiPage)} with the items of a
+     * page of the GraphQL Feed -> Following tab.
+     */
+    public static List<?> hideFollowingReposts(List<?> items) {
+        if (items == null || !Settings.isHideFeedRepostsEnabled()) return items;
+        try {
+            List<?> kept = without(items, StreamReposts::isFollowingRepost);
+            if (kept == items) return items;
+            Logger.printInfo(() -> "Following feed page checked: " + items.size()
+                    + " items, reposts hidden: " + (items.size() - kept.size()));
+            return kept;
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not hide the reposts of the Following feed", ex);
+            return items;
+        }
+    }
+
+    /** Whether an {@code ApiFollowingFeedItem} is a repost ({@code ApiRepostedFeedItem}). */
+    static boolean isFollowingRepost(Object item) {
+        return item != null && FOLLOWING_REPOST_CLASS.equals(item.getClass().getSimpleName());
     }
 
     /**

@@ -296,11 +296,21 @@ public final class WidgetDiagnostics {
             String widgets = describeWidgets(application);
             Logger.printInfo(() -> "Widget: " + widgets);
             WidgetLog.append(application, widgets);
-            // Whether the phone lets a broadcast reach the app's own receiver at all (the same two ways a tap would).
-            runSelfTest(application, "process start");
+            // Skip the broadcast self-test on process start when no widgets are placed, so background wakes do no extra IPC.
+            if (hasPlacedWidgets(application)) runSelfTest(application, "process start");
         } catch (Throwable ex) {
             Logger.printException(() -> "Widget: could not log the start", ex);
         }
+    }
+
+    private static boolean hasPlacedWidgets(Context context) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        String[] providers = {PLAYER_PROVIDER, SquarePlayerWidget.class.getName()};
+        for (String name : providers) {
+            int[] ids = manager.getAppWidgetIds(new ComponentName(context.getPackageName(), name));
+            if (ids != null && ids.length > 0) return true;
+        }
+        return false;
     }
 
     /** Once per start of the app: what the phone allows the app in the background. */

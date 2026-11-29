@@ -51,9 +51,25 @@ public final class TrackDislikes {
         return isEnabled() ? DislikeStore.songs() : new ArrayList<>();
     }
 
+    /** Normalized artist key -> number of disliked tracks by that artist. */
+    static synchronized Map<String, Integer> artistCounts() {
+        return isEnabled() ? DislikeStore.artistCounts() : new java.util.LinkedHashMap<>();
+    }
+
     static synchronized void add(String urn) {
-        DislikeStore.add(urn);
-        DislikeTitles.fetch(urn);
+        String normalized = TrackUrn.normalize(urn);
+        DislikeStore.add(normalized);
+        // Save the song immediately if KnownTracks already has it, so re-uploads and artist penalties take effect at once.
+        SongRef known = KnownTracks.get(normalized);
+        if (known != null && known.title != null && !known.title.isEmpty() && known.durationMs > 0) {
+            try {
+                DislikeStore.saveSong(normalized, known.title, known.durationMs, known.artist);
+            } catch (Exception ignored) {
+            }
+        }
+        DislikeTitles.fetch(normalized);
+        WaveMemory.recordDislike(normalized);
+        MyWave.onTrackDisliked(normalized);
     }
 
     /** Adds "Not for me" or "Undo not for me" to the track menu. */

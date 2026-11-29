@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.DrawModifierKt;
 import androidx.compose.ui.platform.AndroidCompositionLocals_androidKt;
 
 import com.soundcloud.android.ui.components.compose.Colors;
+import com.soundcloud.android.ui.components.compose.ExtendedPalette;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
@@ -127,6 +128,24 @@ public final class WallpaperSurfaces {
             MainScreen screen = MainScreen.of(parent.getContext());
             if (screen == null || !screen.hasWallpaper() || !screen.contains(parent)) return;
             app.revanced.extension.soundcloud.shared.ClearBackground.on(item);
+            if (item instanceof android.view.ViewGroup) {
+                android.view.ViewGroup group = (android.view.ViewGroup) item;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    screen.relaxView(group.getChildAt(i));
+                }
+                // EmptyAdapter.onBindViewHolder adds an inner empty/error container (with ?themeColorSurface)
+                // after onCreateViewHolder returns: clear its surface fill as soon as it is added.
+                group.setOnHierarchyChangeListener(new android.view.ViewGroup.OnHierarchyChangeListener() {
+                    @Override
+                    public void onChildViewAdded(View p, View child) {
+                        if (child != null) screen.relaxView(child);
+                    }
+
+                    @Override
+                    public void onChildViewRemoved(View p, View child) {
+                    }
+                });
+            }
         } catch (Throwable ex) {
             Logger.printException(() -> "Wallpaper: could not clear a list's empty item", ex);
         }
@@ -140,6 +159,42 @@ public final class WallpaperSurfaces {
     public static long screenSurface(Composer composer) {
         long surface = Colors.j(composer);
         return active && onWallpaperScreen(composer) ? TRANSPARENT : surface;
+    }
+
+    /**
+     * Injection point, in place of {@code ExtendedPalette.e} on the Fan Leaderboard card: its opaque elevated surface
+     * covered the wallpaper on the track page. Clear on a main screen with the wallpaper, original anywhere else.
+     */
+    public static long cardSurface(Composer composer) {
+        long surface = ExtendedPalette.e(composer);
+        return active && onWallpaperScreen(composer) ? TRANSPARENT : surface;
+    }
+
+    /**
+     * Injection point in {@code ProfileScreenKt}: the scroll-driven alpha applied to {@code Colors.j} for the
+     * profile's top bar. Returning 0 on a main screen with a wallpaper removes the dark band while storing the scroll
+     * alpha so {@link #topBarModifier} paints the aligned wallpaper slice behind the bar (hiding scrolled content).
+     */
+    public static float profileTopBarAlpha(float alpha, Composer composer) {
+        pendingProfileAlpha = -1f;
+        if (!active) return alpha;
+        View view = wallpaperView(composer);
+        if (view == null) return alpha;
+        pendingProfileAlpha = alpha;
+        pendingSurface = Colors.j(composer);
+        View root = view.getRootView();
+        pendingWidth = root.getWidth();
+        pendingHeight = root.getHeight();
+        return 0f;
+    }
+
+    /**
+     * Injection point, in place of {@code Color.Black} in {@code PillTabRowKt}: the solid black track of the
+     * "Top / First" segmented control looks harsh over a wallpaper; softened to a translucent dark pill while a
+     * wallpaper is shown.
+     */
+    public static long pillTabTrackColour() {
+        return (active ? 0x40000000L : 0xFF000000L) << 32;
     }
 
     /**
@@ -241,8 +296,9 @@ public final class WallpaperSurfaces {
 
     // region The top bar
 
-    /** The fill under the next top bar, set by {@link #topBarColour} and taken by {@link #topBarModifier}. Main thread. */
+    /** The fill under the next top bar, set by {@link #topBarColour} or {@link #profileTopBarAlpha} and taken by {@link #topBarModifier}. Main thread. */
     private static TopBarStyle pendingStyle;
+    private static float pendingProfileAlpha = -1f;
     private static long pendingSurface;
     private static int pendingWidth, pendingHeight;
 
@@ -284,13 +340,19 @@ public final class WallpaperSurfaces {
     public static Modifier topBarModifier(Modifier modifier) {
         TopBarStyle style = pendingStyle;
         pendingStyle = null;
-        if (style == null || modifier == null) return modifier;
+        float profileAlpha = pendingProfileAlpha;
+        pendingProfileAlpha = -1f;
+        if (modifier == null) return null;
+        if (style == null && profileAlpha <= 0f) return modifier;
         try {
             int width = pendingWidth, height = pendingHeight;
             if (width <= 0 || height <= 0) {
                 android.util.DisplayMetrics metrics = android.content.res.Resources.getSystem().getDisplayMetrics();
                 width = metrics.widthPixels;
                 height = metrics.heightPixels;
+            }
+            if (style == null) {
+                return (Modifier) TopBarLook.wallpaperBand(modifier, (int) (pendingSurface >>> 32), width, height, profileAlpha);
             }
             Object result = style == TopBarStyle.FADE
                     ? TopBarLook.fade(modifier, pendingSurface)

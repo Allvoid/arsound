@@ -68,6 +68,7 @@ public final class WavePage extends Fragment {
 
     private WaveLines orb;
     private TextView status;
+    private WaveIconButton refresh;
     private WaveIconButton download;
     private LinearLayout chips;
     private String chipStates = "";
@@ -179,8 +180,24 @@ public final class WavePage extends Fragment {
         title.setLetterSpacing(-0.02f);
         row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        int primary = ArsoundTheme.palette(context, "primary");
+        refresh = new WaveIconButton(context, WaveIconButton.Kind.REFRESH, primary, 44, 44, 24);
+        refresh.setContentDescription(text("Обновить волну", "Refresh the wave"));
+        refresh.setOnClickListener(v -> {
+            refresh.spinOnce();
+            MyWave.refresh(context);
+            expected = Boolean.TRUE;
+            expectedUntil = android.os.SystemClock.uptimeMillis() + 1500;
+            update();
+            if (orb != null) {
+                orb.postDelayed(this::update, 600);
+                orb.postDelayed(this::update, 1600);
+            }
+        });
+        row.addView(refresh);
+
         WaveIconButton gear = new WaveIconButton(context, WaveIconButton.Kind.GEAR,
-                ArsoundTheme.palette(context, "primary"), 44, 44, 26);
+                primary, 44, 44, 26);
         gear.setContentDescription(text("Настройки волны", "Wave settings"));
         gear.setOnClickListener(v -> context.startActivity(WaveScreenLauncher.intent(context)));
         row.addView(gear);
@@ -335,10 +352,11 @@ public final class WavePage extends Fragment {
         int added = MyWave.addedCount();
         orb.setPlaying(sounds);
         orb.setContentDescription(sounds ? text("Пауза", "Pause") : text("Играть", "Play"));
+        if (refresh != null) refresh.setSpinning(MyWave.isBuilding());
         download.setProgress(WaveDownloads.progress());
         String problem = MyWave.problem();
         status.setText(!on && problem != null ? problem
-                : on && added == 0 ? text("Подбираю треки…", "Picking the tracks…")
+                : MyWave.isBuilding() || (on && added == 0) ? text("Подбираю треки…", "Picking the tracks…")
                 : text("Музыка по вашему вкусу без конца", "Music to your taste without end"));
         if (!on) MyWave.prepare();
         historyHeading.setText(MyWave.isPast() ? text("В прошлый раз", "Last time") : text("В волне", "In the wave"));
@@ -534,6 +552,7 @@ public final class WavePage extends Fragment {
             orb.removeCallbacks(tick);
         }
         orb = null;
+        refresh = null;
         history = null;
         super.onDestroyView();
     }

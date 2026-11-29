@@ -29,10 +29,12 @@ public final class EffectParams {
     public final double shelfHz;
     /** Gain of that shelf in decibels, 0 for none. */
     public final float shelfDb;
+    /** Smooth loudness normalization (leveling tracks toward -14 LUFS while preserving dynamics). */
+    public final boolean loudnessNormalization;
 
     /** The classic ten bands, one octave wide, no shelf of the user's own. */
     public EffectParams(float[] bandDb, float preampDb, float bassDb, int reverb) {
-        this(bandDb, preampDb, bassDb, reverb, null, null, BASS_CORNER_HZ, 0f);
+        this(bandDb, preampDb, bassDb, reverb, null, null, BASS_CORNER_HZ, 0f, false);
     }
 
     /**
@@ -45,6 +47,12 @@ public final class EffectParams {
      */
     public EffectParams(float[] bandDb, float preampDb, float bassDb, int reverb,
                         double[] bandHz, double[] bandWidth, double shelfHz, float shelfDb) {
+        this(bandDb, preampDb, bassDb, reverb, bandHz, bandWidth, shelfHz, shelfDb, false);
+    }
+
+    public EffectParams(float[] bandDb, float preampDb, float bassDb, int reverb,
+                        double[] bandHz, double[] bandWidth, double shelfHz, float shelfDb,
+                        boolean loudnessNormalization) {
         this.bandDb = bandDb.clone();
         this.preampDb = preampDb;
         this.bassDb = bassDb;
@@ -53,6 +61,7 @@ public final class EffectParams {
         this.bandWidth = bandWidth == null || bandWidth.length != BANDS ? null : bandWidth.clone();
         this.shelfHz = shelfHz;
         this.shelfDb = shelfDb;
+        this.loudnessNormalization = loudnessNormalization;
     }
 
     /** The centre of a band in hertz. */
@@ -67,7 +76,7 @@ public final class EffectParams {
 
     /** Whether anything changes the sound: if not, the processor passes it on as it is. */
     public boolean isNeutral() {
-        if (preampDb != 0f || bassDb != 0f || shelfDb != 0f || reverb != 0) return false;
+        if (preampDb != 0f || bassDb != 0f || shelfDb != 0f || reverb != 0 || loudnessNormalization) return false;
         for (float gain : bandDb) if (gain != 0f) return false;
         return true;
     }

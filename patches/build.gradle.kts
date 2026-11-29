@@ -51,3 +51,8 @@ val generateThemeIndex = tasks.register("generateThemeIndex") {
 }
 sourceSets["main"].resources.srcDir(themeIndexDir)
 tasks.named("processResources") { dependsOn(generateThemeIndex) }
+// The resources of the jar come from that folder too: a build whose folder predates the task would otherwise fail
+// with "uses this output ... without declaring a dependency".
+// The resources of the jar come from that folder too: a build whose folder predates the task would otherwise fail
+// with "uses this output ... without declaring a dependency". The task itself comes from a plugin applied later.
+tasks.matching { it.name == "sourcesJar" }.configureEach { dependsOn(generateThemeIndex) }

@@ -33,6 +33,14 @@ private val BytecodePatchContext.playerSetVolumeMethod by gettingFirstMethodDecl
     parameterTypes("F")
 }
 
+/** Fires when ExoPlayer's playback state changes (e.g. STATE_BUFFERING -> STATE_READY). */
+private val BytecodePatchContext.exoPlayerStateChangedMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/exoplayer/BaseExoPlayer\$exoPlayerEventListener\$1;")
+    name("onPlayerStateChanged")
+    returnType("V")
+    parameterTypes("Z", "I")
+}
+
 /**
  * Track transitions: the end of a track fades out and the next one fades in (off by default), and the next streamed
  * track of the queue is loaded whole while the current one plays. Part of the "Arsound" patch, not shown on its own.
@@ -47,6 +55,10 @@ val trackTransitionsPatch = bytecodePatch {
         requireResolved(playerSetVolumeMethod)
 
         playerPlayMethod.addInstruction(0, "invoke-static { p0, p1 }, $EXTENSION_CLASS_DESCRIPTOR->onPlay(Ljava/lang/Object;Ljava/lang/Object;)V")
+        exoPlayerStateChangedMethod.addInstruction(
+            0,
+            "invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onPlayerStateChanged(ZI)V",
+        )
         // b is the position and c the length, in milliseconds: SoundCloud's own fade of previews reads them so.
         // The method has 14 locals, still unset at its start.
         progressChangedMethod.addInstructions(

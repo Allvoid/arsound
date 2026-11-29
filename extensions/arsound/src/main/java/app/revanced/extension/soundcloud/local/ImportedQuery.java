@@ -98,10 +98,12 @@ final class ImportedQuery {
     static final class Shown {
         final List<Object> urns;
         final int albums;
+        final List<AlbumGroup> groups;
 
-        Shown(List<Object> urns, int albums) {
+        Shown(List<Object> urns, int albums, List<AlbumGroup> groups) {
             this.urns = urns;
             this.albums = albums;
+            this.groups = groups;
         }
     }
 
@@ -115,7 +117,8 @@ final class ImportedQuery {
         if (sort != Sort.ADDED) kept.sort(comparator(sort));
         List<Object> result = new ArrayList<>(kept.size());
         for (Item item : kept) result.add(item.urn);
-        return new Shown(result, sort == Sort.ALBUM ? albumCount(kept) : 0);
+        return new Shown(result, sort == Sort.ALBUM ? albumCount(kept) : 0,
+                sort == Sort.ALBUM ? albumGroups(kept) : java.util.Collections.emptyList());
     }
 
     static Comparator<Item> comparator(Sort sort) {

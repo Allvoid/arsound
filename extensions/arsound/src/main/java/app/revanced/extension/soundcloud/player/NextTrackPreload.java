@@ -21,7 +21,7 @@ import app.revanced.extension.soundcloud.settings.Settings;
  * <p>
  * Only streamed tracks are loaded: a downloaded or imported next track already plays from the phone, so in a mixed
  * playlist only the tracks from the cloud cost data. On Wi-Fi the next track is loaded once the current one has played
- * for {@link #SETTLE_MS}; on mobile data only in the last {@link #METERED_LEAD_MS} of it, so skipping through a
+ * for {@link #SETTLE_MS}; with power saving or on mobile data only in the last {@link #METERED_LEAD_MS} of it, so skipping through a
  * playlist does not load every track. The copy is played like a download ({@link PrefetchedTracks}); copies of tracks
  * that are neither playing nor next are deleted.
  */
@@ -64,6 +64,8 @@ public final class NextTrackPreload {
         if (mode == OFF || position < SETTLE_MS) return;
         Context context = Utils.getContext();
         if (context == null) return;
+        // Even on Wi-Fi, fetching a whole song after eight seconds wastes radio and assembly work on skips.
+        if (Settings.isPowerSavingEnabled() && (duration <= 0 || duration - position > METERED_LEAD_MS)) return;
         if (isMetered(context) && (mode == UNMETERED || duration <= 0 || duration - position > METERED_LEAD_MS)) return;
         synchronized (lock) {
             long now = SystemClock.elapsedRealtime();
@@ -114,7 +116,7 @@ public final class NextTrackPreload {
 
     private static String currentWanted() {
         synchronized (lock) {
-            return wanted;
+            return mode() == OFF ? null : wanted;
         }
     }
 

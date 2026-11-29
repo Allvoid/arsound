@@ -83,6 +83,8 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     private final View header;
     private final View holder;
     private final View title;
+    private final View quickComments;
+    private final LyricsPlayBar playBar;
     private final ImageButton toggle;
     private final ColorStateList offTint;
 
@@ -263,6 +265,8 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         this.header = page.findViewById(PageIds.header);
         this.holder = page.findViewById(PageIds.holder);
         this.title = page.findViewById(PageIds.title);
+        this.quickComments = PageIds.quickComments == 0 ? null : page.findViewById(PageIds.quickComments);
+        this.playBar = attachPlayBar(page, context);
         ColorStateList tint = toggle.getImageTintList();
         offTint = tint != null ? tint
                 : ColorStateList.valueOf(ArsoundTheme.isPlayerSkinEnabled() ? 0xFFFFFFFF : 0xFF000000);
@@ -297,10 +301,10 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         status.setVisibility(GONE);
         content.addView(status, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // Only as big as its text and button, so the rest of the page still passes taps to the cover. Beside the
-        // content, not in it: the dim of a pause is the words', and the button must not look switched off.
+        // Anchored near the top of the lyrics area so the compact buttons sit well above SoundCloud's center play button.
         ai = new LyricsAi(context, LyricsManager.accent(context), this);
-        addView(ai.view(), new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        addView(ai.view(), new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         shimmer = new LyricsShimmer(context);
         shimmer.setVisibility(GONE);
@@ -317,6 +321,31 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         // The player opens by sliding: before the first slide is seen it is closed, or it opened without telling.
         expand = LyricsManager.expand();
         shown = LyricsManager.isVisible() ? 1f : 0f;
+    }
+
+    /** Places the Play/Pause pill in the exact slot of the player's comment bar ({@code quick_comments_compose_view}). */
+    private LyricsPlayBar attachPlayBar(ViewGroup parent, Context context) {
+        if (quickComments == null || !(parent instanceof RelativeLayout)) return null;
+        int commentsIndex = parent.indexOfChild(quickComments);
+        if (commentsIndex < 0) return null;
+        LyricsPlayBar bar = new LyricsPlayBar(context, LyricsManager.accent(context), this::passToCover);
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(dp(46)));
+        ViewGroup.LayoutParams qcParams = quickComments.getLayoutParams();
+        if (qcParams instanceof RelativeLayout.LayoutParams) {
+            int[] rules = ((RelativeLayout.LayoutParams) qcParams).getRules();
+            for (int verb = 0; verb < rules.length; verb++) {
+                if (rules[verb] != 0) params.addRule(verb, rules[verb]);
+            }
+        } else if (PageIds.waveform != 0) {
+            params.addRule(RelativeLayout.ALIGN_BOTTOM, PageIds.waveform);
+        }
+        int side = Math.round(dp(16));
+        params.leftMargin = side;
+        params.rightMargin = side;
+        params.bottomMargin = Math.round(dp(10));
+        parent.addView(bar, commentsIndex + 1, params);
+        return bar;
     }
 
     /** Dark, a little darker toward the bottom, in the theme's surface: what the words stand on. */
@@ -431,6 +460,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
 
     /** The player's state changed: another track, play or pause, a jump. */
     void onClockChanged() {
+        if (playBar != null) playBar.setPlaying(LyricsClock.isPlaying());
         boolean wasCurrent = current;
         current = isCurrentTrack();
         if (wasCurrent != current) {
@@ -590,7 +620,19 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             setAlpha(alpha);
             float slide = (1f - clamp((shownNow - 0.3f) / 0.7f)) * dp(14);
             content.setTranslationY(slide);
-            ai.view().setTranslationY(slide - lift);
+            ai.view().setTranslationY(slide);
+        }
+        if (playBar != null) {
+            playBar.setPlaying(LyricsClock.isPlaying());
+            playBar.setReveal(alpha);
+        }
+        // The pill takes the comment bar's place only where it could actually be attached: on a page shape it does not
+        // know, hiding the bar would leave neither the comments nor play/pause.
+        if (quickComments != null && playBar != null) {
+            float commentsAlpha = 1f - alpha;
+            quickComments.setAlpha(commentsAlpha);
+            int commentsVis = alpha > 0.98f ? INVISIBLE : VISIBLE;
+            if (quickComments.getVisibility() != commentsVis) quickComments.setVisibility(commentsVis);
         }
         float radius = visible ? dp(BLUR_DP) * (float) Math.ceil(alpha * BLUR_STEPS) / BLUR_STEPS : 0f;
         if (radius != blur) {
@@ -640,17 +682,15 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             params.bottomMargin = Math.max(0, bottom);
             content.setLayoutParams(params);
             FrameLayout.LayoutParams aiParams = (FrameLayout.LayoutParams) ai.view().getLayoutParams();
-            aiParams.topMargin = params.topMargin;
+            aiParams.topMargin = params.topMargin + Math.round(dp(12));
             aiParams.bottomMargin = params.bottomMargin;
             ai.view().setLayoutParams(aiParams);
         }
-        // The messages stand above the middle of the page: the play button of the cover is there, and a button or a
-        // line of text under it cannot be pressed or read.
+        // Status messages stand above the middle of the page so the play button does not cover them.
         int height = Math.max(0, artwork.getHeight() - top - bottom);
         int rise = Math.round(height * MESSAGE_RISE);
         if (rise != lift) {
             lift = rise;
-            ai.view().setTranslationY(content.getTranslationY() - lift);
             status.setPadding(status.getPaddingLeft(), status.getPaddingTop(), status.getPaddingRight(),
                     Math.round(dp(16)) + 2 * lift);
         }
@@ -900,10 +940,15 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             if (observer.isAlive()) observer.removeOnPreDrawListener(predraw);
             predrawing = false;
         }
-        // A page that leaves the screen must not keep the cover blurred when it comes back as another track's.
+        // A page that leaves the screen must not keep the cover blurred or comments hidden when reused.
         if (blur != 0f) {
             blur = 0f;
             CoverBlur.set(artwork, 0f);
+        }
+        if (playBar != null) playBar.setReveal(0f);
+        if (quickComments != null) {
+            quickComments.setAlpha(1f);
+            quickComments.setVisibility(VISIBLE);
         }
     }
 
@@ -917,9 +962,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     }
 
     @Override
-    public void onLineDoubleTapped(int index) {
-        // The first tap of the pair paused or played; the second gives that back, so the jump leaves the music as it was.
-        passToCover();
+    public void onLineTapped(int index) {
         if (lyrics == null || info == null || index < 0 || index >= lyrics.lines.length) return;
         // The words of the page before or after the playing one stay for a swipe: they must not move the track that
         // really plays.

@@ -121,6 +121,20 @@ public final class WaveMemory {
         if (preferences != null) preferences.edit().putString(LEDGER, kept.format()).apply();
     }
 
+    /** Notes a dislike: immediately removes the track from heard seeds and marks it skipped so it cannot seed the wave. */
+    static void recordDislike(String urn) {
+        if (!TrackUrn.isTrack(urn)) return;
+        String key = TrackUrn.normalize(urn);
+        Utils.runOnBackgroundThread(() -> {
+            synchronized (DISK) {
+                WaveLedger kept = loaded();
+                if (kept == null) return;
+                kept.record(key, ListenVerdict.SKIPPED, System.currentTimeMillis());
+                save(kept);
+            }
+        });
+    }
+
     /** Forgets what was learned: the skipped and the heard tracks. */
     public static void forget() {
         synchronized (DISK) {

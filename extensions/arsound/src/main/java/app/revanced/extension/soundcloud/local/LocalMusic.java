@@ -2,9 +2,16 @@ package app.revanced.extension.soundcloud.local;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 
 import java.io.File;
@@ -18,8 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import app.revanced.extension.shared.Logger;
@@ -31,13 +40,15 @@ import app.revanced.extension.soundcloud.shared.Rx;
  * <p>
  * SoundCloud still contains a local file player: a {@code LocalTrackUrn} made from a file is
  * resolved to a track with metadata read from the file, and played with a file stream.
- * Imported files are copied into the app storage, because the player accepts file paths only.
+ * Picked documents can be copied into app storage or linked when their paths are directly readable.
  */
 @SuppressWarnings("unused")
 public final class LocalMusic {
     private static final String IMPORT_DIRECTORY = "arsound/imported";
     /** Unfinished copies and downloads, in the cache directory: they never show up as tracks. */
     private static final String PART_DIRECTORY = "arsound-part";
+    private static final String LINK_PREFERENCES = "arsound_linked_audio";
+    private static final String LINK_PATHS = "paths";
     /** A copy this old was left by a killed process (another process may be copying right now). */
     private static final long STALE_PART_MS = 6 * 60 * 60 * 1000L;
     private static final AtomicBoolean partsSwept = new AtomicBoolean();
@@ -112,11 +123,11 @@ public final class LocalMusic {
         int version = listingVersion.get();
         Listing kept = listing;
         if (kept != null && kept.folderTime == folderTime && kept.version == version && folderTime != 0) {
-            return new ArrayList<>(kept.newestFirst);
+            return withLinkedFiles(kept.newestFirst);
         }
         File[] files = directory.listFiles(File::isFile);
         List<File> result = new ArrayList<>();
-        if (files == null) return result;
+        if (files == null) return withLinkedFiles(result);
         // The time of each file is read once, not twice per comparison.
         long[] times = new long[files.length];
         Integer[] order = new Integer[files.length];
@@ -127,7 +138,78 @@ public final class LocalMusic {
         Arrays.sort(order, (x, y) -> Long.compare(times[y], times[x]));
         for (Integer i : order) result.add(files[i]);
         listing = new Listing(folderTime, version, java.util.Collections.unmodifiableList(new ArrayList<>(result)));
-        return result;
+        return withLinkedFiles(result);
+    }
+
+    private static List<File> withLinkedFiles(List<File> own) {
+        List<File> files = new ArrayList<>(own);
+        SharedPreferences prefs = LocalPrefs.open(LINK_PREFERENCES);
+        if (prefs == null) return files;
+        List<File> linked = new ArrayList<>();
+        for (String path : prefs.getStringSet(LINK_PATHS, Collections.emptySet())) {
+            File file = new File(path);
+            if (file.isFile() && file.canRead()) linked.add(file);
+        }
+        linked.sort((a, b) -> a.getPath().compareTo(b.getPath()));
+        files.addAll(linked);
+        return files;
+    }
+
+    public static boolean isLinked(File file) {
+        SharedPreferences prefs = LocalPrefs.open(LINK_PREFERENCES);
+        return prefs != null && prefs.getStringSet(LINK_PATHS, Collections.emptySet()).contains(file.getPath());
+    }
+
+    /** Links files that the audio player can open directly. A cloud document may only be available for copying. */
+    public static List<File> linkFiles(Context context, List<Uri> uris) {
+        List<File> files = new ArrayList<>();
+        for (Uri uri : uris) {
+            try {
+                File resolved = readableFile(context, uri);
+                if (resolved != null && !files.contains(resolved)) files.add(resolved);
+            } catch (Exception ex) {
+                Logger.printInfo(() -> "Could not link picked audio: " + ex.getClass().getSimpleName());
+            }
+        }
+        synchronized (IMPORT_LOCK) {
+            SharedPreferences prefs = LocalPrefs.open(LINK_PREFERENCES);
+            if (prefs == null) return Collections.emptyList();
+            Set<String> paths = new HashSet<>(prefs.getStringSet(LINK_PATHS, Collections.emptySet()));
+            for (File file : files) paths.add(file.getPath());
+            if (!prefs.edit().putStringSet(LINK_PATHS, paths).commit()) return Collections.emptyList();
+        }
+        if (!files.isEmpty()) onFileAdded();
+        return files;
+    }
+
+    private static File readableFile(Context context, Uri uri) throws IOException {
+        File file = null;
+        if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
+            String[] id = DocumentsContract.getDocumentId(uri).split(":", 2);
+            if (id.length != 2 || id[1].isEmpty()) return null;
+            File root = "primary".equalsIgnoreCase(id[0]) ? Environment.getExternalStorageDirectory() : null;
+            if (root == null && Build.VERSION.SDK_INT >= 30) {
+                StorageManager manager = context.getSystemService(StorageManager.class);
+                if (manager != null) {
+                    for (StorageVolume volume : manager.getStorageVolumes()) {
+                        if (id[0].equalsIgnoreCase(volume.getUuid())) root = volume.getDirectory();
+                    }
+                }
+            }
+            if (root != null) {
+                root = root.getCanonicalFile();
+                File candidate = new File(root, id[1]).getCanonicalFile();
+                if (candidate.getPath().startsWith(root.getPath() + File.separator)) file = candidate;
+            }
+        } else if ("com.android.providers.media.documents".equals(uri.getAuthority())) {
+            String id = DocumentsContract.getDocumentId(uri);
+            if (!id.matches("audio:[0-9]+")) return null;
+            Uri audio = Uri.withAppendedPath(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id.substring(6));
+            try (Cursor cursor = context.getContentResolver().query(audio, new String[]{MediaStore.Audio.Media.DATA}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) file = new File(cursor.getString(0)).getCanonicalFile();
+            }
+        }
+        return file != null && file.isFile() && file.canRead() ? file : null;
     }
 
     /**
@@ -312,24 +394,44 @@ public final class LocalMusic {
         return delete(track.file);
     }
 
-    /** Deletes an imported file and forgets it everywhere. */
+    /** Deletes a stored copy or removes a link, then forgets it in the library. */
     public static boolean delete(File file) {
-        Track track = new Track(file, file.getName(), "", 0);
-        LocalTrackLoader.forget(track.file);
-        boolean deleted = track.file.delete();
-        if (deleted) folderChanged();
+        boolean deleted;
+        synchronized (IMPORT_LOCK) {
+            if (isOwnedCopy(file)) {
+                deleted = file.delete();
+            } else {
+                SharedPreferences prefs = LocalPrefs.open(LINK_PREFERENCES);
+                if (prefs == null) return false;
+                Set<String> paths = new HashSet<>(prefs.getStringSet(LINK_PATHS, Collections.emptySet()));
+                if (!paths.remove(file.getPath())) return false;
+                deleted = prefs.edit().putStringSet(LINK_PATHS, paths).commit();
+            }
+        }
         if (deleted) {
-            LocalCovers.onDeleted(track.file);
+            folderChanged();
+            LocalTrackLoader.forget(file);
+            LocalCovers.onDeleted(file);
             // The next file with this name gets the same path: it must not inherit the playlists it was
             // added to, or the removal from the Imported playlist.
-            String entry = LocalAdditions.fileEntry(track.file);
+            String entry = LocalAdditions.fileEntry(file);
             for (String playlist : LocalAdditions.forgetEntry(entry)) PlaylistTracks.refreshLater(playlist);
             SavedPlaylist.unexclude(entry);
-            ImportedLikes.onFileDeleted(track.file);
+            ImportedLikes.onFileDeleted(file);
             // The imported playlist lists every imported file without an entry of its own.
             PlaylistTracks.refreshLater(SavedPlaylist.getUrn());
         }
         return deleted;
+    }
+
+    private static boolean isOwnedCopy(File file) {
+        Context context = Utils.getContext();
+        if (context == null) return false;
+        try {
+            return directory(context).getCanonicalFile().equals(file.getCanonicalFile().getParentFile());
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     private static String displayName(ContentResolver resolver, Uri uri) {
@@ -357,13 +459,17 @@ public final class LocalMusic {
     }
 
     private static File uniqueFile(File directory, String name) {
-        File file = new File(directory, name);
         int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String extension = dot > 0 ? name.substring(dot) : "";
+        String candidateExt = dot > 0 ? name.substring(dot) : "";
+        boolean realExt = !candidateExt.isEmpty() && candidateExt.length() <= 16
+                && candidateExt.matches("\\.[A-Za-z0-9]+");
+        String base = realExt ? name.substring(0, dot) : name;
+        String extension = realExt ? candidateExt : "";
         // A file name is at most 255 bytes, and a long title in Cyrillic or hieroglyphs needs two or three per letter.
-        base = cutToBytes(base, 200 - extension.getBytes(StandardCharsets.UTF_8).length);
-        file = new File(directory, base + extension);
+        int budget = Math.max(1, 200 - extension.getBytes(StandardCharsets.UTF_8).length);
+        base = cutToBytes(base, budget);
+        if (base.isEmpty()) base = "track";
+        File file = new File(directory, base + extension);
         for (int i = 2; file.exists(); i++) file = new File(directory, base + " (" + i + ")" + extension);
         return file;
     }

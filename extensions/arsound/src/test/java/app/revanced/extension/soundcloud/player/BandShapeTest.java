@@ -41,6 +41,35 @@ public class BandShapeTest {
     }
 
     @Test
+    public void adjacentMovedBandsSurviveSavingAboveAndBelowTheirClassicPositions() {
+        BandShape up = BandShape.classic().withBand(8, 12_000, 1).withBand(7, 10_000, 1);
+        BandShape down = BandShape.classic().withBand(0, 20, 1).withBand(1, 25, 1);
+        for (BandShape shape : new BandShape[]{up, down}) {
+            BandShape restored = BandShape.parse(shape.formatBands(), shape.formatShelf(), BANDS);
+            assertArrayEquals(shape.hz, restored.hz, 0.01);
+            BandShape again = BandShape.parse(restored.formatBands(), restored.formatShelf(), BANDS);
+            assertArrayEquals(restored.hz, again.hz, 0.01);
+        }
+    }
+
+    @Test
+    public void disablingEqualizerBypassesItsBandsAndShelfButKeepsIndependentEffects() {
+        short[] levels = new short[BANDS];
+        levels[0] = 600;
+        BandShape shape = BandShape.classic().withShelf(80, 900);
+        EffectParams on = AudioEqualizer.currentParams(true, levels, shape, 0, 0, 0);
+        assertEquals(9, on.shelfDb, 0.001);
+        assertEquals(6, on.bandDb[0], 0.001);
+        EffectParams off = AudioEqualizer.currentParams(false, levels, shape, 0, 0, 0);
+        assertTrue(off.isNeutral());
+        EffectParams versions = AudioEqualizer.currentParams(false, levels, shape, -3, 5, 2);
+        assertEquals(0, versions.shelfDb, 0.001);
+        assertEquals(-3, versions.preampDb, 0.001);
+        assertEquals(5, versions.bassDb, 0.001);
+        assertEquals(2, versions.reverb);
+    }
+
+    @Test
     public void aMissingSettingIsTheClassicShape() {
         assertTrue(BandShape.parse(null, null, BANDS).isClassic());
         assertTrue(BandShape.parse("", "", BANDS).isClassic());

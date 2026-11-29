@@ -17,7 +17,7 @@ public class CrossfadeTest {
     @Test
     public void theEndFadesOutToSilence() {
         assertEquals(1f, Crossfade.volumeAt(LENGTH - FADE, LENGTH, false, FADE), 0f);
-        assertEquals(0.25f, Crossfade.volumeAt(LENGTH - FADE / 2, LENGTH, false, FADE), 1e-6f);
+        assertEquals((float) Math.sin(Math.PI / 4), Crossfade.volumeAt(LENGTH - FADE / 2, LENGTH, false, FADE), 1e-6f);
         assertEquals(0f, Crossfade.volumeAt(LENGTH, LENGTH, false, FADE), 0f);
         assertEquals(0f, Crossfade.volumeAt(LENGTH + 500, LENGTH, false, FADE), 0f);
     }
@@ -25,8 +25,18 @@ public class CrossfadeTest {
     @Test
     public void theStartFadesInOnlyWhenAsked() {
         assertEquals(0f, Crossfade.volumeAt(0, LENGTH, true, FADE), 0f);
-        assertEquals(0.25f, Crossfade.volumeAt(FADE / 2, LENGTH, true, FADE), 1e-6f);
+        assertEquals((float) Math.sin(Math.PI / 4), Crossfade.volumeAt(FADE / 2, LENGTH, true, FADE), 1e-6f);
         assertEquals(1f, Crossfade.volumeAt(0, LENGTH, false, FADE), 0f);
+    }
+
+    @Test
+    public void equalPowerCurveHasNoMidpointDipWithOverlap() {
+        for (double t : new double[]{0.0, 0.25, 0.5, 0.75, 1.0}) {
+            long pos = Math.round(LENGTH - FADE + t * FADE);
+            float out = Crossfade.volumeAt(pos, LENGTH, false, FADE);
+            float in = CrossfadeOverlap.fadeInLevel(Math.round(t * FADE), 0, FADE);
+            assertEquals(1.0, out * out + in * in, 1e-4);
+        }
     }
 
     @Test

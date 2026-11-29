@@ -87,8 +87,16 @@ final class DislikeStore {
     }
 
     static void saveSong(String urn, String title, long duration) throws Exception {
+        saveSong(urn, title, duration, "");
+    }
+
+    static void saveSong(String urn, String title, long duration, String artist) throws Exception {
         SharedPreferences songs = preferences(SONGS_NAME);
-        if (songs != null) songs.edit().putString(urn, new JSONObject().put("title", title).put("dur", duration).toString()).apply();
+        if (songs != null) {
+            JSONObject obj = new JSONObject().put("title", title).put("dur", duration);
+            if (artist != null && !artist.isEmpty()) obj.put("artist", artist);
+            songs.edit().putString(urn, obj.toString()).apply();
+        }
     }
 
     /**
@@ -105,11 +113,51 @@ final class DislikeStore {
                 JSONObject song = new JSONObject(String.valueOf(entry.getValue()));
                 long duration = song.optLong("dur");
                 String title = song.optString("title");
-                if (duration > 0 && !title.isEmpty()) result.add(new SongRef(title, duration));
+                String artist = song.optString("artist", "");
+                if (duration > 0 && !title.isEmpty()) result.add(new SongRef(title, duration, artist));
             } catch (Exception ignored) {
                 // A damaged entry: only its re-uploads are not caught.
             }
         }
         return result;
+    }
+
+    /**
+     * How many disliked tracks belong to each normalized artist key. Reads the stored artist from {@link #SONGS_NAME}
+     * and falls back to the {@code "Title — Uploader"} display strings in {@link #PREFERENCES_NAME} for older dislikes.
+     */
+    static Map<String, Integer> artistCounts() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, String> knownArtists = new LinkedHashMap<>();
+        SharedPreferences songs = preferences(SONGS_NAME);
+        if (songs != null) {
+            for (Map.Entry<String, ?> entry : songs.getAll().entrySet()) {
+                if (!contains(entry.getKey())) continue;
+                try {
+                    JSONObject song = new JSONObject(String.valueOf(entry.getValue()));
+                    String title = song.optString("title", "");
+                    String artist = song.optString("artist", "");
+                    String key = new SongRef(title, 1, artist).artistKey();
+                    if (!key.isEmpty()) knownArtists.put(entry.getKey(), key);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        for (Map.Entry<String, String> entry : titles().entrySet()) {
+            String key = knownArtists.get(entry.getKey());
+            if (key == null || key.isEmpty()) {
+                String display = entry.getValue();
+                if (display != null && !display.startsWith("soundcloud:")) {
+                    int sep = display.lastIndexOf(" \u2014 ");
+                    String title = sep > 0 ? display.substring(0, sep) : display;
+                    String uploader = sep > 0 ? display.substring(sep + 3) : "";
+                    key = new SongRef(title, 1, uploader).artistKey();
+                }
+            }
+            if (key != null && !key.isEmpty()) {
+                counts.merge(key, 1, Integer::sum);
+            }
+        }
+        return counts;
     }
 }

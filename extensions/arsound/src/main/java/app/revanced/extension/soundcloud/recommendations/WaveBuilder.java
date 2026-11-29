@@ -25,6 +25,7 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.download.ClientProfiles;
 import app.revanced.extension.soundcloud.download.DownloadTrackPatch;
 import app.revanced.extension.soundcloud.local.BatchActivity;
+import app.revanced.extension.soundcloud.settings.Settings;
 
 /**
  * Makes one batch of "My Wave": reads the taste (the playing track, the likes, the tracks heard to a good length),
@@ -32,7 +33,8 @@ import app.revanced.extension.soundcloud.local.BatchActivity;
  * SoundCloud tracks to play. The seeds and sources are asked together. Blocking: call it off the main thread.
  */
 final class WaveBuilder {
-    private static final int SEEDS = 3;
+    private static final int SEEDS = 4;
+    private static final int QUICK_SEEDS = 3;
     /** Names from Last.fm and Deezer are looked up on SoundCloud: this many per source and seed. */
     private static final int LOOKUPS = 8;
     private static final int POOL_THREADS = 4;
@@ -42,16 +44,30 @@ final class WaveBuilder {
     private static final long ASK_WAIT_SECONDS = 25;
     /** The likes are read again after this long; a wave started soon after the last one does not ask again. */
     private static final long LIKES_FRESH_MS = 10 * 60 * 1000L;
+    /** How many recent tracks from the queue tail contribute to artist cooldown. */
+    private static final int RECENT_ARTIST_WINDOW = 8;
     private static List<String> cachedLikes;
     private static long likesReadAt;
     private static final String TRACKS = "soundcloud:tracks:";
 
     private final Random random = new Random();
+    private final List<String> alreadyQueuedOrder;
     private final Set<String> alreadyQueued;
+    private final List<String> recentHistory;
 
     /** @param alreadyQueued The urns this wave has queued: they never come again. */
     WaveBuilder(Collection<String> alreadyQueued) {
+        this(alreadyQueued, Collections.emptyList());
+    }
+
+    /**
+     * @param alreadyQueued The urns this wave has queued: they never come again.
+     * @param recentHistory Tracks played in earlier waves, avoided unless candidates run dry.
+     */
+    WaveBuilder(Collection<String> alreadyQueued, Collection<String> recentHistory) {
+        this.alreadyQueuedOrder = new ArrayList<>(alreadyQueued);
         this.alreadyQueued = new HashSet<>(alreadyQueued);
+        this.recentHistory = recentHistory == null ? Collections.emptyList() : new ArrayList<>(recentHistory);
     }
 
     /**
@@ -63,36 +79,85 @@ final class WaveBuilder {
     }
 
     /**
-     * The first tracks of a wave, fast: SoundCloud's related tracks of two seeds, a request each, asked together. The
-     * slower sources (names looked up on SoundCloud one by one) join with the next batch, while these already play.
-     * When SoundCloud's own source is off, the full batch is built.
+     * The first tracks of a wave, fast: SoundCloud's related tracks of a few diverse seeds, a request each, asked
+     * together. The slower sources (names looked up on SoundCloud one by one) join with the next batch, while these
+     * already play. When SoundCloud's own source is off, the full batch is built.
      */
     List<String> buildQuick(int count) throws Exception {
         if (!WaveSource.SOUNDCLOUD.isOn()) return build(null, count);
-        return build(null, count, java.util.Collections.singletonList(WaveSource.SOUNDCLOUD), 2);
+        return build(null, count, Collections.singletonList(WaveSource.SOUNDCLOUD), QUICK_SEEDS);
     }
 
     private List<String> build(String playing, int count, List<WaveSource> sources, int seeds) throws Exception {
         WaveLedger ledger = WaveMemory.ledger();
-        Set<String> disliked = new HashSet<>(TrackDislikes.getAll().keySet());
+        Set<String> disliked = TrackDislikes.isEnabled() ? new HashSet<>(TrackDislikes.getAll().keySet()) : Collections.emptySet();
+        Map<String, Integer> dislikedArtists = TrackDislikes.artistCounts();
+        List<SongRef> dislikedSongs = TrackDislikes.songs();
         // A skipped track rests a few days and then may come again; a disliked one never does.
-        Set<String> never = new HashSet<>(ledger.resting(System.currentTimeMillis()));
-        never.addAll(disliked);
-        never.addAll(alreadyQueued);
-        if (playing != null) never.add(playing);
+        Set<String> hardNever = new HashSet<>(ledger.resting(System.currentTimeMillis()));
+        hardNever.addAll(disliked);
+        hardNever.addAll(alreadyQueued);
+        if (playing != null) hardNever.add(playing);
+        Set<String> strictNever = new HashSet<>(hardNever);
+        strictNever.addAll(recentHistory);
+
         List<String> likes = liked();
 
-        // The playing track weighs most, then the likes, then what was heard to a good length.
+        // The playing track weighs lightly so it does not lock the wave onto one artist; likes and heard tracks provide variety.
         Map<String, Integer> pool = new LinkedHashMap<>();
-        if (playing != null && !ledger.isSkipped(playing) && !disliked.contains(playing)) pool.put(playing, 4);
-        for (String urn : ledger.heardNewestFirst()) if (!never.contains(urn) && !pool.containsKey(urn)) pool.put(urn, 2);
-        for (String urn : likes) if (!never.contains(urn)) pool.put(urn, 3);
+        if (playing != null && !ledger.isSkipped(playing) && !disliked.contains(playing)) pool.put(playing, 2);
+        for (String urn : ledger.heardNewestFirst()) {
+            if (!hardNever.contains(urn) && !pool.containsKey(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 2);
+        }
+        for (String urn : likes) {
+            if (!hardNever.contains(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 3);
+        }
         if (pool.isEmpty()) return new ArrayList<>();
 
-        List<WaveMixer.Offer> offers = askSeeds(WaveMixer.pickSeeds(pool, seeds, random), sources);
-        List<String> result = finish(new WaveMixer(never, likes, random).mix(offers, count * 2), playing, count);
-        Logger.printInfo(() -> "My Wave: " + result.size() + " tracks from " + sources + ", seeds " + pool.size());
+        List<String> pickedSeeds = WaveMixer.pickSeeds(pool, seeds, random, WaveBuilder::artistKeyOf, dislikedArtists);
+        List<WaveMixer.Offer> offers = askSeeds(pickedSeeds, sources);
+        List<String> recentArtists = recentArtists(playing);
+        int maxPerArtist = count <= 8 ? 1 : WaveMixer.DEFAULT_MAX_PER_ARTIST;
+
+        List<String> result = finish(
+                new WaveMixer(strictNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist)
+                        .mix(offers, count * 3),
+                playing, count, true);
+        // If excluding cross-wave recent history left too few tracks, fall back to only excluding hardNever (current wave + dislikes + resting).
+        if (result.size() < Math.min(3, count) && !recentHistory.isEmpty()) {
+            result = finish(
+                    new WaveMixer(hardNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist)
+                            .mix(offers, count * 3),
+                    playing, count, false);
+        }
+        int built = result.size();
+        Logger.printInfo(() -> "My Wave: " + built + " tracks from " + sources + ", seeds " + pickedSeeds.size() + "/" + pool.size());
         return result;
+    }
+
+    private static boolean isDislikedCopy(String urn, List<SongRef> dislikedSongs) {
+        if (dislikedSongs.isEmpty()) return false;
+        SongRef song = KnownTracks.get(urn);
+        return song != null && song.isCopyOfAny(dislikedSongs, true);
+    }
+
+    private static String artistKeyOf(String urn) {
+        SongRef song = KnownTracks.get(urn);
+        return song == null ? "" : song.artistKey();
+    }
+
+    private List<String> recentArtists(String playing) {
+        List<String> artists = new ArrayList<>();
+        int from = Math.max(0, alreadyQueuedOrder.size() - RECENT_ARTIST_WINDOW);
+        for (int i = from; i < alreadyQueuedOrder.size(); i++) {
+            String key = artistKeyOf(alreadyQueuedOrder.get(i));
+            if (!key.isEmpty()) artists.add(key);
+        }
+        if (playing != null) {
+            String key = artistKeyOf(playing);
+            if (!key.isEmpty()) artists.add(key);
+        }
+        return artists;
     }
 
     /** How many neighbours of the seed are asked about their related tracks in their turn (a station wanders a little). */
@@ -145,8 +210,12 @@ final class WaveBuilder {
         } finally {
             stage.shutdownNow();
         }
-        // No liked tracks are held back: a station is for the track the person chose.
-        List<String> result = finish(new WaveMixer(never, Collections.<String>emptyList(), random).mix(offers, count * 2), seed, count);
+        // No liked tracks are held back: a station is for the track the person chose, but artist diversity & dislikes still apply.
+        Map<String, Integer> dislikedArtists = TrackDislikes.artistCounts();
+        List<String> result = finish(
+                new WaveMixer(never, Collections.emptyList(), random, WaveBuilder::artistKeyOf, dislikedArtists,
+                        recentArtists(seed), WaveMixer.DEFAULT_MAX_PER_ARTIST).mix(offers, count * 3),
+                seed, count, false);
         Logger.printInfo(() -> "My Wave: station of " + seed + ": " + result.size() + " tracks from " + sources);
         return result;
     }
@@ -233,23 +302,28 @@ final class WaveBuilder {
     }
 
     /**
-     * The last look at a mixed batch. A track whose song is a re-upload of a disliked one is left out; so is a track whose
-     * song is in the queue already (the tracks of this wave, the playing one) or came earlier in this batch, so a song
-     * is never offered twice under two urns ({@link WaveDedupe}).
+     * The last look at a mixed batch. A track whose song (including slowed/sped-up/remixed copies) is a re-upload of a
+     * disliked one is left out; so is a track whose song is in the queue already (the tracks of this wave, recent waves,
+     * the playing one) or came earlier in this batch, respecting the user's "merge edited versions" setting ({@link WaveDedupe}).
      */
-    private List<String> finish(List<String> mixed, String playing, int count) {
+    private List<String> finish(List<String> mixed, String playing, int count, boolean includeRecent) {
         List<SongRef> dislikedSongs = TrackDislikes.songs();
         List<SongRef> present = WaveDedupe.songsOf(alreadyQueued, KnownTracks::get);
+        if (includeRecent && !recentHistory.isEmpty()) {
+            present.addAll(WaveDedupe.songsOf(recentHistory, KnownTracks::get));
+        }
         if (playing != null) {
             SongRef playingSong = KnownTracks.get(playing);
             if (playingSong != null) present.add(playingSong);
         }
-        WaveDedupe dedupe = new WaveDedupe(present);
+        boolean mergeEdited = Settings.isMergeEditedVersions();
+        WaveDedupe dedupe = new WaveDedupe(present, mergeEdited);
         List<String> result = new ArrayList<>();
         for (String urn : mixed) {
             if (result.size() >= count) break;
             SongRef song = KnownTracks.get(urn);
-            if (song != null && song.isCopyOfAny(dislikedSongs)) continue;
+            // Disliked songs always block edited versions (slowed/sped up/remix) too.
+            if (song != null && song.isCopyOfAny(dislikedSongs, true)) continue;
             if (dedupe.admit(song)) result.add(urn);
         }
         int copies = dedupe.dropped();
@@ -302,12 +376,14 @@ final class WaveBuilder {
         return urns;
     }
 
-    /** Keeps the title and the full length of a track from SoundCloud's answer, for {@link WaveDedupe}. */
+    /** Keeps the title, full length, and uploader of a track from SoundCloud's answer, for {@link WaveDedupe} and artist diversity. */
     private static void rememberSong(String urn, JSONObject track) {
         long duration = track.optLong("full_duration", 0);
         if (duration <= 0) duration = track.optLong("duration", 0);
         String title = track.optString("title", "");
-        if (!title.isEmpty() && duration > 0) KnownTracks.remember(urn, new SongRef(title, duration));
+        JSONObject user = track.optJSONObject("user");
+        String uploader = user == null ? "" : user.optString("username", "");
+        if (!title.isEmpty() && duration > 0) KnownTracks.remember(urn, new SongRef(title, duration, uploader));
     }
 
     /** The names looked up in this build, by id: a track that two parts of a station need is asked for once. */
@@ -351,7 +427,7 @@ final class WaveBuilder {
                     if (track != null && !"BLOCK".equals(track.policy) && !"SNIP".equals(track.policy)) {
                         offers.add(new WaveMixer.Offer(TRACKS + track.id, score));
                         if (track.title != null && track.duration > 0) {
-                            KnownTracks.remember(TRACKS + track.id, new SongRef(track.title, track.duration));
+                            KnownTracks.remember(TRACKS + track.id, new SongRef(track.title, track.duration, track.user));
                         }
                     }
                 } catch (InterruptedException ex) {
@@ -384,7 +460,11 @@ final class WaveBuilder {
             JSONArray items = new JSONObject(response[1]).optJSONArray("collection");
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject track = items.getJSONObject(i).optJSONObject("track");
-                if (track != null && track.optLong("id", 0) != 0) liked.add(TRACKS + track.getLong("id"));
+                if (track != null && track.optLong("id", 0) != 0) {
+                    String urn = TRACKS + track.getLong("id");
+                    liked.add(urn);
+                    rememberSong(urn, track);
+                }
             }
         } catch (Exception ex) {
             Logger.printInfo(() -> "My Wave: could not read the likes: " + ex);

@@ -38,6 +38,8 @@ public final class MyWave {
     private static final int STATION_BATCH = 24;
     /** The tracks of this wave, for the "never again" rule and to see whether the playing one is still the wave's. */
     private static final Set<String> QUEUED = new LinkedHashSet<>();
+    /** Tracks queued in earlier waves (and this one), kept across restarts so a fresh wave does not repeat them. */
+    private static final Set<String> RECENT = new LinkedHashSet<>();
     private static volatile boolean active;
     /** The wave's track that plays now, or null before the first one starts. */
     private static volatile String current;
@@ -136,6 +138,9 @@ public final class MyWave {
             if (active || !QUEUED.isEmpty()) return;
             try {
                 QUEUED.addAll(WaveSession.queue());
+                RECENT.addAll(WaveSession.recent());
+                RECENT.addAll(QUEUED);
+                trimRecent();
                 current = WaveSession.current();
                 // The restored tracks are known again by their title and length, so the song checks see them as before.
                 for (Map.Entry<String, SongRef> song : WaveSession.songs().entrySet()) {
@@ -147,17 +152,113 @@ public final class MyWave {
         }
     }
 
+    /** Trims {@link #RECENT} to {@link WaveSession#RECENT_KEEP}; caller holds {@link #QUEUED}. */
+    private static void trimRecent() {
+        int excess = RECENT.size() - WaveSession.RECENT_KEEP;
+        if (excess <= 0) return;
+        java.util.Iterator<String> it = RECENT.iterator();
+        while (excess-- > 0 && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+    }
+
+    private static List<String> recentSnapshot() {
+        restore();
+        synchronized (QUEUED) {
+            return new ArrayList<>(RECENT);
+        }
+    }
+
     /** Keeps the wave's tracks and the one playing on the phone, for the tab after a restart. */
     private static void persist() {
         List<String> queue;
+        List<String> recent;
         synchronized (QUEUED) {
+            RECENT.addAll(QUEUED);
+            trimRecent();
             queue = new ArrayList<>(QUEUED);
+            recent = new ArrayList<>(RECENT);
         }
-        WaveSession.save(queue, current);
+        WaveSession.save(queue, current, recent);
     }
 
     public static boolean isActive() {
         return active;
+    }
+
+    /** True while a new wave or refresh batch is currently being built. */
+    public static boolean isBuilding() {
+        return building;
+    }
+
+    /**
+     * Refreshes the wave: drops any pre-picked tracks, remembers the current wave's tracks as recent so they are not
+     * repeated, and builds a fresh set of recommendations from scratch.
+     */
+    public static void refresh(Context context) {
+        if (building) {
+            Utils.showToastShort(text("Волна уже обновляется, подождите секунду", "The wave is already refreshing, wait a second"));
+            return;
+        }
+        restore();
+        synchronized (QUEUED) {
+            prepared = null;
+            preparedAt = 0;
+            RECENT.addAll(QUEUED);
+            trimRecent();
+        }
+        emptyBatches = 0;
+        nextBatchAt = 0;
+        begin(null);
+    }
+
+    /**
+     * Called when the user marks a track as "Not for me": invalidates any prepared batch and removes upcoming copies
+     * (and, once an artist is disliked twice, upcoming tracks by that artist) from the active wave queue immediately.
+     */
+    static void onTrackDisliked(String urn) {
+        if (urn == null) return;
+        String key = TrackUrn.normalize(urn);
+        synchronized (QUEUED) {
+            prepared = null;
+            preparedAt = 0;
+        }
+        if (!active) return;
+        SongRef dislikedSong = KnownTracks.get(key);
+        String dislikedArtist = dislikedSong == null ? "" : dislikedSong.artistKey();
+        boolean banArtist = !dislikedArtist.isEmpty()
+                && TrackDislikes.artistCounts().getOrDefault(dislikedArtist, 0) >= WaveMixer.ARTIST_BAN_DISLIKES;
+
+        java.util.function.Predicate<String> shouldRemove = candidate -> {
+            if (key.equals(candidate)) return true;
+            SongRef song = KnownTracks.get(candidate);
+            if (song == null) return false;
+            if (dislikedSong != null && song.isSameSongAs(dislikedSong, true)) return true;
+            return banArtist && dislikedArtist.equals(song.artistKey());
+        };
+
+        Utils.runOnMainThread(() -> {
+            int removedFromPlayer = AutoplayQueue.removeUpcomingMatching(shouldRemove);
+            boolean removedFromWave = false;
+            synchronized (QUEUED) {
+                List<String> all = new ArrayList<>(QUEUED);
+                int at = current == null ? -1 : all.indexOf(current);
+                for (int i = all.size() - 1; i > at; i--) {
+                    String candidate = all.get(i);
+                    if (shouldRemove.test(candidate)) {
+                        QUEUED.remove(candidate);
+                        removedFromWave = true;
+                    }
+                }
+            }
+            if (removedFromPlayer > 0 || removedFromWave) {
+                persist();
+                Logger.printInfo(() -> "My Wave: removed " + removedFromPlayer + " upcoming disliked tracks from the queue");
+                String playing = current;
+                if (playing != null) refillIfLow(playing);
+            }
+        });
     }
 
     /** Adds "My Wave by this track" to the track menu. */
@@ -209,7 +310,7 @@ public final class MyWave {
         }
         Utils.runOnBackgroundThread(() -> {
             try {
-                List<String> entries = seed == null ? new WaveBuilder(new ArrayList<>()).buildQuick(QUICK_BATCH)
+                List<String> entries = seed == null ? new WaveBuilder(new ArrayList<>(), recentSnapshot()).buildQuick(QUICK_BATCH)
                         : stationEntries(seed);
                 Utils.runOnMainThread(() -> play(entries));
             } catch (Exception ex) {
@@ -338,7 +439,7 @@ public final class MyWave {
         preparedTriedAt = System.currentTimeMillis();
         Utils.runOnBackgroundThread(() -> {
             try {
-                List<String> entries = new WaveBuilder(new ArrayList<>()).buildQuick(QUICK_BATCH);
+                List<String> entries = new WaveBuilder(new ArrayList<>(), recentSnapshot()).buildQuick(QUICK_BATCH);
                 if (entries.isEmpty()) return;
                 synchronized (QUEUED) {
                     prepared = entries;
@@ -383,10 +484,12 @@ public final class MyWave {
             List<String> entries = null;
             try {
                 Set<String> queued;
+                List<String> recent;
                 synchronized (QUEUED) {
                     queued = new LinkedHashSet<>(QUEUED);
+                    recent = new ArrayList<>(RECENT);
                 }
-                entries = new WaveBuilder(queued).build(playing, NEXT_BATCH);
+                entries = new WaveBuilder(queued, recent).build(playing, NEXT_BATCH);
                 noteBatch(!entries.isEmpty());
             } catch (Exception ex) {
                 noteBatch(false);

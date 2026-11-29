@@ -29,6 +29,13 @@ public final class TopBarLook {
     /** The baked picture the strip was made from: a new picture, or the same read again, is another bitmap. */
     private static Bitmap stripSource;
     private static Bitmap strip;
+    private static Bitmap plainSource;
+    private static int plainDim = -1;
+    private static int plainSurface;
+    private static Bitmap plainStrip;
+    private static Bitmap plainBrushFor;
+    private static int plainWidth, plainHeight;
+    private static Object plainBrush;
     private static Methods methods;
 
     // The brushes are made once per input and kept: the bar asks for them on every composition, and each was built by
@@ -178,6 +185,59 @@ public final class TopBarLook {
                     HeaderShade.withAlpha(white, 0.24f), HeaderShade.withAlpha(white, 0.24f)});
         }
         return under(m, result, sheenBrush);
+    }
+
+    /**
+     * The top of the wallpaper with the exact same dim as {@link WallpaperDrawable} (unblurred), so a fading top bar
+     * (like the profile screen's) occludes scrolling content behind it while blending seamlessly into the wallpaper.
+     */
+    private static synchronized Bitmap plainWallpaperStrip(int surfaceArgb) {
+        Bitmap baked = WallpaperStore.bitmap();
+        if (baked == null) return null;
+        int dim = WallpaperStore.dim();
+        int opaqueSurface = surfaceArgb | 0xFF000000;
+        if (plainStrip != null && baked == plainSource && dim == plainDim && opaqueSurface == plainSurface) {
+            return plainStrip;
+        }
+        int height = Math.max(1, Math.round(baked.getHeight() * STRIP));
+        Bitmap out = Bitmap.createBitmap(baked.getWidth(), height, Bitmap.Config.ARGB_8888);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        if (dim > 0) {
+            float part = dim / 100f;
+            float keep = 1f - part;
+            android.graphics.ColorMatrix matrix = new android.graphics.ColorMatrix(new float[]{
+                    keep, 0, 0, 0, ((opaqueSurface >> 16) & 0xFF) * part,
+                    0, keep, 0, 0, ((opaqueSurface >> 8) & 0xFF) * part,
+                    0, 0, keep, 0, (opaqueSurface & 0xFF) * part,
+                    0, 0, 0, 1, 0});
+            p.setColorFilter(new android.graphics.ColorMatrixColorFilter(matrix));
+        }
+        new android.graphics.Canvas(out).drawBitmap(baked, 0, 0, p);
+        plainStrip = out;
+        plainSource = baked;
+        plainDim = dim;
+        plainSurface = opaqueSurface;
+        return plainStrip;
+    }
+
+    /**
+     * Fills a Compose top bar with the exact aligned slice of the wallpaper at the given alpha (0..1), so scrolled
+     * content hides behind the bar without a dark notch.
+     */
+    static Object wallpaperBand(Object modifier, int surfaceArgb, int screenWidth, int screenHeight, float alpha) throws Exception {
+        if (alpha <= 0f) return modifier;
+        Methods m = methods(modifier.getClass().getClassLoader());
+        Bitmap band = plainWallpaperStrip(surfaceArgb);
+        if (band == null) return modifier;
+        if (plainBrush == null || plainBrushFor != band || plainWidth != screenWidth || plainHeight != screenHeight) {
+            BitmapShader shader = new BitmapShader(band, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            shader.setLocalMatrix(stripMatrix(band, screenWidth, screenHeight));
+            plainBrush = m.shaderBrush.invoke(null, shader);
+            plainBrushFor = band;
+            plainWidth = screenWidth;
+            plainHeight = screenHeight;
+        }
+        return m.background.invoke(null, modifier, plainBrush, m.rectangle.invoke(null), Math.min(1f, alpha));
     }
 
     /** An sRGB colour as Compose packs it: the ARGB value in the high 32 bits. */

@@ -35,8 +35,17 @@ public final class CrossfadeOverlap {
     private static final long GAPLESS_LEAD_MS = 80;
     /** The second player starts this much before the fade of the first, to be heard from the fade's start. */
     private static final long LEAD_MS = 250;
-    /** How long the second player plays on after SoundCloud started the track, fading out under it. */
-    private static final long HANDOFF_FADE_MS = 160;
+    /** How long the second player plays on after ExoPlayer reaches STATE_READY, fading out under it. */
+    private static final long HANDOFF_FADE_MS = 60;
+    /** If ExoPlayer does not reach STATE_READY in this time after onPlay, the second player stops anyway. */
+    private static final long HANDOFF_READY_WAIT_MS = 2_000;
+    /** Initial lead compensating for ExoPlayer prepare + seek + AudioTrack startup between startPosition() and sound. */
+    private static final long DEFAULT_HANDOFF_LEAD_MS = 180;
+    private static final long MIN_HANDOFF_LEAD_MS = 60;
+    private static final long MAX_HANDOFF_LEAD_MS = 400;
+    /** Ignore handoff lag measurements older than this or with a jump larger than this (e.g. an immediate user seek). */
+    private static final long MAX_MEASURE_AGE_MS = 3_000;
+    private static final long MAX_MEASURE_LAG_MS = 600;
     /** If SoundCloud does not report the next track in this time after the first ended, the second player stops. */
     private static final long HANDOFF_WAIT_MS = 6_000;
 
@@ -44,6 +53,8 @@ public final class CrossfadeOverlap {
     private static Handler handler;
     private static MediaPlayer player;
     private static String trackId;
+    /** Speed factor of the overlap MediaPlayer currently playing (1 for normal speed). */
+    private static float overlapSpeed = 1f;
     /** Where the fade-out of the current track started (uptime) and how long the fade is. */
     private static long fadeStartAt, fadeMs;
     /**
@@ -55,6 +66,13 @@ public final class CrossfadeOverlap {
     private static long endAt;
     private static boolean starting;
     private static boolean handedOff;
+    /** True between onPlay() and ExoPlayer's STATE_READY: the second player stays at full volume while ExoPlayer buffers. */
+    private static boolean waitingForReady;
+    /** Adaptive wall-clock lead added to startPosition() so ExoPlayer's first sound lines up with the overlap player. */
+    private static long handoffLeadMs = DEFAULT_HANDOFF_LEAD_MS;
+    /** Snapshot taken in startPosition() to measure the actual seam lag on the first progress report of the new track. */
+    private static long handoffRefUptime, handoffRefMpPos, handoffUsedLead;
+    private static boolean handoffMeasurePending;
     /** The last position report of SoundCloud's player: without them it is paused or stuck. */
     private static long reportedAt;
     /**
@@ -99,6 +117,20 @@ public final class CrossfadeOverlap {
         boolean seekedAway;
         synchronized (lock) {
             reportedAt = SystemClock.uptimeMillis();
+            if (handoffMeasurePending) {
+                handoffMeasurePending = false;
+                long elapsed = reportedAt - handoffRefUptime;
+                if (elapsed > 0 && elapsed < MAX_MEASURE_AGE_MS) {
+                    long expected = handoffRefMpPos + Crossfade.mediaElapsed(elapsed, currentFactor);
+                    long updated = nextHandoffLead(handoffLeadMs, handoffUsedLead, expected, position, currentFactor);
+                    if (updated != handoffLeadMs) {
+                        long oldLead = handoffLeadMs;
+                        handoffLeadMs = updated;
+                        Logger.printDebug(() -> "Crossfade: handoff lead " + oldLead + " -> " + updated
+                                + " ms (lag " + (expected - position) + " ms)");
+                    }
+                }
+            }
             // A seek back out of the fade: the overlap is not wanted any more. That holds also while the second player is
             // still being prepared, so its pending start is cancelled too.
             seekedAway = (player != null || starting) && !handedOff && left > startWindow(fade) + 500;
@@ -223,9 +255,10 @@ public final class CrossfadeOverlap {
     private static float overlapSpeed(String urn) {
         try {
             if (TrackSpeeds.reverbOf(urn).isOn() || TrackSpeeds.bassOf(urn).isOn()) return 0f;
-            // The second player is outside the player's sound chain (equalizer, preamp, limiter): with any of them on it would
-            // come in at another level and without the curve, then jump at the handoff.
-            if (outsideChain(AudioEqualizer.isEnabled(), AudioEqualizer.preamp())) return 0f;
+            // The second player is outside the player's sound chain (equalizer, preamp, loudness normalization, limiter):
+            // with any of them on it would come in at another level and without the curve, then jump at the handoff.
+            if (outsideChain(AudioEqualizer.isEnabled(), AudioEqualizer.preamp(),
+                    AudioEqualizer.isLoudnessNormalizationEnabled())) return 0f;
             return trackFactor(urn);
         } catch (Exception ex) {
             Logger.printInfo(() -> "Crossfade: the speed of the next track is not known (" + ex + ")");
@@ -246,10 +279,14 @@ public final class CrossfadeOverlap {
 
     /**
      * Whether the sound of SoundCloud's player is shaped after the track by something the second player lacks: the equalizer
-     * is on, or the preamp is not 0. Then the tracks fade one after the other.
+     * is on, the preamp is not 0, or loudness normalization is on. Then the tracks fade one after the other.
      */
     static boolean outsideChain(boolean equalizerOn, int preampMillibels) {
-        return equalizerOn || preampMillibels != 0;
+        return outsideChain(equalizerOn, preampMillibels, false);
+    }
+
+    static boolean outsideChain(boolean equalizerOn, int preampMillibels, boolean loudnessNormalizationOn) {
+        return equalizerOn || preampMillibels != 0 || loudnessNormalizationOn;
     }
 
     /**
@@ -368,7 +405,9 @@ public final class CrossfadeOverlap {
                 created.start();
                 player = created;
                 trackId = next;
+                overlapSpeed = useSpeed;
                 handedOff = false;
+                waitingForReady = false;
             }
             Logger.printInfo(() -> "Crossfade: the next track " + next + " fades in over the end of this one");
             handler().post(TICK);
@@ -418,11 +457,11 @@ public final class CrossfadeOverlap {
         return fade == 0 ? fadeStartAt - GAPLESS_LEAD_MS : startAt(fadeStartAt);
     }
 
-    /** The volume of the second player while it fades in: 0 before the fade, 1 at its end, squared as in {@link Crossfade}. */
+    /** The volume of the second player while it fades in: 0 before the fade, 1 at its end, equal-power as in {@link Crossfade}. */
     static float fadeInLevel(long now, long fadeStartAt, long fadeMs) {
         float through = (now - fadeStartAt) / (float) Math.max(1, fadeMs);
         float level = Math.max(0f, Math.min(1f, through));
-        return level * level;
+        return (float) Math.sin(level * (Math.PI * 0.5));
     }
 
     /** The volume after the handoff: the second player fades out under SoundCloud's player, 0 once it is over. */
@@ -431,13 +470,13 @@ public final class CrossfadeOverlap {
     }
 
     /**
-     * Whether the reports of the first player stopped because it was paused. With a fade any silence is a pause; without
-     * one the reports also stop when the track played out, so only a silence that began with more than {@link #SILENT_MS}
-     * left is a pause.
+     * Whether the reports of the first player stopped because it was paused. Reports also stop when the track has played
+     * out and SoundCloud is handing off to the next one (both with a fade and gapless), so only a silence that began
+     * with more than {@link #SILENT_MS} left is a pause.
      */
     static boolean isPaused(long fadeMs, long now, long reportedAt, long endAt) {
         if (now - reportedAt <= SILENT_MS) return false;
-        return fadeMs != 0 || endAt - reportedAt > SILENT_MS;
+        return endAt - reportedAt > SILENT_MS;
     }
 
     /** Raises the second player while the first fades out; after the handoff, lowers it under SoundCloud's player. */
@@ -455,8 +494,14 @@ public final class CrossfadeOverlap {
             if (current == null) return;
             long now = SystemClock.uptimeMillis();
             if (handedOff) {
-                volume = handoffLevel(now, handedOffAt) * sleep;
-                if (now - handedOffAt >= HANDOFF_FADE_MS) again = false;
+                if (waitingForReady) {
+                    // Keep the second player at full volume while ExoPlayer prepares and seeks; fade out once STATE_READY fires.
+                    volume = sleep;
+                    if (now - handedOffAt >= HANDOFF_READY_WAIT_MS) again = false;
+                } else {
+                    volume = handoffLevel(now, handedOffAt) * sleep;
+                    if (now - handedOffAt >= HANDOFF_FADE_MS) again = false;
+                }
             } else {
                 // The silence is checked whatever the time left: a pause near the end is caught here too.
                 // Gapless: the reports stop when the track has played out, and SoundCloud needs a moment to go on; they
@@ -485,9 +530,27 @@ public final class CrossfadeOverlap {
         else stop(rearm);
     }
 
+    /** Start position handed to ExoPlayer: overlap position plus lead for ExoPlayer prepare and audio sink startup. */
+    static long handoffStartPosition(long mpPosition, long leadWallMs, float speed) {
+        return Math.max(0L, mpPosition + Crossfade.mediaElapsed(leadWallMs, speed));
+    }
+
+    /**
+     * Updates the adaptive wall-clock handoff lead from the seam lag measured on the first progress report after handoff.
+     * Outliers (e.g. an immediate user seek) are ignored.
+     */
+    static long nextHandoffLead(long currentLeadWallMs, long usedLeadMediaMs, long expectedMediaPos,
+                                long actualMediaPos, float speed) {
+        long lag = expectedMediaPos - actualMediaPos;
+        if (Math.abs(lag) > MAX_MEASURE_LAG_MS) return currentLeadWallMs;
+        long measuredWall = wallLeft(usedLeadMediaMs + lag, speed);
+        long clamped = Math.max(MIN_HANDOFF_LEAD_MS, Math.min(MAX_HANDOFF_LEAD_MS, measuredWall));
+        return (currentLeadWallMs * 2 + clamped) / 3;
+    }
+
     /**
      * SoundCloud is about to start a track: where it should start it. The track the second player plays starts where
-     * that one has got to, so it goes on without a break; any other track as asked.
+     * that one will be once ExoPlayer finishes preparing, so it goes on without repeating the seam; any other track as asked.
      *
      * @param trackId  The id of the track SoundCloud starts.
      * @param position The position SoundCloud asks for.
@@ -496,8 +559,15 @@ public final class CrossfadeOverlap {
         synchronized (lock) {
             if (player == null || handedOff || trackId == null || !trackId.equals(CrossfadeOverlap.trackId)) return position;
             try {
-                long at = player.getCurrentPosition();
-                Logger.printInfo(() -> "Crossfade: SoundCloud starts the next track at " + at + " ms, where the overlap is");
+                long mpPos = player.getCurrentPosition();
+                long at = handoffStartPosition(mpPos, handoffLeadMs, overlapSpeed);
+                long lead = at - mpPos;
+                handoffRefUptime = SystemClock.uptimeMillis();
+                handoffRefMpPos = mpPos;
+                handoffUsedLead = lead;
+                handoffMeasurePending = true;
+                Logger.printInfo(() -> "Crossfade: SoundCloud starts the next track at " + at + " ms (overlap "
+                        + mpPos + " ms + " + lead + " ms lead)");
                 return at;
             } catch (Exception ex) {
                 return position;
@@ -505,9 +575,18 @@ public final class CrossfadeOverlap {
         }
     }
 
+    /** ExoPlayer reached STATE_READY with playWhenReady=true: begin the short fade-out of the second player. */
+    static void onPlayerReady() {
+        synchronized (lock) {
+            if (player == null || !handedOff || !waitingForReady) return;
+            waitingForReady = false;
+            handedOffAt = SystemClock.uptimeMillis();
+        }
+    }
+
     /**
-     * A track starts in SoundCloud's player. The expected one takes over from the second player, which fades out under
-     * it; any other stops it.
+     * A track starts in SoundCloud's player. The expected one takes over from the second player, which stays at full
+     * volume until ExoPlayer reaches STATE_READY and then fades out under it; any other stops it.
      *
      * @return Whether the track goes on from the overlap: then it starts at full volume, it already faded in.
      */
@@ -522,10 +601,13 @@ public final class CrossfadeOverlap {
             starting = false;
             attempt++;
             if (!expected) {
+                handoffMeasurePending = false;
+                waitingForReady = false;
                 if (player != null) handler().post(CrossfadeOverlap::stop);
                 return false;
             }
             handedOff = true;
+            waitingForReady = true;
             handedOffAt = SystemClock.uptimeMillis();
         }
         return true;
@@ -568,6 +650,7 @@ public final class CrossfadeOverlap {
             player = null;
             trackId = null;
             handedOff = false;
+            waitingForReady = false;
             if (old != null && rearm) {
                 starting = false;
                 attempt++;

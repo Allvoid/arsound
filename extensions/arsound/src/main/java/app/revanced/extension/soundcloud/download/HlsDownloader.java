@@ -641,6 +641,12 @@ public final class HlsDownloader {
                 muxer.writeSampleData(outputTrack, buffer, info);
                 extractor.advance();
             }
+            // Finalize the MP4 container inside try so any muxer.stop() failure (e.g. ENOSPC) fails remux() instead
+            // of being swallowed in finally and publishing a corrupted .m4a.
+            if (started) {
+                started = false;
+                muxer.stop();
+            }
             return lastTime >= 0;
         } catch (Exception ex) {
             Logger.printInfo(() -> "Could not remux " + source.getName() + ": " + ex);

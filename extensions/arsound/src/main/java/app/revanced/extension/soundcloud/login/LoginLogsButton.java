@@ -45,9 +45,9 @@ public final class LoginLogsButton {
         column.setTag(TAG);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.END);
-        column.addView(pill(activity, Lang.text("Р’С…РѕРґ РЅРµ РїСЂРѕС…РѕРґРёС‚?", "Sign-in does not work?"),
+        column.addView(pill(activity, Lang.text("Вход не проходит?", "Sign-in does not work?"),
                 v -> SignInHelp.show(activity)));
-        TextView logs = pill(activity, Lang.text("РЎРѕС…СЂР°РЅРёС‚СЊ Р»РѕРіРё", "Save logs"),
+        TextView logs = pill(activity, Lang.text("Сохранить логи", "Save logs"),
                 v -> LogExport.save(activity, false));
         LinearLayout.LayoutParams logsParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

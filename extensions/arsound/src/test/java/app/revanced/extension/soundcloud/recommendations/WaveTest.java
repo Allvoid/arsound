@@ -382,4 +382,76 @@ public class WaveTest {
         assertFalse(MyWave.activeAfterFailedStart(false, true));
         assertFalse(MyWave.activeAfterFailedStart(false, false));
     }
+
+    @Test
+    public void mixerCapsTracksPerArtistAndAvoidsBackToBackSameArtist() {
+        Map<String, String> artists = new LinkedHashMap<>();
+        List<WaveMixer.Offer> offers = new ArrayList<>();
+        // Artist A dominates raw scores, Artist B/C/D have lower scores.
+        for (int i = 0; i < 6; i++) {
+            String urn = "a" + i;
+            artists.put(urn, "artista");
+            offers.add(offer(urn, 5.0));
+        }
+        for (int i = 0; i < 4; i++) {
+            artists.put("b" + i, "artistb");
+            offers.add(offer("b" + i, 2.0));
+            artists.put("c" + i, "artistc");
+            offers.add(offer("c" + i, 2.0));
+            artists.put("d" + i, "artistd");
+            offers.add(offer("d" + i, 2.0));
+        }
+        WaveMixer mixer = new WaveMixer(Collections.emptyList(), Collections.emptyList(), new Random(11),
+                artists::get, Collections.emptyMap(), Collections.emptyList(), 2);
+        List<String> mixed = mixer.mix(offers, 8);
+        assertEquals(8, mixed.size());
+        int countA = 0;
+        for (int i = 0; i < mixed.size(); i++) {
+            String artist = artists.get(mixed.get(i));
+            if ("artista".equals(artist)) countA++;
+            if (i > 0) assertFalse("back-to-back same artist at " + i, artist.equals(artists.get(mixed.get(i - 1))));
+        }
+        assertTrue("Artist A should be capped at 2, got " + countA, countA <= 2);
+    }
+
+    @Test
+    public void mixerPenalizesAndExcludesDislikedArtists() {
+        Map<String, String> artists = new LinkedHashMap<>();
+        artists.put("banned1", "badartist");
+        artists.put("warned1", "mehartist");
+        artists.put("good1", "goodartist");
+        Map<String, Integer> dislikedArtists = new LinkedHashMap<>();
+        dislikedArtists.put("badartist", 2);
+        dislikedArtists.put("mehartist", 1);
+
+        WaveMixer mixer = new WaveMixer(Collections.emptyList(), Collections.emptyList(), new Random(12),
+                artists::get, dislikedArtists, Collections.emptyList(), 2);
+        List<String> mixed = mixer.mix(Arrays.asList(offer("banned1", 10.0), offer("warned1", 2.0), offer("good1", 1.5)), 5);
+        assertFalse(mixed.contains("banned1"));
+        assertEquals("good1", mixed.get(0));
+    }
+
+    @Test
+    public void pickSeedsPrefersDistinctArtistsAndSkipsDislikedArtists() {
+        Map<String, Integer> pool = new LinkedHashMap<>();
+        Map<String, String> artists = new LinkedHashMap<>();
+        for (int i = 0; i < 10; i++) {
+            pool.put("a" + i, 3);
+            artists.put("a" + i, "artista");
+        }
+        pool.put("b1", 3);
+        artists.put("b1", "artistb");
+        pool.put("c1", 3);
+        artists.put("c1", "artistc");
+        pool.put("bad1", 10);
+        artists.put("bad1", "badartist");
+
+        Map<String, Integer> disliked = Collections.singletonMap("badartist", 1);
+        List<String> seeds = WaveMixer.pickSeeds(pool, 3, new Random(13), artists::get, disliked);
+        assertEquals(3, seeds.size());
+        assertFalse(seeds.contains("bad1"));
+        java.util.Set<String> seedArtists = new java.util.HashSet<>();
+        for (String s : seeds) seedArtists.add(artists.get(s));
+        assertEquals(3, seedArtists.size());
+    }
 }

@@ -66,6 +66,7 @@ public final class UpgradeTabPage {
         ScrollView scroll = new ScrollView(context);
         scroll.setTag(TAG);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         // The wallpaper is the window's: the page leaves it uncovered, like every main screen.
         scroll.setBackgroundColor(WallpaperStore.isActive() ? android.graphics.Color.TRANSPARENT : surface);
 
@@ -73,9 +74,19 @@ public final class UpgradeTabPage {
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.CENTER_VERTICAL);
         int side = dp(context, 28);
-        column.setPadding(side, dp(context, 48), side, dp(context, 48));
-        scroll.addView(column, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        int topBase = statusBarHeight(context) + dp(context, 24);
+        int bottomRoom = dp(context, 170);
+        // Room for the status bar at the top, and for the floating mini-player + bottom navigation bar at the bottom
+        // so the donate button remains reachable even at large display/font scales on Android 15 edge-to-edge.
+        column.setPadding(side, topBase, side, bottomRoom + dp(context, 24));
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = Math.max(insets.getSystemWindowInsetTop(), statusBarHeight(context)) + dp(context, 24);
+            int bottom = insets.getSystemWindowInsetBottom() + bottomRoom;
+            column.setPadding(side, top, side, bottom);
+            return insets;
+        });
+        scroll.addView(column, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView title = label(context, text("Подписка SoundCloud", "SoundCloud subscription"), 24, primary);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -209,5 +220,10 @@ public final class UpgradeTabPage {
         int id = Utils.getResourceIdentifier(ResourceType.ATTR, attribute);
         if (id == 0) return fallback;
         return AppResources.themeColor(context, id, fallback);
+    }
+
+    private static int statusBarHeight(Context context) {
+        int id = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id == 0 ? dp(context, 24) : context.getResources().getDimensionPixelSize(id);
     }
 }

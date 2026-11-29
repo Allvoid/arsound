@@ -13,10 +13,17 @@ import java.util.function.Function;
 final class WaveDedupe {
     /** The songs that are there already: the queue, then every track the pass kept. */
     private final List<SongRef> seen = new ArrayList<>();
+    private final boolean mergeEdited;
     private int dropped;
 
     /** @param present The songs already in the queue (null entries are ignored). */
     WaveDedupe(Collection<SongRef> present) {
+        this(present, false);
+    }
+
+    /** @param mergeEdited True when remixes and other speeds count as the same song. */
+    WaveDedupe(Collection<SongRef> present, boolean mergeEdited) {
+        this.mergeEdited = mergeEdited;
         if (present != null) {
             for (SongRef song : present) remember(song);
         }
@@ -50,7 +57,7 @@ final class WaveDedupe {
     /** Whether a track of this song stays; a song that stays is remembered, so its copies do not. */
     boolean admit(SongRef song) {
         if (song == null) return true;
-        if (song.isCopyOfAny(seen)) {
+        if (song.isCopyOfAny(seen, mergeEdited)) {
             dropped++;
             return false;
         }

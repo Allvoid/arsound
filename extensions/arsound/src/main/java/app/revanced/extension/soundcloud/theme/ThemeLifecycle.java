@@ -13,6 +13,7 @@ import java.util.WeakHashMap;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.player.PlayerSheet;
+import app.revanced.extension.soundcloud.player.PlayerStatusBar;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme.Theme;
 import app.revanced.extension.soundcloud.wallpaper.WallpaperSurfaces;
 
@@ -113,6 +114,7 @@ final class ThemeLifecycle implements Application.ActivityLifecycleCallbacks {
         ThemeBackdrop.onActivityResumed(activity);
         WallpaperSurfaces.onActivityResumed(activity);
         app.revanced.extension.soundcloud.wallpaper.MediaWallpaper.onActivityResumed(activity);
+        PlayerStatusBar.onActivityResumed(activity);
         CardSurfaces.onActivityResumed(activity);
         try {
             SplashStyle.sync(activity, ArsoundTheme.currentTheme(activity));
@@ -124,6 +126,7 @@ final class ThemeLifecycle implements Application.ActivityLifecycleCallbacks {
     @Override
     public void onActivityPaused(Activity activity) {
         app.revanced.extension.soundcloud.wallpaper.MediaWallpaper.onActivityPaused(activity);
+        PlayerStatusBar.onActivityPaused(activity);
     }
 
     @Override

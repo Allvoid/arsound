@@ -6,7 +6,7 @@ import app.revanced.extension.shared.Utils;
 /** Ids of the views of a player page and of the lyrics button, found once. */
 final class PageIds {
     static boolean loaded;
-    static int page, artwork, overlay, header, holder, corner, waveform, title, toggle, iconOff, iconOn;
+    static int page, artwork, overlay, header, holder, corner, waveform, title, toggle, quickComments, iconOff, iconOn;
 
     private PageIds() {
     }
@@ -22,6 +22,7 @@ final class PageIds {
         waveform = id("waveform_container");
         title = id("track_page_title");
         toggle = id("arsound_lyrics_toggle");
+        quickComments = id("quick_comments_compose_view");
         iconOff = Utils.getResourceIdentifier(ResourceType.DRAWABLE, "arsound_lyrics");
         iconOn = Utils.getResourceIdentifier(ResourceType.DRAWABLE, "arsound_lyrics_on");
         loaded = true;

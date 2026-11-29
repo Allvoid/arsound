@@ -40,14 +40,11 @@ import app.revanced.extension.soundcloud.shared.Lang;
 final class LyricsListView extends ScrollView {
     /** What the list cannot do itself. */
     interface Host {
-        /** A single tap, on a line or beside it: the words do not use it, so it is the cover's (pause and play). */
+        /** A tap outside timed lines (or on plain untimed lyrics): passed on to the cover (pause and play). */
         void onTap();
 
-        /**
-         * Two quick taps on a line of synced lyrics; the first of them has been passed on by {@link #onTap} already.
-         * The host gives that one back and jumps to the line.
-         */
-        void onLineDoubleTapped(int index);
+        /** A single tap on a timed lyrics line: jumps straight to that line's timestamp without pausing. */
+        void onLineTapped(int index);
     }
 
     /** Where the singing line sits, as a share of the height. */
@@ -589,10 +586,9 @@ final class LyricsListView extends ScrollView {
             host.onTap();
             return;
         }
-        // The first tap of a pair pauses or plays at once, like a tap anywhere else; the second gives that back and
-        // jumps to the line.
-        if (taps.next(time) == TapSequence.Kind.DOUBLE) host.onLineDoubleTapped(line);
-        else host.onTap();
+        // Single tap on a timed line seeks directly to its start time; play/pause lives in the bottom bar while lyrics are on.
+        taps.reset();
+        host.onLineTapped(line);
     }
 
     /** How long the column waits after the reader lets go before it goes back to the singing line. */

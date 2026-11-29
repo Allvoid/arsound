@@ -24,12 +24,13 @@ final class DislikeTitles {
                 if (response[1] == null) return;
                 JSONObject track = new JSONObject(response[1]);
                 JSONObject user = track.optJSONObject("user");
-                String title = track.optString("title") + (user == null ? "" : " — " + user.optString("username"));
+                String uploader = user == null ? "" : user.optString("username");
+                String title = track.optString("title") + (uploader.isEmpty() ? "" : " — " + uploader);
                 synchronized (TrackDislikes.class) {
                     if (!DislikeStore.contains(urn)) return;
                     DislikeStore.setTitle(urn, title);
                     long duration = track.optLong("full_duration", track.optLong("duration"));
-                    if (duration > 0) DislikeStore.saveSong(urn, track.optString("title"), duration);
+                    if (duration > 0) DislikeStore.saveSong(urn, track.optString("title"), duration, uploader);
                 }
             } catch (Exception ex) {
                 Logger.printInfo(() -> "No title for the disliked track " + urn + ": " + ex);

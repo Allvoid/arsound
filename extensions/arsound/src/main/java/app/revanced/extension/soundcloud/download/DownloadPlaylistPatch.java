@@ -426,16 +426,22 @@ public final class DownloadPlaylistPatch {
                 if (tracks[1] != null) {
                     JSONArray array = new JSONArray(tracks[1]);
                     answered = array.length();
+                    // Index by id and walk in chunk order: /tracks?ids=... does not guarantee preserving playlist order.
+                    java.util.Map<String, JSONObject> byId = new java.util.HashMap<>(answered);
                     for (int i = 0; i < array.length(); i++) {
                         JSONObject track = array.getJSONObject(i);
+                        byId.put(String.valueOf(track.getLong("id")), track);
+                    }
+                    for (String requestedId : chunk) {
+                        JSONObject track = byId.get(requestedId);
+                        if (track == null) continue;
                         // Metadata flags can be stale or overly broad. Resolve the actual stream for
                         // every track and let the authorized stream endpoint decide availability.
                         if (!track.optBoolean("streamable", true)) {
                             checked[0]++;
                             continue;
                         }
-                        String id = String.valueOf(track.getLong("id"));
-                        switch (DownloadTrackPatch.getDownloadState(context, id)) {
+                        switch (DownloadTrackPatch.getDownloadState(context, requestedId)) {
                             case DOWNLOADED:
                                 alreadyDownloaded[0]++;
                                 checked[0]++;

@@ -36,4 +36,34 @@ public final class PlaybackAdPatch {
     public static boolean isAdsBlocked() {
         return Settings.isBlockPlaybackAdsEnabled();
     }
+
+    /**
+     * Injection point. Filters ad and upsell sections out of SoundCloud's section lists (Search, Home, Feed)
+     * before view models and dividers are built for them, so neither the card nor an empty gap appears.
+     */
+    public static java.util.List<?> filterSections(java.util.List<?> sections) {
+        if (sections == null || sections.isEmpty()) return sections;
+        boolean blockAds = Settings.isBlockPlaybackAdsEnabled();
+        boolean hideUpsell = Settings.isHideSubscriptionOffersEnabled();
+        if (!blockAds && !hideUpsell) return sections;
+
+        java.util.ArrayList<Object> kept = null;
+        int size = sections.size();
+        for (int i = 0; i < size; i++) {
+            Object section = sections.get(i);
+            String name = section == null ? "" : section.getClass().getSimpleName();
+            boolean drop = (blockAds && ("PromotedTrack".equals(name) || "BannerAdPlaceholder".equals(name)))
+                    || (hideUpsell && "UpsellPlaceholder".equals(name));
+            if (drop) {
+                if (kept == null) {
+                    kept = new java.util.ArrayList<>(size - 1);
+                    for (int j = 0; j < i; j++) kept.add(sections.get(j));
+                }
+                Logger.printDebug(() -> "Filtered section from feed/search: " + name);
+            } else if (kept != null) {
+                kept.add(section);
+            }
+        }
+        return kept != null ? kept : sections;
+    }
 }

@@ -55,9 +55,17 @@ final class M3uPlaylist {
 
     /** A file name a playlist can be saved under: no characters file systems refuse, and the extension. */
     static String fileName(String title) {
-        String base = oneLine(title).replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        String base = oneLine(title).replaceAll("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]", "_")
+                .replaceAll("^[\\s.]+|[\\s.]+$", "");
+        if (base.length() > 80) {
+            int end = base.offsetByCodePoints(0, Math.min(80, base.codePointCount(0, base.length())));
+            if (end > 80) end = base.offsetByCodePoints(end, -1);
+            base = base.substring(0, end).replaceAll("^[\\s.]+|[\\s.]+$", "");
+        }
         if (base.isEmpty()) base = "playlist";
-        if (base.length() > 80) base = base.substring(0, 80).trim();
+        int dot = base.indexOf('.');
+        String stem = (dot < 0 ? base : base.substring(0, dot)).trim();
+        if (stem.matches("(?i)^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$")) base = "_" + base;
         return base + ".m3u8";
     }
 

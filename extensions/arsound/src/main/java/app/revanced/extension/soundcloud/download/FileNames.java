@@ -16,7 +16,8 @@ final class FileNames {
     /** What a file name cannot hold on the storage of a phone or on the computer the music is copied to. */
     private static final Pattern ILLEGAL = Pattern.compile("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]");
     private static final Pattern SPACES = Pattern.compile("\\s+");
-    private static final Pattern EDGE_DOTS = Pattern.compile("^\\.+|\\.+$");
+    private static final Pattern EDGE_DOTS_OR_SPACES = Pattern.compile("^[\\s.]+|[\\s.]+$");
+    private static final Pattern WINDOWS_RESERVED = Pattern.compile("^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$", Pattern.CASE_INSENSITIVE);
 
     private FileNames() {
     }
@@ -39,13 +40,23 @@ final class FileNames {
 
     private static String clean(String name) {
         String cleaned = ILLEGAL.matcher(name).replaceAll("_");
-        cleaned = SPACES.matcher(cleaned).replaceAll(" ").trim();
-        // A leading dot hides the file, and a trailing one is dropped by some file systems.
-        cleaned = EDGE_DOTS.matcher(cleaned).replaceAll("").trim();
+        cleaned = SPACES.matcher(cleaned).replaceAll(" ");
+        // A leading dot hides the file, and a trailing dot/space is dropped or rejected on FAT/Windows.
+        cleaned = EDGE_DOTS_OR_SPACES.matcher(cleaned).replaceAll("");
         while (cleaned.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             cleaned = cleaned.substring(0, cleaned.offsetByCodePoints(cleaned.length(), -1));
         }
-        return cleaned.trim();
+        cleaned = EDGE_DOTS_OR_SPACES.matcher(cleaned).replaceAll("");
+        if (!cleaned.isEmpty() && isReservedWindowsName(cleaned)) {
+            cleaned = "_" + cleaned;
+        }
+        return cleaned;
+    }
+
+    private static boolean isReservedWindowsName(String name) {
+        int dot = name.indexOf('.');
+        String stem = (dot < 0 ? name : name.substring(0, dot)).trim();
+        return WINDOWS_RESERVED.matcher(stem).matches();
     }
 
     /**

@@ -54,8 +54,8 @@ public class SongKeysTest {
     @Test
     public void sameSongNeedsTheSameTitleAndNearLength() {
         assertTrue(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Song (Official Audio)", 181_500)));
-        assertTrue(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Song", 182_000)));
-        assertFalse(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Song", 182_001)));
+        assertTrue(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Song", 185_000)));
+        assertFalse(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Song", 195_000)));
         assertFalse(new SongRef("Song", 180_000).isSameSongAs(new SongRef("Other", 180_000)));
     }
 
@@ -69,5 +69,13 @@ public class SongKeysTest {
     public void emptyKeysNeverMatch() {
         assertFalse(new SongRef("", 1_000).isSameSongAs(new SongRef("", 1_000)));
         assertFalse(new SongRef("(live)", 1_000).isSameSongAs(new SongRef("[hd]", 1_000)));
+    }
+
+    @Test
+    public void radioEditIsNoiseAndCommonWordsInTitlesSurvive() {
+        assertEquals("song", SongKeys.key("Song (Radio Edit)", false));
+        assertFalse(SongKeys.isEdited("Song (Radio Edit)"));
+        assertEquals("full moon", SongKeys.key("Full Moon", false));
+        assertEquals("original sin", SongKeys.key("Original Sin", false));
     }
 }

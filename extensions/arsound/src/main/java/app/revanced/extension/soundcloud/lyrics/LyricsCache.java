@@ -180,7 +180,21 @@ final class LyricsCache {
             char c = urn.charAt(i);
             name.append(Character.isLetterOrDigit(c) && c < 128 || c == '-' || c == '_' ? c : '_');
         }
-        return new File(directory, name + ".json");
+        String safe = name.toString();
+        if (safe.length() > 180) safe = safe.substring(0, 120) + "_" + shortHash(urn);
+        return new File(directory, safe + ".json");
+    }
+
+    private static String shortHash(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(32);
+            for (int i = 0; i < 16; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
+            return hex.toString();
+        } catch (Exception ex) {
+            return Integer.toHexString(text.hashCode());
+        }
     }
 
     private static byte[] readAll(File file) throws IOException {

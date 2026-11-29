@@ -434,6 +434,8 @@ public final class Settings {
     public static final String GAPLESS = "gapless_next";
     /** How long one fade of the smooth transition takes, in seconds. */
     public static final String CROSSFADE_SECONDS = "crossfade_seconds";
+    /** Smooth loudness normalization (player/dsp/LoudnessNormalizer). Off by default. */
+    public static final String LOUDNESS_NORMALIZATION = "loudness_normalization";
     /** Every track plays slowed (player/SlowedPlayback), except one whose title says it is slowed or sped up already. Off by default. */
     public static final String SLOWED_PLAYBACK = "slowed_playback";
     /** The speed of the slowed tracks in percent; the pitch follows it. */
