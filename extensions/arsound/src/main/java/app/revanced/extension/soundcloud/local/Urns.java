@@ -67,14 +67,40 @@ final class Urns {
         return method.invoke(companion, file);
     }
 
-    /** True for the urn of an imported file. */
-    static boolean isLocalFile(Object urn) {
+    /** True for a runtime {@code LocalTrackUrn} instance backed by an imported file. */
+    static boolean isLocalTrackUrn(Object urn) {
         return urn != null && urn.getClass().getName().endsWith(LOCAL_TRACK_URN_SUFFIX);
     }
 
-    /** The imported file of a local file urn. */
+    /** True for the urn text of an imported file, e.g. {@code sc-local:tracks:local_<base64>}. */
+    static boolean isLocalFileUrnText(String urn) {
+        return urn != null && urn.startsWith("sc-local:") && urn.contains(":local_");
+    }
+
+    /** True for the urn of an imported file (either {@code LocalTrackUrn} or plain {@code sc-local:} urn). */
+    static boolean isLocalFile(Object urn) {
+        return urn != null && (isLocalTrackUrn(urn) || isLocalFileUrnText(String.valueOf(urn)));
+    }
+
+    /** The imported file of a local file urn, or null if it cannot be resolved. */
     static File fileOf(Object localFileUrn) throws Exception {
-        return (File) localFileUrn.getClass().getMethod("getFile").invoke(localFileUrn);
+        if (localFileUrn == null) return null;
+        if (isLocalTrackUrn(localFileUrn)) {
+            return (File) localFileUrn.getClass().getMethod("getFile").invoke(localFileUrn);
+        }
+        return menuFileOf(localFileUrn);
+    }
+
+    /** Decodes a {@code sc-local:...:local_<base64>} urn text into its {@link File}, or null if malformed. */
+    static File decodeLocalFileUrn(String urn) {
+        if (!isLocalFileUrnText(urn)) return null;
+        int start = urn.indexOf(":local_");
+        try {
+            byte[] path = java.util.Base64.getUrlDecoder().decode(urn.substring(start + ":local_".length()));
+            return new File(new String(path, java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     /**
@@ -83,16 +109,19 @@ final class Urns {
      * @return The file of an imported track, or null for any other urn.
      */
     static File menuFileOf(Object trackUrn) {
-        String urn = String.valueOf(trackUrn);
-        int start = urn.indexOf(":local_");
-        if (!urn.startsWith("sc-local:") || start < 0) return null;
-        try {
-            byte[] path = java.util.Base64.getUrlDecoder().decode(urn.substring(start + ":local_".length()));
-            return new File(new String(path, java.nio.charset.StandardCharsets.UTF_8));
-        } catch (IllegalArgumentException ex) {
-            Logger.printException(() -> "Not a local track urn: " + urn, ex);
-            return null;
+        if (trackUrn == null) return null;
+        if (isLocalTrackUrn(trackUrn)) {
+            try {
+                File file = (File) trackUrn.getClass().getMethod("getFile").invoke(trackUrn);
+                if (file != null) return file;
+            } catch (Exception ignored) {
+            }
         }
+        String urn = String.valueOf(trackUrn);
+        if (!isLocalFileUrnText(urn)) return null;
+        File decoded = decodeLocalFileUrn(urn);
+        if (decoded == null) Logger.printInfo(() -> "Not a local track urn: " + urn);
+        return decoded;
     }
 
     /** The id after the last colon of an urn text: {@code soundcloud:playlists:123} gives {@code 123}. */

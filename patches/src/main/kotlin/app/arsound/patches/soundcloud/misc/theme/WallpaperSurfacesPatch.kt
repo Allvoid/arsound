@@ -23,6 +23,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val SURFACES = "Lapp/revanced/extension/soundcloud/wallpaper/WallpaperSurfaces;"
 private const val COLORS = "Lcom/soundcloud/android/ui/components/compose/Colors;"
@@ -34,8 +35,13 @@ private val BytecodePatchContext.composeSmallTrackCellMethod by gettingFirstMeth
     returnType("V")
 }
 
-/** The first parameters of the content lambda the Compose cell makes: clickable, click, playable, height, end content. */
-private val CELL_CONTENT_PARAMETERS = listOf("Z", "Lkotlin/jvm/functions/Function0;", "Z", "F", "Lkotlin/jvm/functions/Function3;")
+/** The first parameters of the content lambda the Compose cell makes: status, click, height, end content. */
+private val CELL_CONTENT_PARAMETERS = listOf(
+    "Lcom/soundcloud/android/ui/components/compose/listviews/track/CellTrackStatus;",
+    "Lkotlin/jvm/functions/Function0;",
+    "F",
+    "Lkotlin/jvm/functions/Function3;",
+)
 
 /** SoundCloud's top bar (back button, "Search in …", the filter): its band is the screen's colour by default. */
 private const val TOP_APP_BAR = "Lcom/soundcloud/android/ui/components/compose/toolbars/TopAppBarKt;"
@@ -125,7 +131,9 @@ private val BytecodePatchContext.collapsableAppBarMethod by gettingFirstMethodDe
         "Landroidx/compose/ui/text/TextStyle;",
         "J",
         "J",
+        "Z",
         "Landroidx/compose/runtime/Composer;",
+        "I",
         "I",
         "I",
     )
@@ -153,6 +161,7 @@ private val BytecodePatchContext.playlistHeaderMethod by gettingFirstMethodDecla
         "Lkotlin/jvm/functions/Function0;",
         "Lkotlin/jvm/functions/Function0;",
         "Landroidx/compose/ui/Modifier;",
+        "Z",
         "Landroidx/compose/runtime/Composer;",
         "I",
         "I",
@@ -205,12 +214,28 @@ val wallpaperSurfacesPatch = bytecodePatch {
 
     apply {
         fragmentViewCreatedMethod.apply {
-            // Right after the fragment's own onViewCreated(view, state): the view is still in its register.
-            val call = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.name == "onViewCreated"
+            // Right after the fragment's own onViewCreated(view, state).
+            // Since Fragment 1.8+/SoundCloud 2026.12, performViewCreated runs onViewCreated inside
+            // FragmentTracer.a("Fragment#onViewCreated", runnable); mView holds the created view.
+            val tracerCall = implementation!!.instructions.indexOfFirst {
+                it.opcode == Opcode.INVOKE_VIRTUAL &&
+                    it.methodReference?.definingClass == "Landroidx/fragment/app/FragmentTracer;"
             }
-            val view = getInstruction<FiveRegisterInstruction>(call).registerD
-            addInstruction(call + 1, "invoke-static { v$view }, $SURFACES->onFragmentViewCreated(Landroid/view/View;)V")
+            if (tracerCall >= 0) {
+                addInstructions(
+                    tracerCall + 1,
+                    """
+                        iget-object v0, p0, Landroidx/fragment/app/Fragment;->mView:Landroid/view/View;
+                        invoke-static { v0 }, $SURFACES->onFragmentViewCreated(Landroid/view/View;)V
+                    """,
+                )
+            } else {
+                val call = indexOfFirstInstructionOrThrow {
+                    opcode == Opcode.INVOKE_VIRTUAL && methodReference?.name == "onViewCreated"
+                }
+                val view = getInstruction<FiveRegisterInstruction>(call).registerD
+                addInstruction(call + 1, "invoke-static { v$view }, $SURFACES->onFragmentViewCreated(Landroid/view/View;)V")
+            }
         }
         // The name of the surface colour: the first colour the theme asks for. The palette's other colours (texts,
         // accents) are its neighbours in the same class and must stay.
@@ -232,26 +257,86 @@ val wallpaperSurfacesPatch = bytecodePatch {
             }
             val modifier = getInstruction<OneRegisterInstruction>(haze + 1).registerA
             val composer = getInstruction<FiveRegisterInstruction>(colours.first()).registerC
-            addInstructions(
-                haze + 2,
-                """
-                    invoke-static { v$modifier, v$composer }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
-                    move-result-object v$modifier
-                """,
-            )
+            // R8 may spill `composer` (v14) into a high register (e.g. v18) before HazeKt.a while building the
+            // invoke-static/range arguments for ArtworkWithFallbackKt.b.
+            val spilledComposer = (haze - 1 downTo maxOf(0, haze - 10)).firstNotNullOfOrNull { idx ->
+                val inst = getInstruction(idx)
+                if (inst.opcode == Opcode.MOVE_OBJECT_FROM16 && (inst as TwoRegisterInstruction).registerB == composer) {
+                    inst.registerA
+                } else {
+                    null
+                }
+            }
+            if (modifier <= 15 && spilledComposer == null) {
+                addInstructions(
+                    haze + 2,
+                    """
+                        invoke-static { v$modifier, v$composer }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                        move-result-object v$modifier
+                    """,
+                )
+            } else {
+                // First argument of HazeKt.a is dead right after the call and guaranteed <= 15.
+                val tmpMod = getInstruction<FiveRegisterInstruction>(haze).registerC
+                if (spilledComposer == null) {
+                    addInstructions(
+                        haze + 2,
+                        """
+                            move-object/from16 v$tmpMod, v$modifier
+                            invoke-static { v$tmpMod, v$composer }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                            move-result-object v$modifier
+                        """,
+                    )
+                } else {
+                    // Find the range call right after HazeKt.a; its second arg register (v15) is overwritten from p0
+                    // right before the call and is dead at haze + 2.
+                    val tmpComp = (haze + 2 until minOf(implementation!!.instructions.size, haze + 40)).firstNotNullOf { idx ->
+                        val inst = getInstruction(idx)
+                        if (inst.opcode == Opcode.MOVE_OBJECT_FROM16) {
+                            val reg = (inst as TwoRegisterInstruction).registerA
+                            if (reg <= 15 && reg != tmpMod) reg else null
+                        } else {
+                            null
+                        }
+                    }
+                    addInstructions(
+                        haze + 2,
+                        """
+                            move-object/from16 v$tmpMod, v$modifier
+                            move-object/from16 v$tmpComp, v$spilledComposer
+                            invoke-static { v$tmpMod, v$tmpComp }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                            move-result-object v$modifier
+                        """,
+                    )
+                }
+            }
             // The blur over the header with its dark tint: left out over the wallpaper.
             val blur = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_STATIC && methodReference?.definingClass == "Ldev/chrisbanes/haze/HazeChildKt;"
             }
-            val plain = getInstruction<FiveRegisterInstruction>(blur).registerC
+            val blurCall = getInstruction<FiveRegisterInstruction>(blur)
+            val plain = blurCall.registerC
             val blurred = getInstruction<OneRegisterInstruction>(blur + 1).registerA
-            addInstructions(
-                blur + 2,
-                """
-                    invoke-static { v$blurred, v$plain, v$composer }, $SURFACES->headerHaze(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
-                    move-result-object v$blurred
-                """,
-            )
+            if (blurred <= 15) {
+                addInstructions(
+                    blur + 2,
+                    """
+                        invoke-static { v$blurred, v$plain, v$composer }, $SURFACES->headerHaze(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                        move-result-object v$blurred
+                    """,
+                )
+            } else {
+                // Third argument (HazeStyle) of HazeChildKt.a is dead right after the call and guaranteed <= 15.
+                val tmp = blurCall.registerE
+                addInstructions(
+                    blur + 2,
+                    """
+                        move-object/from16 v$tmp, v$blurred
+                        invoke-static { v$tmp, v$plain, v$composer }, $SURFACES->headerHaze(Landroidx/compose/ui/Modifier;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                        move-result-object v$blurred
+                    """,
+                )
+            }
             // The fade into the screen's colour: a soft shade over the wallpaper.
             val fade = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_STATIC_RANGE && methodReference?.let {
@@ -259,14 +344,28 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 } == true
             }
             val brush = getInstruction<OneRegisterInstruction>(fade + 1).registerA
-            addInstructions(
-                fade + 2,
-                """
-                    invoke-static { v$brush, v$composer }, $SURFACES->headerShade(Ljava/lang/Object;Landroidx/compose/runtime/Composer;)Ljava/lang/Object;
-                    move-result-object v$brush
-                    check-cast v$brush, Landroidx/compose/ui/graphics/Brush;
-                """,
-            )
+            if (brush <= 15) {
+                addInstructions(
+                    fade + 2,
+                    """
+                        invoke-static { v$brush, v$composer }, $SURFACES->headerShade(Ljava/lang/Object;Landroidx/compose/runtime/Composer;)Ljava/lang/Object;
+                        move-result-object v$brush
+                        check-cast v$brush, Landroidx/compose/ui/graphics/Brush;
+                    """,
+                )
+            } else {
+                // v0/v1 are dead right after verticalGradient (immediately overwritten by BackgroundKt.background$default result).
+                val tmp = if (composer != 0) 0 else 1
+                addInstructions(
+                    fade + 2,
+                    """
+                        move-object/from16 v$tmp, v$brush
+                        invoke-static { v$tmp, v$composer }, $SURFACES->headerShade(Ljava/lang/Object;Landroidx/compose/runtime/Composer;)Ljava/lang/Object;
+                        move-result-object v$brush
+                        check-cast v$brush, Landroidx/compose/ui/graphics/Brush;
+                    """,
+                )
+            }
         }
         blurredHeaderMethod.apply {
             // The first look at the address ("did it change?") comes right after the restart group starts, with the
@@ -325,7 +424,7 @@ val wallpaperSurfacesPatch = bytecodePatch {
         // wallpaper. The content is a lambda class made by the cell; its fill is the palette colour d.
         val cellContent = composeSmallTrackCellMethod.implementation!!.instructions.firstNotNullOf { instruction ->
             instruction.methodReference?.takeIf {
-                it.name == "<init>" && it.parameterTypes.map(CharSequence::toString).take(5) == CELL_CONTENT_PARAMETERS
+                it.name == "<init>" && it.parameterTypes.map(CharSequence::toString).take(CELL_CONTENT_PARAMETERS.size) == CELL_CONTENT_PARAMETERS
             }?.definingClass
         }
         var fills = 0
@@ -479,13 +578,30 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 val copyCall = method.getInstruction<RegisterRangeInstruction>(copyIdx)
                 // copy-wmQWz5c$default(J color, F alpha, F red, F green, F blue, I mask, Object) -> alpha is at +2.
                 val alphaReg = copyCall.startRegister + 2
-                method.addInstructions(
-                    copyIdx,
-                    """
-                        invoke-static { v$alphaReg, v$composer }, $SURFACES->profileTopBarAlpha(FLandroidx/compose/runtime/Composer;)F
-                        move-result v$alphaReg
-                    """,
-                )
+                if (alphaReg <= 15 && composer <= 15) {
+                    method.addInstructions(
+                        copyIdx,
+                        """
+                            invoke-static { v$alphaReg, v$composer }, $SURFACES->profileTopBarAlpha(FLandroidx/compose/runtime/Composer;)F
+                            move-result v$alphaReg
+                        """,
+                    )
+                } else {
+                    // Range call uses high registers (>15); intercept the low register just before move/from16 copies it.
+                    val moveIdx = (copyIdx - 1 downTo colourIdx + 1).firstOrNull { idx ->
+                        val insn = method.getInstruction(idx)
+                        insn.opcode == Opcode.MOVE_FROM16 &&
+                            (insn as com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction).registerA == alphaReg
+                    } ?: throw PatchException("ProfileScreenKt: cannot reach alpha register v$alphaReg")
+                    val lowAlpha = (method.getInstruction(moveIdx) as com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction).registerB
+                    method.addInstructions(
+                        moveIdx,
+                        """
+                            invoke-static { v$lowAlpha, v$composer }, $SURFACES->profileTopBarAlpha(FLandroidx/compose/runtime/Composer;)F
+                            move-result v$lowAlpha
+                        """,
+                    )
+                }
                 profileBars++
             }
         }

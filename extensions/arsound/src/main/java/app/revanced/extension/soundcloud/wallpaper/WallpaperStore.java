@@ -32,8 +32,8 @@ import app.revanced.extension.soundcloud.shared.AtomicFiles;
 public final class WallpaperStore {
     public static final int DEFAULT_DIM = 65;
     public static final int DEFAULT_BLUR = 8;
+    public static final long MAX_OWN_BYTES = 400L * 1024 * 1024;
     /** The biggest file the user may pick as the wallpaper, in bytes: a bigger one is refused before it is kept. */
-    public static final long MAX_OWN_BYTES = WallpaperMedia.MAX_BYTES;
 
     private static final String FOLDER = "arsound/wallpaper";
     private static final String ORIGINAL = "current.jpg";
@@ -186,7 +186,7 @@ public final class WallpaperStore {
      * @param picked A copy of the file in the app's cache; it is moved or deleted by the caller.
      */
     public static Result installOwnMedia(Context context, File picked) {
-        if (picked.length() > WallpaperMedia.MAX_BYTES) return Result.TOO_BIG;
+        if (picked.length() > MAX_OWN_BYTES) return Result.TOO_BIG;
         WallpaperMedia.Prepared prepared = WallpaperMedia.prepare(context, picked);
         try {
             if (prepared.kind == WallpaperMedia.Kind.UNKNOWN) return Result.NOT_A_PICTURE;

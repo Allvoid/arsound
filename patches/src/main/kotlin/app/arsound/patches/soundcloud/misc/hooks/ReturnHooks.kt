@@ -6,6 +6,7 @@ import app.revanced.com.android.tools.smali.dexlib2.mutable.MutableMethod
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
+import app.revanced.patcher.extensions.replaceInstruction
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 
@@ -30,9 +31,13 @@ private fun MutableMethod.wrapReturnAt(returnIndex: Int, hook: String, castTo: S
     val register = "v${returnInstruction.registerA}"
     val invoke = if (useRange) "invoke-static/range { $register .. $register }" else "invoke-static { $register }"
     val cast = castTo?.let { "\ncheck-cast $register, $it" }.orEmpty()
+    val returnOpcode = returnInstruction.opcode
+    val returnMnemonic = returnOpcode.toString().lowercase().replace('_', '-')
+    // Replace the instruction at the original location so branches targeting it run the hook too.
+    replaceInstruction(returnIndex, "$invoke, $hook")
     addInstructions(
-        returnIndex,
-        "$invoke, $hook\n${moveResultFor(returnInstruction.opcode)} $register$cast",
+        returnIndex + 1,
+        "${moveResultFor(returnOpcode)} $register$cast\n$returnMnemonic $register",
     )
 }
 

@@ -5,6 +5,8 @@ import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.instructions
+import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
@@ -21,10 +23,12 @@ private const val EXTENSION_CLASS_DESCRIPTOR =
     "Lapp/revanced/extension/soundcloud/player/AudioEqualizer;"
 
 /**
- * The runnable of ExoPlayerImpl that asks Android for an audio session in the background
- * ({@code androidx.media3.exoplayer.i.run()}).
+ * The runnable of ExoPlayerImpl that asks Android for an audio session in the background.
  */
-private const val SESSION_RUNNABLE = "Landroidx/media3/exoplayer/i;"
+private val BytecodePatchContext.audioSessionRunnableMethod by gettingFirstMethodDeclaratively {
+    name("run")
+    instructions(method { definingClass == "Landroid/media/AudioManager;" && name == "generateAudioSessionId" })
+}
 
 private const val SOFT_EQUALIZER = "Lapp/revanced/extension/soundcloud/player/SoftEqualizer;"
 
@@ -51,7 +55,7 @@ val equalizerPatch = bytecodePatch {
                 move-result-object p1
             """,
         )
-        firstClassDef(SESSION_RUNNABLE).methods.first { it.name == "run" }.apply {
+        audioSessionRunnableMethod.apply {
             val generateIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL && methodReference?.name == "generateAudioSessionId"
             }

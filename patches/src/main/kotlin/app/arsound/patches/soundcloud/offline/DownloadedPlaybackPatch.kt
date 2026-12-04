@@ -197,7 +197,7 @@ val downloadedPlaybackPatch = bytecodePatch {
                     invoke-interface { v1 }, Lcom/soundcloud/android/playback/players/playback/Playback;->isPlaying()Z
                     move-result v2
                     if-nez v2, :replay
-                    invoke-interface { v1 }, Lcom/soundcloud/android/playback/players/playback/Playback;->h()Z
+                    invoke-interface { v1 }, Lcom/soundcloud/android/playback/players/playback/Playback;->i()Z
                     move-result v2
                     if-eqz v2, :done
                     :replay

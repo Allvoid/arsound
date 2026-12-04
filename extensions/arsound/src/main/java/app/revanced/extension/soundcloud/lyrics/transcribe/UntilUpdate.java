@@ -69,6 +69,15 @@ final class UntilUpdate {
         return false;
     }
 
+    /** Gives a component another chance after an explicit request to retry. */
+    void clear(Context context) {
+        set = false;
+        File previous = file(context);
+        if (previous.isFile() && !previous.delete()) {
+            Logger.printInfo(() -> "Transcribe: could not remove the old mark " + name);
+        }
+    }
+
     /** Sets the mark for this install of the app. */
     void set(Context context, String why) {
         set = true;

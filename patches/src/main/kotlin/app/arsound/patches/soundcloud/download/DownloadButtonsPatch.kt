@@ -29,7 +29,7 @@ private val BytecodePatchContext.navigateMethod by gettingFirstMethodDeclarative
 private val BytecodePatchContext.selectiveDownloadItemConstructor by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/features/bottomsheet/track/TrackMenuItem\$SelectiveDownload;")
     name("<init>")
-    parameterTypes("Lcom/soundcloud/android/foundation/domain/TrackUrn;", "Z", "Z")
+    parameterTypes("Lcom/soundcloud/android/foundation/domain/TrackUrn;", "Z", "Z", "Z")
 }
 
 /** SoundCloud's plan features; the extension asks it whether the user's subscription includes downloads. */
@@ -69,8 +69,8 @@ internal val downloadButtonsPatch = bytecodePatch {
         selectiveDownloadItemConstructor.addInstructions(
             0,
             """
-                invoke-static { p3 }, $EXTENSION_CLASS_DESCRIPTOR->showPlanBadge(Z)Z
-                move-result p3
+                invoke-static { p4 }, $EXTENSION_CLASS_DESCRIPTOR->showPlanBadge(Z)Z
+                move-result p4
             """,
         )
     }

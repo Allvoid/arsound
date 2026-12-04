@@ -96,10 +96,6 @@ public final class TrackSource {
         return new TrackSource(status, null, null);
     }
 
-    static TrackSource drmHls(String url, String mimeType) {
-        return new TrackSource(Status.REQUIRES_HLS_PROCESSING, url, mimeType);
-    }
-
     public boolean isDownloadable() {
         return url != null;
     }

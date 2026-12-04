@@ -9,6 +9,8 @@ import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.instructions
+import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
@@ -37,15 +39,15 @@ private val BytecodePatchContext.firstItemOfRepeatedQueueMethod by gettingFirstM
  * current one: a track is playable if it is not blocked and is either downloaded or the phone is online.
  */
 private val BytecodePatchContext.playableItemCheckMethod by gettingFirstMethodDeclaratively {
-    definingClass("Ljr/a;")
+    definingClass("Lbs/a;")
     name("invoke")
 }
 
 /** The same check, run backwards from the current item for the "previous" button. */
 private val BytecodePatchContext.previousPlayableMethod by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/playback/DefaultPlaySessionController;")
-    name("o")
     returnType("Z")
+    instructions(method { name == "toOfflineState" })
 }
 
 /**
@@ -70,7 +72,7 @@ private fun MutableMethod.routeOfflineState() {
     addInstructions(
         stateIndex + 2,
         """
-            invoke-static { v$stateRegister }, $SCREEN_DESCRIPTOR->stateOnScreen(Ljava/lang/Object;)Ljava/lang/Object;
+            invoke-static { v$stateRegister }, $SCREEN_DESCRIPTOR->playableOfflineState(Ljava/lang/Object;)Ljava/lang/Object;
             move-result-object v$stateRegister
             check-cast v$stateRegister, Lcom/soundcloud/android/foundation/domain/offline/OfflineState;
         """,

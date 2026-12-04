@@ -70,7 +70,6 @@ final class MergeJob {
         MergePlan plan = collect(existing, earlier);
         if (plan == null) return;
         report.duplicates = plan.duplicates();
-        report.overLimit = plan.overLimit();
 
         if (plan.isEmpty()) {
             logMerge();
@@ -100,7 +99,7 @@ final class MergeJob {
         }
 
         if (sent > 0 && !saveToSoundCloud(merged, sent)) return;
-        saveOnPhone(plan.phoneEntries());
+        saveOnPhone(plan);
         if (wanted != null && report.notOnPhone == 0) TrackOrder.saveUrns(target.urn, wanted);
         logMerge();
     }
@@ -163,7 +162,6 @@ final class MergeJob {
             if (item.server && !item.skipped) merged.add(item.urn);
         }
         report.duplicates = plan.duplicates();
-        report.overLimit = plan.overLimit();
         return merged;
     }
 
@@ -196,8 +194,9 @@ final class MergeJob {
         return true;
     }
 
-    /** The tracks that cannot go to SoundCloud (files, tracks of somebody else's playlist) are added on this phone only. */
-    private void saveOnPhone(List<String> onPhone) {
+    /** The tracks that cannot go to SoundCloud (files, non-editable targets, or >500 overflow) are added on this phone only. */
+    private void saveOnPhone(MergePlan plan) {
+        List<String> onPhone = plan.phoneEntries();
         if (onPhone.isEmpty()) return;
         report.touched = true;
         try {
@@ -205,11 +204,16 @@ final class MergeJob {
             // The list of local tracks names them by their titles: loaded one after another from now on, not when it is opened.
             LocalAdditions.rememberTitles(onPhone);
             report.added += saved;
-            if (target.editable) report.filesOnPhone = saved;
+            if (target.editable) {
+                report.filesOnPhone = plan.filesOnPhone();
+                report.overLimit = plan.overLimit();
+            }
             report.onPhoneOnly = !target.editable;
         } catch (RuntimeException ex) {
             Logger.printException(() -> "Could not add the merged tracks on this phone", ex);
             report.notOnPhone = onPhone.size();
+            report.filesOnPhone = 0;
+            report.overLimit = 0;
         }
     }
 

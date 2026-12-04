@@ -77,6 +77,11 @@ public final class PlayerSheet {
         return state == EXPANDED && !isBusy() && sheetAlive();
     }
 
+    /** The background overlay must give way even when the optional slide optimizations are disabled. */
+    public static boolean coversBackdrop() {
+        return sheetAlive() && (moving || state == EXPANDED);
+    }
+
     /**
      * Runs the work now if the sheet is at rest, or when the slide is over. For work a frame of the slide cannot afford,
      * such as building many views. Main thread only.
@@ -119,7 +124,7 @@ public final class PlayerSheet {
             PlayerArtworkLayers.sheetRested(state);
             PlayerStatusBar.onSheet(state);
             // Also at rest, where the moving flag does not change: the theme animation waits out the open player too.
-            ThemeBackdrop.onSheet(isBusy(), isExpanded());
+            ThemeBackdrop.onSheet(coversBackdrop());
         } catch (Exception ex) {
             Logger.printException(() -> "Player sheet: state " + state + " not handled", ex);
         }
@@ -129,8 +134,7 @@ public final class PlayerSheet {
         if (!now) handler.removeCallbacks(release);
         if (moving == now) return;
         moving = now;
-        // The theme animation draws over the player; it waits for the slide and goes on at rest.
-        ThemeBackdrop.onSheet(isBusy(), isExpanded());
+        ThemeBackdrop.onSheet(coversBackdrop());
         if (!now) runAfterSlide();
     }
 

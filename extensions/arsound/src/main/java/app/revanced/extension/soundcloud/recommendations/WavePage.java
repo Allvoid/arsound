@@ -176,7 +176,7 @@ public final class WavePage extends Fragment {
         row.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = label(context, "H1.Primary", text("Моя волна", "My Wave"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
-        title.setTypeface(Typeface.create(Typeface.DEFAULT, 800, false));
+        title.setTypeface(weightFont(800));
         title.setLetterSpacing(-0.02f);
         row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -213,7 +213,7 @@ public final class WavePage extends Fragment {
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView name = label(context, "H3.Primary", text("Слушать волну", "Play the wave"));
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        name.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
+        name.setTypeface(weightFont(600));
         texts.addView(name);
         status = label(context, "Body.Secondary", "");
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -360,7 +360,7 @@ public final class WavePage extends Fragment {
                 : text("Музыка по вашему вкусу без конца", "Music to your taste without end"));
         if (!on) MyWave.prepare();
         historyHeading.setText(MyWave.isPast() ? text("В прошлый раз", "Last time") : text("В волне", "In the wave"));
-        String key = added + "/" + MyWave.current() + "/" + on;
+        String key = MyWave.generation() + "/" + added + "/" + MyWave.current() + "/" + on;
         if (!key.equals(shownKey)) retriesLeft = RETRIES;
         if (!key.equals(shownKey) || retryIn == 0) {
             shownKey = key;
@@ -492,7 +492,7 @@ public final class WavePage extends Fragment {
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView title = label(context, "Body.Primary", track == null ? text("Трек SoundCloud", "SoundCloud track") : track[0]);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        title.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
+        title.setTypeface(weightFont(600));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         if (playing) title.setTextColor(ArsoundTheme.palette(context, "special"));
@@ -677,7 +677,7 @@ public final class WavePage extends Fragment {
     private static TextView heading(Context context, String value, float size, int weight, float tracking, int topDp) {
         TextView view = label(context, "Body.Secondary", value);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
-        view.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+        view.setTypeface(weightFont(weight));
         view.setLetterSpacing(tracking);
         if (weight >= 700) view.setTextColor(ArsoundTheme.palette(context, "primary"));
         view.setPadding(0, Dimens.dp(context, topDp), 0, Dimens.dp(context, 10));
@@ -693,6 +693,12 @@ public final class WavePage extends Fragment {
         shape.setColor(color);
         shape.setCornerRadius(radius);
         return shape;
+    }
+
+    private static Typeface weightFont(int weight) {
+        return android.os.Build.VERSION.SDK_INT >= 28
+                ? Typeface.create(Typeface.DEFAULT, weight, false)
+                : Typeface.create(Typeface.DEFAULT, weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
     }
 
     private static int statusBarHeight(Context context) {

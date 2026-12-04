@@ -24,26 +24,70 @@ import app.revanced.extension.soundcloud.update.UpdateChecker;
  */
 @SuppressWarnings("unused")
 public final class DataDomePrompt {
+    static final long POSTPONE_COOLDOWN_MS = 30_000L;
+
+    private static final AtomicBoolean showing = new AtomicBoolean();
+    private static volatile boolean hasPostponed;
+    private static volatile long postponedAtMs;
+
     private DataDomePrompt() {
+    }
+
+    static boolean shouldAutoPostpone(long nowMs) {
+        if (!hasPostponed) return false;
+        long elapsed = nowMs - postponedAtMs;
+        if (elapsed >= 0L && elapsed < POSTPONE_COOLDOWN_MS) return true;
+        hasPostponed = false;
+        return false;
+    }
+
+    static void markPostponed(long nowMs) {
+        postponedAtMs = nowMs;
+        hasPostponed = true;
+    }
+
+    static void clearCooldown() {
+        hasPostponed = false;
+    }
+
+    private static long nowMs() {
+        return System.nanoTime() / 1_000_000L;
     }
 
     /** Injection point. Replaces {@code context.startActivity(challengeIntent)} in the DataDome SDK. */
     public static void start(Context context, Intent challenge) {
-        Activity activity = UpdateChecker.resumedActivity();
-        if (!Settings.isDataDomePromptEnabled() || activity == null || activity.isFinishing()) {
+        if (!Settings.isDataDomePromptEnabled()) {
             context.startActivity(challenge);
+            return;
+        }
+        if (shouldAutoPostpone(nowMs())) {
+            cancel(context, challenge, true);
+            return;
+        }
+        Activity activity = UpdateChecker.resumedActivity();
+        if (activity == null || activity.isFinishing()) {
+            context.startActivity(challenge);
+            return;
+        }
+        if (!showing.compareAndSet(false, true)) {
+            cancel(context, challenge, true);
             return;
         }
         activity.runOnUiThread(() -> showPrompt(context, challenge, activity));
     }
 
     private static void showPrompt(Context context, Intent challenge, Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            showing.set(false);
+            cancel(context, challenge, false);
+            return;
+        }
         Prompt prompt = new Prompt(context, challenge, activity);
         try {
             activity.getApplication().registerActivityLifecycleCallbacks(prompt);
             List<LocalSheet.Item> items = LocalSheet.items();
             items.add(new LocalSheet.Item(text("Пройти проверку", "Verify now"), "ic_actions_checkmark", prompt::verify));
-            items.add(new LocalSheet.Item(text("Не сейчас", "Not now"), "ic_actions_close", prompt::postpone));
+            items.add(new LocalSheet.Item(text("Не сейчас", "Not now"), "ic_actions_close", prompt::postponeByUser));
             Dialog dialog = LocalSheet.show(activity,
                     text("SoundCloud просит проверку", "SoundCloud asks for a check"),
                     text("Защита SoundCloud от ботов хочет убедиться, что вы не бот. Без проверки часть запросов "
@@ -51,13 +95,13 @@ public final class DataDomePrompt {
                             "SoundCloud's bot protection wants to verify this device. Without it some requests fail; "
                                     + "downloaded and imported music plays as usual."),
                     items,
-                    prompt::postpone);
+                    prompt::postponeByUser);
             // The sheet could not be shown (the window is gone): nobody would ever answer the SDK.
-            if (dialog == null) prompt.postpone();
+            if (dialog == null) prompt.postponeSystem();
             else prompt.dialog = dialog;
         } catch (Exception ex) {
             Logger.printException(() -> "DataDome: could not show the check prompt", ex);
-            prompt.postpone();
+            prompt.postponeSystem();
         }
     }
 
@@ -82,20 +126,34 @@ public final class DataDomePrompt {
         /** "Verify now": the check screen answers the SDK itself, in all its exits. */
         void verify() {
             stopWatching();
-            answered.set(true);
+            if (!answered.compareAndSet(false, true)) return;
+            clearCooldown();
+            showing.set(false);
             try {
                 context.startActivity(challenge);
             } catch (Exception ex) {
                 Logger.printException(() -> "DataDome: could not open the check screen", ex);
-                answered.set(false);
-                postpone();
+                cancel(context, challenge, false);
             }
         }
 
-        /** Tells the SDK the check was postponed, once, however the sheet ended. */
-        void postpone() {
+        /** User explicitly chose "Not now" or dismissed the prompt: start the cooldown. */
+        void postponeByUser() {
             stopWatching();
-            if (answered.compareAndSet(false, true)) cancel(context, challenge);
+            if (answered.compareAndSet(false, true)) {
+                markPostponed(nowMs());
+                showing.set(false);
+                cancel(context, challenge, false);
+            }
+        }
+
+        /** Sheet closed by Android / lifecycle without user action: answer the SDK without starting cooldown. */
+        void postponeSystem() {
+            stopWatching();
+            if (answered.compareAndSet(false, true)) {
+                showing.set(false);
+                cancel(context, challenge, false);
+            }
         }
 
         private void stopWatching() {
@@ -109,7 +167,7 @@ public final class DataDomePrompt {
         @Override
         public void onActivityDestroyed(Activity destroyed) {
             if (destroyed != activity) return;
-            postpone();
+            postponeSystem();
             Dialog shown = dialog;
             if (shown == null) return;
             try {
@@ -145,7 +203,7 @@ public final class DataDomePrompt {
     }
 
     /** The same result the check screen sends when it is closed without passing. */
-    private static void cancel(Context context, Intent challenge) {
+    private static void cancel(Context context, Intent challenge, boolean automatic) {
         try {
             Class.forName("co.datadome.sdk.b", false, context.getClassLoader())
                     .getMethod("resetHandlingResponseInProgress").invoke(null);
@@ -160,7 +218,9 @@ public final class DataDomePrompt {
             Class<?> manager = Class.forName("androidx.localbroadcastmanager.content.LocalBroadcastManager", false, context.getClassLoader());
             Object instance = manager.getMethod("a", Context.class).invoke(null, context);
             manager.getMethod("c", Intent.class).invoke(instance, result);
-            Logger.printInfo(() -> "DataDome: check postponed by the user");
+            Logger.printInfo(() -> automatic
+                    ? "DataDome: check postponed automatically (cooldown)"
+                    : "DataDome: check postponed by the user");
         } catch (Exception ex) {
             Logger.printException(() -> "DataDome: could not answer the check", ex);
         }

@@ -17,6 +17,7 @@ import java.lang.reflect.Method;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.shared.Dimens;
 import app.revanced.extension.soundcloud.shared.HelpBadge;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme;
@@ -34,7 +35,7 @@ public final class StreamingQualityHelp {
     }
 
     /**
-     * Injection point at the end of {@code StreamingQualitySettingsFragment.v0(LiveAndDie)}.
+     * Injection point after the quality picker is populated in {@code StreamingQualitySettingsFragment.w0(LiveAndDie)}.
      *
      * @param fragment  {@code StreamingQualitySettingsFragment}
      * @param presenter {@code StreamingQualitySettingsPresenter}
@@ -67,8 +68,9 @@ public final class StreamingQualityHelp {
 
     private static boolean isHighQualityEnabled(Object presenter) {
         try {
-            Field opsField = presenter.getClass().getDeclaredField("b");
-            opsField.setAccessible(true);
+            Field opsField = Reflect.field(presenter.getClass(),
+                    Reflect.typeNamed("com.soundcloud.android.configuration.plans.FeatureOperations"));
+            if (opsField == null) return false;
             Object ops = opsField.get(presenter);
             if (ops == null) return false;
             Method enabled = ops.getClass().getMethod("isHighQualityAudioEnabled");

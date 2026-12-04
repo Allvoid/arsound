@@ -36,9 +36,6 @@ final class TranscriptionJob {
         void cooling();
     }
 
-    /** The longest track that is listened to; the offer is not made for a longer one. */
-    static final long MAX_TRACK_MS = 10 * 60_000L + 15_000L;
-    static final long MIN_TRACK_MS = 20_000L;
     /** A window that has to be cut is about this long, so this many samples count as one window in the estimate. */
     private static final int WINDOW_ESTIMATE = 27 * Chunker.RATE;
 
@@ -88,9 +85,12 @@ final class TranscriptionJob {
         Transcript partial = earlier != null && earlier.state == Transcript.State.PARTIAL && language.matches(earlier.language)
                 ? earlier : null;
 
-        // A library the phone refused is not downloaded again for nothing.
-        if (NativeLibs.isRefused(context)) throw new JobFailed(Failure.MODEL, null);
-        if (separate && OrtLibs.isRefused(context)) throw new JobFailed(Failure.MODEL, null);
+        NativeLibs.allowRetry(context);
+        if (separate) OrtLibs.allowRetry(context);
+        long estimatedSamples = Samples.expectedFor(durationMs);
+        Runtime heap = Runtime.getRuntime();
+        long freeHeap = heap.maxMemory() - (heap.totalMemory() - heap.freeMemory());
+        if (estimatedSamples * Float.BYTES > freeHeap) throw new JobFailed(Failure.MEMORY, null);
         PowerManager.WakeLock wake = acquireWakeLock();
         try {
             install();
@@ -134,7 +134,7 @@ final class TranscriptionJob {
             // Room for the whole song is made at once: a buffer grown half again at a time held up to two and a half
             // songs of samples while it grew.
             int expected = Samples.expectedFor(durationMs);
-            if (!separate) return AudioDecoder.decode(audio.file, MAX_TRACK_MS + 30_000L, cancel, expected);
+            if (!separate) return AudioDecoder.decode(audio.file, cancel, expected);
             // Shown already while the model opens: the first time on a neural processor it is compiled for it.
             sink.separating(0);
             MdxSeparator opened;
@@ -145,7 +145,7 @@ final class TranscriptionJob {
                 throw new JobFailed(DiskErrors.isNoSpace(ex) ? Failure.NO_SPACE : Failure.MODEL, ex);
             }
             try (MdxSeparator separator = opened) {
-                Samples voice = AudioDecoder.decode(audio.file, MAX_TRACK_MS + 30_000L, cancel,
+                Samples voice = AudioDecoder.decode(audio.file, cancel,
                         new VocalsTarget(separator, new VocalsTarget.Progress() {
                             @Override
                             public void beforePiece() throws IOException {

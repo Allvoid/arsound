@@ -170,6 +170,16 @@ public final class UnplayedDownloads {
         if (preferences != null) preferences.edit().putLong(key, System.currentTimeMillis()).apply();
     }
 
+    /** Records the time a local file was linked so an old mtime does not trigger immediate unplayed cleanup. */
+    public static void onLinked(File file) {
+        if (file == null) return;
+        SharedPreferences preferences = preferences();
+        if (preferences != null) {
+            String key = FILE_PREFIX + file.getPath();
+            if (!preferences.contains(key)) preferences.edit().putLong(key, System.currentTimeMillis()).apply();
+        }
+    }
+
     /** The tracks that would be deleted now. */
     public static List<Unplayed> unplayed() {
         List<Unplayed> result = new ArrayList<>();

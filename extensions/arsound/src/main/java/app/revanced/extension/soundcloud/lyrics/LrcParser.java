@@ -22,9 +22,6 @@ final class LrcParser {
     private static final Pattern SPACES = Pattern.compile("\\s+");
     private static final Pattern LINE_BREAK = Pattern.compile("\r\n|\n|\r");
 
-    /** A file with fewer sung lines is a fragment, not a song to follow. */
-    private static final int MIN_LINES = 3;
-
     private LrcParser() {
     }
 
@@ -76,15 +73,13 @@ final class LrcParser {
 
         // One pause for any number of empty lines in a row, and none before the first or after the last line.
         List<Entry> kept = new ArrayList<>(shifted.size());
-        int sung = 0;
         for (Entry entry : shifted) {
             boolean pause = entry.text.isEmpty();
             if (pause && (kept.isEmpty() || kept.get(kept.size() - 1).text.isEmpty())) continue;
             kept.add(entry);
-            if (!pause) sung++;
         }
         while (!kept.isEmpty() && kept.get(kept.size() - 1).text.isEmpty()) kept.remove(kept.size() - 1);
-        if (sung < MIN_LINES) return null;
+        if (kept.isEmpty()) return null;
 
         String[] lines = new String[kept.size()];
         long[] times = new long[kept.size()];

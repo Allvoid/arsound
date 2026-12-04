@@ -37,7 +37,7 @@ internal sealed interface GuardExit {
     /** Returns Kotlin's `Unit`, for a `suspend` or `Function` method that returns an object. */
     object ReturnUnit : GuardExit {
         override val readAnswer = "move-result"
-        override val smali = "sget-object v0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;\nreturn-object v0"
+        override val smali = "sget-object v0, Lkotlin/Unit;->a:Lkotlin/Unit;\nreturn-object v0"
     }
 
     /** Returns the boxed `Boolean.FALSE`. */

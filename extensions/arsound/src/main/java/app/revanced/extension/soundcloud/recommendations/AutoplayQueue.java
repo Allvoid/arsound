@@ -7,6 +7,8 @@ import java.util.List;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Getters;
+import app.revanced.extension.soundcloud.shared.Rx;
+import com.soundcloud.android.foundation.domain.Urn;
 
 /**
  * SoundCloud's play queue as autoplay sees it: which tracks stay in it when recommendations are added, and the
@@ -87,13 +89,13 @@ public final class AutoplayQueue {
             int position = positionOf(manager);
             // A copy, taken under SoundCloud's lock.
             List<?> items = (List<?>) queue.getClass().getMethod("items").invoke(queue);
-            int from = Math.max(0, position - WINDOW);
+            int from = Math.min(items.size(), Math.max(0, position - WINDOW));
             int to = Math.min(items.size(), Math.max(position, 0) + WINDOW);
             List<String> urns = new ArrayList<>(to - from);
             for (int index = from; index < to; index++) {
                 Object item = items.get(index);
                 if (index > position && replacesRecommendations && isRecommendation(item)) continue;
-                Object urn = item.getClass().getMethod("getUrn").invoke(item);
+                Object urn = Getters.get(item, "getUrn");
                 if (urn != null) urns.add(TrackUrn.normalize(urn));
             }
             return urns;
@@ -123,11 +125,55 @@ public final class AutoplayQueue {
             int position = positionOf(manager);
             List<?> items = (List<?>) queue.getClass().getMethod("items").invoke(queue);
             if (position < 0 || position >= items.size()) return null;
-            Object urn = items.get(position).getClass().getMethod("getUrn").invoke(items.get(position));
+            Object urn = Getters.get(items.get(position), "getUrn");
             return urn == null ? null : TrackUrn.normalize(urn);
         } catch (Exception ex) {
             return null;
         }
+    }
+
+    /**
+     * Injection point for remote tracks. If the original related list ran dry, try the latest different played
+     * SoundCloud track once, through the same asynchronous loader and filters.
+     */
+    public static Object retryEmptyRelated(Object operations, Object seed, String page, Object related) {
+        Object manager = queueManager.get();
+        if (manager == null || MyWave.isActive()) return related;
+        try {
+            Object queue = queueOf(manager);
+            String original = TrackUrn.normalize(seed);
+            return Rx.singleWithFallback(related, response -> {
+                try {
+                    if (!((List<?>) Getters.field(response, "a")).isEmpty() || MyWave.isActive()
+                            || queueManager.get() != manager || queueOf(manager) != queue) return null;
+                    Object alternative = alternativeSeed(queue, positionOf(manager), original);
+                    if (alternative == null) return null;
+                    Logger.printInfo(() -> "Autoplay: no fresh tracks for " + original
+                            + ", trying " + TrackUrn.normalize(alternative));
+                    // a(Urn, String) loads and filters the response. The retry hook is on its caller, b().
+                    return operations.getClass().getMethod("a", Urn.class, String.class)
+                            .invoke(operations, alternative, page);
+                } catch (Exception ex) {
+                    Logger.printException(() -> "Autoplay: could not try another seed", ex);
+                    return null;
+                }
+            });
+        } catch (Exception ex) {
+            Logger.printException(() -> "Autoplay: could not set up a retry", ex);
+            return related;
+        }
+    }
+
+    private static Object alternativeSeed(Object queue, int position, String original) throws Exception {
+        List<?> items = (List<?>) Getters.get(queue, "items");
+        int from = Math.max(0, position - WINDOW);
+        for (int index = Math.min(position, items.size() - 1); index >= from; index--) {
+            Object urn = Getters.get(items.get(index), "getUrn");
+            String normalized = TrackUrn.normalize(urn);
+            if (normalized.startsWith(TrackUrn.TRACKS) && !normalized.equals(original)
+                    && !TrackDislikes.isDisliked(urn)) return urn;
+        }
+        return null;
     }
 
     /** The class loader of SoundCloud's classes, once the queue manager exists; null before. */

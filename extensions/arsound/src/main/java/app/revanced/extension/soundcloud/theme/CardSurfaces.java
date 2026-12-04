@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Colors;
+import app.revanced.extension.soundcloud.shared.KotlinUnit;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
 
@@ -264,7 +265,7 @@ public final class CardSurfaces {
                 }
             }
             content.drawContent();
-            return Unit.INSTANCE;
+            return KotlinUnit.INSTANCE;
         }
 
         /** Draws the card on the cell's own canvas. */

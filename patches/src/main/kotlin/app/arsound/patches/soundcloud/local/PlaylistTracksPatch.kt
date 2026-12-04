@@ -9,9 +9,11 @@ import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
+import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.patch.BytecodePatchContext
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
@@ -49,6 +51,18 @@ private val BytecodePatchContext.localFileAwareTracksMethod by gettingFirstMetho
 private val BytecodePatchContext.removeFromPlaylistMethod by gettingFirstMethodDeclaratively {
     name("removeFromPlaylist")
     definingClass("Lcom/soundcloud/android/libs/engagements/DefaultTrackEngagements;")
+}
+
+/** Resolves which of the user's playlists contain a track when opening "Add to playlist". */
+private val BytecodePatchContext.myPlaylistsToAddTrackMapperMethod by gettingFirstMethodDeclaratively {
+    name("apply")
+    definingClass("Lcom/soundcloud/android/playlists/DefaultPlaylistOperations\$myPlaylistsToAddTrack\$1\$1\$1;")
+}
+
+/** Persists a track add/remove from the native "Add to playlist" bottom sheet. */
+private val BytecodePatchContext.addToPlaylistUpdateMethod by gettingFirstMethodDeclaratively {
+    name("apply")
+    definingClass("Lcom/soundcloud/android/playlists/actions/AddToPlaylistFragmentPresenter\$storeTrackAndSyncUpdatedPlaylists\$1;")
 }
 
 /**
@@ -116,6 +130,59 @@ internal val playlistTracksPatch = bytecodePatch {
             "invoke-static { p1, p2 }, $ADDITIONS_DESCRIPTOR->removeFromPlaylist(Ljava/lang/Object;Ljava/lang/Object;)Z",
             GuardExit.ReturnVoid,
         )
+
+        myPlaylistsToAddTrackMapperMethod.apply {
+            val castIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.CHECK_CAST &&
+                    (this as ReferenceInstruction).reference.toString() == "Ljava/util/Set;"
+            }
+            val setRegister = getInstruction<OneRegisterInstruction>(castIndex).registerA
+            val bLoadIndex = indexOfFirstInstructionOrThrow(castIndex + 1) {
+                opcode == Opcode.IGET_OBJECT
+            }
+            val scratch = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction>(bLoadIndex).registerA
+            if (scratch == setRegister) {
+                throw PatchException("Register collision in $name: scratch v$scratch equals setRegister")
+            }
+            val holderClass = definingClass
+            addInstructions(
+                bLoadIndex,
+                """
+                    iget-object v$scratch, p0, $holderClass->a:Lcom/soundcloud/android/foundation/domain/Urn;
+                    invoke-static { v$setRegister, v$scratch }, $ADDITIONS_DESCRIPTOR->withLocalPlaylistsContaining(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+                    move-result-object v$setRegister
+                    check-cast v$setRegister, Ljava/util/Set;
+                """,
+            )
+        }
+
+        addToPlaylistUpdateMethod.apply {
+            val minusIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_STATIC && methodReference?.let {
+                    it.definingClass == "Lkotlin/collections/CollectionsKt;" &&
+                        (it.returnType == "Ljava/util/List;" || it.returnType == "Ljava/util/ArrayList;") &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Iterable;", "Ljava/lang/Object;")
+                } == true
+            }
+            val minusInstr = getInstruction<FiveRegisterInstruction>(minusIndex)
+            val listRegister = minusInstr.registerC
+            val trackRegister = minusInstr.registerD
+            val scratchIndex = indexOfFirstInstructionOrThrow(minusIndex + 2) {
+                opcode == Opcode.IGET_OBJECT
+            }
+            val scratch = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction>(scratchIndex).registerA
+            if (scratch == listRegister || scratch == trackRegister) {
+                throw PatchException("Register collision in $name: scratch v$scratch overlaps minus arguments v$listRegister/v$trackRegister")
+            }
+            val holderClass = definingClass
+            addInstructions(
+                minusIndex,
+                """
+                    iget-object v$scratch, p0, $holderClass->d:Lcom/soundcloud/android/foundation/domain/Urn;
+                    invoke-static { v$scratch, v$trackRegister }, $ADDITIONS_DESCRIPTOR->removeFromPlaylist(Ljava/lang/Object;Ljava/lang/Object;)Z
+                """,
+            )
+        }
 
         // The tracks kept for the playlists of the library get the tracks added on this phone: without them the
         // cleanup deleted their titles and covers, and offline a playlist showed only its tracks stored elsewhere.

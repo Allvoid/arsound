@@ -109,26 +109,28 @@ val downloadTrackPatch = bytecodePatch {
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
 
     apply {
-        // The Downloads screen lists the tracks downloaded by Arsound, as downloaded.
-        downloadsFilterMethod.apply {
-            val stateIndex = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_VIRTUAL &&
-                    (this as com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
-                        .reference.toString().endsWith("->toOfflineState(Lcom/soundcloud/android/foundation/domain/Urn;)Lcom/soundcloud/android/foundation/domain/offline/OfflineState;")
+        // Legacy Downloads screen (removed in SoundCloud 2026.12 in favour of DownloadsV2).
+        if (classDefs.any { it.type == "Lcom/soundcloud/android/features/library/downloads/DownloadsDataSource\$loadTracksAndPlaylists\$2;" }) {
+            downloadsFilterMethod.apply {
+                val stateIndex = indexOfFirstInstructionOrThrow {
+                    opcode == Opcode.INVOKE_VIRTUAL &&
+                        (this as com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
+                            .reference.toString().endsWith("->toOfflineState(Lcom/soundcloud/android/foundation/domain/Urn;)Lcom/soundcloud/android/foundation/domain/offline/OfflineState;")
+                }
+                val urnRegister = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction>(stateIndex).registerD
+                val stateRegister = getInstruction<OneRegisterInstruction>(stateIndex + 1).registerA
+                addInstructions(
+                    stateIndex + 2,
+                    """
+                        invoke-static { v$stateRegister }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->stateOnScreen(Ljava/lang/Object;)Ljava/lang/Object;
+                        move-result-object v$stateRegister
+                        check-cast v$stateRegister, Lcom/soundcloud/android/foundation/domain/offline/OfflineState;
+                    """,
+                )
+                // The urn register receives the state, so the urn is kept before the call.
+                addInstruction(stateIndex, "invoke-static { v$urnRegister }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->beforeState(Ljava/lang/Object;)V")
+                addInstruction(0, "invoke-static { p1 }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->addArsoundTracks(Ljava/lang/Object;)V")
             }
-            val urnRegister = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction>(stateIndex).registerD
-            val stateRegister = getInstruction<OneRegisterInstruction>(stateIndex + 1).registerA
-            addInstructions(
-                stateIndex + 2,
-                """
-                    invoke-static { v$stateRegister }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->stateOnScreen(Ljava/lang/Object;)Ljava/lang/Object;
-                    move-result-object v$stateRegister
-                    check-cast v$stateRegister, Lcom/soundcloud/android/foundation/domain/offline/OfflineState;
-                """,
-            )
-            // The urn register receives the state, so the urn is kept before the call.
-            addInstruction(stateIndex, "invoke-static { v$urnRegister }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->beforeState(Ljava/lang/Object;)V")
-            addInstruction(0, "invoke-static { p1 }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->addArsoundTracks(Ljava/lang/Object;)V")
         }
         // The new Downloads screen: the same, tracks and playlists downloaded by Arsound join its lists and count as downloaded.
         downloadsV2FilterMethod.apply {
@@ -150,9 +152,11 @@ val downloadTrackPatch = bytecodePatch {
             addInstruction(stateIndex, "invoke-static { v$urnRegister }, Lapp/revanced/extension/soundcloud/download/DownloadsScreen;->beforeState(Ljava/lang/Object;)V")
             // The first list (v0 holds it after the checks of the arguments) gets the Arsound tracks and playlists.
             val startIndex = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_STATIC &&
-                    (this as com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
-                        .reference.toString().endsWith("->throwOnFailure(Ljava/lang/Object;)V")
+                opcode == Opcode.INVOKE_STATIC && methodReference?.let {
+                    it.definingClass == "Lkotlin/ResultKt;" &&
+                        it.returnType == "V" &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Object;")
+                } == true
             }
             addInstructions(
                 startIndex + 1,
@@ -211,10 +215,21 @@ val downloadTrackPatch = bytecodePatch {
                 opcode == Opcode.IGET_OBJECT && fieldReference?.type == "Landroid/app/Dialog;"
             }
             val dialogRegister = getInstruction<TwoRegisterInstruction>(dialogIndex).registerA
+            // When the method has >15 locals, p1 is copied into a low register via move-object/from16 at the start.
+            val p1Reg = implementation!!.registerCount - 1
+            val dataArg = if (p1Reg <= 15) {
+                "p1"
+            } else {
+                val moveIndex = indexOfFirstInstructionOrThrow {
+                    opcode == Opcode.MOVE_OBJECT_FROM16 &&
+                        (this as TwoRegisterInstruction).registerB == p1Reg
+                }
+                "v${getInstruction<TwoRegisterInstruction>(moveIndex).registerA}"
+            }
 
             addInstruction(
                 dialogIndex + 1,
-                "invoke-static { v$dialogRegister, p1 }, " +
+                "invoke-static { v$dialogRegister, $dataArg }, " +
                     "$PLAYLIST_EXTENSION_CLASS_DESCRIPTOR->onPlaylistMenu(Landroid/app/Dialog;Ljava/lang/Object;)V",
             )
         }

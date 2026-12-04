@@ -30,7 +30,7 @@ public final class CurrentPlayState {
     /** Whether the player plays or is about to (buffering), as the media session said last. */
     public static boolean isPlaying() {
         PlayState now = latest;
-        return now != null && (now.a() || now.h());
+        return now != null && (now.c() || now.i());
     }
 
     /**
@@ -42,14 +42,14 @@ public final class CurrentPlayState {
         PlayState now = latest;
         // A state without a track (null) is never "the same track": the hook runs while a page is bound, where an
         // exception would close the app.
-        if (bound == null || now == null || now == bound || now.o() == null || !now.o().equals(bound.o())) return bound;
-        if (now.a() != bound.a() || now.h() != bound.h()) {
+        if (bound == null || now == null || now == bound || now.p() == null || !now.p().equals(bound.p())) return bound;
+        if (now.c() != bound.c() || now.i() != bound.i()) {
             Logger.printInfo(() -> "Player page: bound " + kind(bound) + ", the player is " + kind(now));
         }
         return now;
     }
 
     private static String kind(PlayState state) {
-        return state.a() ? "playing" : state.h() ? "buffering" : "not playing";
+        return state.c() ? "playing" : state.i() ? "buffering" : "not playing";
     }
 }

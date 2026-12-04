@@ -28,6 +28,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.download.DownloadPlaylistPatch;
 import app.revanced.extension.soundcloud.download.DownloadTrackPatch;
 import app.revanced.extension.soundcloud.shared.AboveBottomBar;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
@@ -75,6 +77,14 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     private static final String[] OVERFLOW_IDS = {"overflow_button", "btn_overflow", "more_button"};
     private static final long PLAYLIST_CACHE_MS = 5 * 60_000L;
 
+    private static PlaylistMultiSelect currentSelection;
+    private static final View.OnAttachStateChangeListener ROW_LIFECYCLE = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View row) {}
+        @Override public void onViewDetachedFromWindow(View row) {
+            restoreRow(row);
+        }
+    };
+
     private static volatile List<PlaylistChoice> cachedPlaylists;
     private static volatile long cachedPlaylistsAt;
     private static volatile boolean loadingPlaylists;
@@ -88,7 +98,15 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
 
     private final View root;
     private final ViewGroup recycler;
-    private final DragReorder reorder;
+    private final SelectionController reorder;
+    private final View listView;
+    private final ViewTreeObserver.OnPreDrawListener visibilityListener;
+    private final View.OnAttachStateChangeListener listLifecycle = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {}
+        @Override public void onViewDetachedFromWindow(View view) {
+            reorder.exitMode();
+        }
+    };
     private final Map<String, Object> selectedUrns = new LinkedHashMap<>();
 
     private boolean active;
@@ -99,23 +117,34 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     private Activity backActivity;
     private Object backInvokedCallback;
 
-    PlaylistMultiSelect(View root, ViewGroup recycler, DragReorder reorder) {
+    PlaylistMultiSelect(View root, ViewGroup recycler, SelectionController reorder) {
         this.root = root;
         this.recycler = recycler;
         this.reorder = reorder;
+        listView = recycler == null ? root : recycler;
+        visibilityListener = () -> {
+            if (!listView.isShown()) reorder.exitMode();
+            return true;
+        };
     }
 
     @Override
     public void onModeStarted(View initialChild, Object initialItem) {
+        if (currentSelection != null && currentSelection != this) currentSelection.reorder.exitMode();
+        currentSelection = this;
         active = true;
+        listView.addOnAttachStateChangeListener(listLifecycle);
+        listView.getViewTreeObserver().addOnPreDrawListener(visibilityListener);
         selectedUrns.clear();
         Object urn = trackUrn(initialItem);
         if (urn != null) selectedUrns.put(String.valueOf(urn), urn);
         showActionBar();
-        syncVisibleRows();
-        recycler.post(() -> {
-            if (active) syncVisibleRows();
-        });
+        if (recycler != null) {
+            syncVisibleRows();
+            recycler.post(() -> {
+                if (active) syncVisibleRows();
+            });
+        }
         updateCount();
         preloadPlaylists();
     }
@@ -123,14 +152,47 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     @Override
     public void onModeStopped() {
         active = false;
+        if (currentSelection == this) currentSelection = null;
+        listView.removeOnAttachStateChangeListener(listLifecycle);
+        ViewTreeObserver observer = listView.getViewTreeObserver();
+        if (observer.isAlive()) observer.removeOnPreDrawListener(visibilityListener);
         selectedUrns.clear();
         hideActionBar();
-        restoreVisibleRows();
+        if (recycler != null) restoreVisibleRows();
     }
 
     @Override
     public void onLayoutUpdated() {
-        if (active) syncVisibleRows();
+        if (active && recycler != null) syncVisibleRows();
+    }
+
+    boolean isSelected(String urnKey) {
+        return urnKey != null && selectedUrns.containsKey(urnKey);
+    }
+
+    void toggleUrn(Object urn) {
+        if (!active || urn == null) return;
+        String key = String.valueOf(urn);
+        if (selectedUrns.remove(key) == null) selectedUrns.put(key, urn);
+        updateCount();
+    }
+
+    static void drawBadgeOnCanvas(Canvas canvas, Context context, int width, int height, boolean checked) {
+        if (width <= 0 || height <= 0) return;
+        CheckBadgeDrawable badge = new CheckBadgeDrawable(
+                context,
+                accentColor(context),
+                surfaceColor(context),
+                outlineColor(context),
+                true
+        );
+        int size = Dimens.dp(context, 22);
+        int cx = width - Dimens.dp(context, 24);
+        int cy = height / 2;
+        int half = size / 2;
+        badge.setBounds(cx - half, cy - half, cx - half + size, cy - half + size);
+        badge.setChecked(checked);
+        badge.draw(canvas);
     }
 
     @Override
@@ -140,9 +202,8 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
         if (urn == null) return false;
         String key = String.valueOf(urn);
         if (selectedUrns.remove(key) == null) selectedUrns.put(key, urn);
-        updateRowCheck(child, selectedUrns.containsKey(key));
+        syncVisibleRows();
         updateCount();
-        if (barHolder != null && !barHolder.hasFocus()) barHolder.requestFocus();
         return true;
     }
 
@@ -152,12 +213,60 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     }
 
     private static Object trackUrn(Object item) {
+        return extractTrackUrn(item);
+    }
+
+    /**
+     * Extracts a SoundCloud track URN ({@code soundcloud:tracks:...}) or local track URN from any adapter item
+     * (playlist track, artist profile track, search result, feed item, history item, etc.). Returns null for
+     * non-track rows (headers, playlists, users, ads).
+     */
+    static Object extractTrackUrn(Object item) {
         if (item == null) return null;
-        try {
-            return Urns.of(item);
-        } catch (Exception ex) {
-            return null;
+        Object direct = directTrackUrn(item);
+        if (direct != null) return direct;
+        // One level deep: wrappers like TrackLikesSearchItem, StreamItem, SectionTrackItem hold a TrackItem/TrackUrn field.
+        Class<?> cls = item.getClass();
+        while (cls != null && cls != Object.class) {
+            for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                Class<?> ft = f.getType();
+                if (ft.isPrimitive() || ft == String.class || ft == Boolean.class || Number.class.isAssignableFrom(ft)) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object val = f.get(item);
+                    if (val == null || val == item) continue;
+                    if (isTrackUrnObject(val)) return val;
+                    String fn = ft.getName();
+                    if (fn.startsWith("com.soundcloud.")) {
+                        Object nested = directTrackUrn(val);
+                        if (nested != null) return nested;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            cls = cls.getSuperclass();
         }
+        return null;
+    }
+
+    private static Object directTrackUrn(Object item) {
+        if (isTrackUrnObject(item)) return item;
+        try {
+            Object urn = Urns.of(item);
+            if (isTrackUrnObject(urn)) return urn;
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isTrackUrnObject(Object urn) {
+        if (urn == null) return false;
+        if (Urns.isLocalFile(urn)) return true;
+        String text = String.valueOf(urn);
+        return text.startsWith("soundcloud:tracks:");
     }
 
     // region Row checkboxes
@@ -184,8 +293,10 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     private void attachCheckToRow(View row, boolean checked) {
         View overflow = row instanceof ViewGroup ? findOverflowButton((ViewGroup) row) : null;
         if (overflow != null) {
-            row.setTag(TAG_OVERFLOW, overflow);
-            if (overflow.getVisibility() == View.VISIBLE) overflow.setVisibility(View.INVISIBLE);
+            if (overflow.getVisibility() == View.VISIBLE) {
+                row.setTag(TAG_OVERFLOW, overflow);
+                overflow.setVisibility(View.INVISIBLE);
+            }
         }
         // Use ViewOverlay + Drawable instead of addView(): SoundCloud's track rows are ComposeViews,
         // which throw UnsupportedOperationException on addView().
@@ -204,6 +315,7 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
             );
             row.getOverlay().add(badge);
             row.setTag(TAG_CHECK, badge);
+            row.addOnAttachStateChangeListener(ROW_LIFECYCLE);
         }
         positionBadge(badge, row, overflow);
         badge.setChecked(checked);
@@ -235,18 +347,8 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
         badge.setBounds(cx - half, cy - half, cx - half + size, cy - half + size);
     }
 
-    private void updateRowCheck(View row, boolean checked) {
-        Object existing = row.getTag(TAG_CHECK);
-        if (existing instanceof CheckBadgeDrawable) {
-            ((CheckBadgeDrawable) existing).setChecked(checked);
-            row.invalidate();
-            recycler.invalidate();
-        } else {
-            attachCheckToRow(row, checked);
-        }
-    }
-
-    private void restoreRow(View row) {
+    private static void restoreRow(View row) {
+        row.removeOnAttachStateChangeListener(ROW_LIFECYCLE);
         Object existing = row.getTag(TAG_CHECK);
         if (existing instanceof Drawable) {
             row.getOverlay().remove((Drawable) existing);
@@ -379,6 +481,7 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
             holder.setOnKeyListener(null);
             holder.clearFocus();
             if (bar != null) {
+                for (int i = 0; i < bar.getChildCount(); i++) bar.getChildAt(i).setEnabled(false);
                 bar.animate()
                         .alpha(0f)
                         .translationY(Dimens.dp(holder.getContext(), 12))
@@ -430,6 +533,7 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
         if (countLabel != null) {
             countLabel.setText(String.valueOf(selectedUrns.size()));
         }
+        reorder.onSelectionChanged();
     }
 
     private static TextView pillIconButton(Context context, String glyph, float sp, int ink, int accent, Runnable action) {
@@ -474,7 +578,9 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
         CharSequence[] items = {
                 text("Лайкнуть все (" + count + ")", "Like all (" + count + ")"),
                 text("Добавить все в плейлист (" + count + ")", "Add all to playlist (" + count + ")"),
-                text("Выбрать все треки", "Select all tracks"),
+                text("Скачать выбранные (" + count + ")", "Download selected (" + count + ")"),
+                recycler == null ? text("Выбрать просмотренные треки", "Select viewed tracks")
+                        : text("Выбрать все треки", "Select all tracks"),
                 text("Выйти из выбора", "Exit selection"),
         };
         new ArsoundDialog(context)
@@ -482,18 +588,44 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) likeAllSelected(context);
                     else if (which == 1) pickPlaylistAndAdd(context);
-                    else if (which == 2) selectAllTracks();
-                    else if (which == 3) reorder.exitMode();
+                    else if (which == 2) downloadAllSelected(context);
+                    else if (which == 3) selectAllTracks();
+                    else if (which == 4) reorder.exitMode();
                 })
                 .show();
     }
 
+    private void downloadAllSelected(Context context) {
+        if (selectedUrns.isEmpty()) {
+            Toasts.showLong(context, text("Сначала выберите треки", "Select tracks first"));
+            return;
+        }
+        List<String> ids = new ArrayList<>();
+        int skippedLocal = 0;
+        for (Map.Entry<String, Object> entry : selectedUrns.entrySet()) {
+            if (Urns.isLocalFile(entry.getValue())) {
+                skippedLocal++;
+                continue;
+            }
+            String id = DownloadTrackPatch.parseTrackId(entry.getKey());
+            if (id != null && !ids.contains(id)) ids.add(id);
+        }
+        reorder.exitMode();
+        if (ids.isEmpty()) {
+            Toasts.showLong(context, skippedLocal > 0
+                    ? text("Выбранные треки уже локальные", "Selected tracks are already local")
+                    : text("Нет треков для скачивания", "No tracks to download"));
+            return;
+        }
+        DownloadPlaylistPatch.downloadSelectedTracks(context, ids);
+    }
+
     private void selectAllTracks() {
-        for (Object item : reorder.movableItems()) {
+        for (Object item : reorder.selectableItems()) {
             Object urn = trackUrn(item);
             if (urn != null) selectedUrns.putIfAbsent(String.valueOf(urn), urn);
         }
-        syncVisibleRows();
+        if (recycler != null) syncVisibleRows();
         updateCount();
     }
 

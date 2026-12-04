@@ -103,16 +103,12 @@ public class BandShapeTest {
     }
 
     @Test
-    public void aBandCannotBeMovedPastItsNeighbour() {
-        BandShape shape = BandShape.classic().withBand(1, 16_000, 1.0);
-        // The third band keeps it under its own place: the order of the curve, lowest first, always holds.
-        assertTrue("a band moved over its neighbour is kept below it: " + shape.hz[1],
-                shape.hz[1] < EffectParams.BAND_HZ[2]);
-        assertTrue(shape.hz[1] > EffectParams.BAND_HZ[0]);
-
-        BandShape pushed = BandShape.classic().withBand(0, 15_000, 1.0);
-        assertTrue("the first band stays under the second: " + pushed.hz[0],
-                pushed.hz[0] < EffectParams.BAND_HZ[1]);
+    public void adjacentAndCrossingFrequenciesAreKeptByBand() {
+        BandShape shape = BandShape.classic().withBand(1, 16_000, 1.0).withBand(0, 15_950, 1.0);
+        BandShape restored = BandShape.parse(shape.formatBands(), shape.formatShelf(), BANDS);
+        assertEquals(15_950, restored.hz[0], 0.001);
+        assertEquals(16_000, restored.hz[1], 0.001);
+        assertEquals(EffectParams.BAND_HZ[2], restored.hz[2], 0.001);
     }
 
     @Test

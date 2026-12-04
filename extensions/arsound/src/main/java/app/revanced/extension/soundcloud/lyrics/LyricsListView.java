@@ -53,8 +53,6 @@ final class LyricsListView extends ScrollView {
     private static final long HOLD_MS = 3_000;
     /** The same while the "recognise again" button is on screen: the reader went down to it to press it. */
     private static final long HOLD_AT_BUTTON_MS = 10_000;
-    /** Two taps on a line this close are one double tap: it jumps to the line. */
-    private static final long DOUBLE_TAP_MS = 280;
     private static final float TEXT_SP = 22f;
     /** The empty space between two verses of plain text. */
     private static final float VERSE_GAP_DP = 18f;
@@ -101,7 +99,6 @@ final class LyricsListView extends ScrollView {
     private boolean startedAtTop;
     /** The finger went down in the upper band of the words, the player's part ({@link #PULL_BAND}). */
     private boolean startedInPullBand;
-    private final TapSequence taps = new TapSequence(DOUBLE_TAP_MS);
 
     private final Runnable resume = new Runnable() {
         @Override
@@ -582,12 +579,10 @@ final class LyricsListView extends ScrollView {
         int line = lineAt(Math.round(y) + getScrollY());
         boolean seekable = line >= 0 && isTimed() && !lyrics.lines[line].isEmpty();
         if (!seekable) {
-            taps.reset();
             host.onTap();
             return;
         }
         // Single tap on a timed line seeks directly to its start time; play/pause lives in the bottom bar while lyrics are on.
-        taps.reset();
         host.onLineTapped(line);
     }
 

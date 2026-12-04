@@ -243,10 +243,7 @@ public final class TranscriptionManager {
      * to listening (not a preview, not protected) is found out when the work starts.
      */
     public static boolean canOffer(String urn, long durationMs) {
-        Context context = Utils.getContext();
-        // A phone that refused the library is not offered what it cannot run (until the app is updated).
-        return isSupportedDevice() && TrackAudio.isCandidate(urn) && (context == null || !NativeLibs.isRefused(context))
-                && durationMs >= TranscriptionJob.MIN_TRACK_MS && durationMs <= TranscriptionJob.MAX_TRACK_MS;
+        return isSupportedDevice() && TrackAudio.isCandidate(urn) && durationMs > 0;
     }
 
     /**
@@ -303,6 +300,14 @@ public final class TranscriptionManager {
                 blocker = concern.message() + "\n\n" + text("Свободно сейчас: ", "Free now: ")
                         + Sizes.format(device.availableMemoryBytes) + text(", нужно: ", ", needed: ") + Sizes.format(needed) + ".";
             } else warnings.add(concern.message());
+        }
+        if (NativeLibs.isRefused(context)) {
+            warnings.add(text("Компонент распознавания не загрузился в прошлый раз. При повторе он будет загружен заново.",
+                    "The recognition component failed to load last time. Retrying downloads it again."));
+        }
+        if (separatesVoice() && OrtLibs.isRefused(context)) {
+            warnings.add(text("Отделение голоса не запустилось. Можно повторить загрузку или выключить отделение голоса в настройках.",
+                    "Voice separation failed to start. Retry its download or turn voice separation off in Settings."));
         }
         return new Advice(blocker, Guards.lighterModelFits(device, model), warnings,
                 AsrInstaller.missingBytes(context, model, separatesVoice()), DeviceState.isMetered(context));
@@ -522,6 +527,7 @@ public final class TranscriptionManager {
         if (installing != null) {
             installing.listener = null;
             installing.cancelled = true;
+            ResumableDownload.abortActive();
         }
         if (running != null) running.cancelled = true;
         final Install install = new Install(model, listener);
@@ -586,7 +592,10 @@ public final class TranscriptionManager {
     }
 
     public static void cancelInstall() {
-        if (installing != null) installing.cancelled = true;
+        if (installing != null) {
+            installing.cancelled = true;
+            ResumableDownload.abortActive();
+        }
     }
 
     // endregion

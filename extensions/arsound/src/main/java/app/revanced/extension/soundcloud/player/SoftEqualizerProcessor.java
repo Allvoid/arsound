@@ -40,7 +40,7 @@ public final class SoftEqualizerProcessor implements AudioProcessor {
 
     /** configure: the format goes out as it came in; a stream this cannot shape (24-bit) is left alone. */
     @Override
-    public AudioFormat f(AudioFormat format) {
+    public AudioFormat g(AudioFormat format) {
         active = SoftEffects.supports(format.c) && format.b > 0 && format.a > 0;
         floats = format.c == SoftEffects.ENCODING_PCM_FLOAT;
         if (!active) return AudioFormat.e;
@@ -55,7 +55,7 @@ public final class SoftEqualizerProcessor implements AudioProcessor {
 
     /** queueInput. */
     @Override
-    public void b(ByteBuffer input) {
+    public void c(ByteBuffer input) {
         int size = input.remaining();
         if (size == 0) return;
         if (buffer.capacity() < size) buffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder());
@@ -69,13 +69,13 @@ public final class SoftEqualizerProcessor implements AudioProcessor {
 
     /** queueEndOfStream. */
     @Override
-    public void c() {
+    public void d() {
         inputEnded = true;
     }
 
     /** getOutput: what was shaped, once. */
     @Override
-    public ByteBuffer d() {
+    public ByteBuffer e() {
         ByteBuffer result = output;
         output = EMPTY;
         return result;
@@ -83,7 +83,7 @@ public final class SoftEqualizerProcessor implements AudioProcessor {
 
     /** isEnded. */
     @Override
-    public boolean a() {
+    public boolean b() {
         return inputEnded && output == EMPTY;
     }
 

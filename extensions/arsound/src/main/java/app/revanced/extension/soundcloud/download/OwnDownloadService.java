@@ -77,11 +77,17 @@ public final class OwnDownloadService extends Service {
         });
     }
 
+    private static final java.util.Map<String, Thread> activeThreads = new java.util.HashMap<>();
+
     static void cancel(Context context, String id) {
         try { queue(context).remove(id); }
         catch (IOException ex) { Logger.printException(() -> "Could not cancel queued download", ex); }
         synchronized (hints) { hints.remove(id); }
-        synchronized (active) { if (!active.contains(id)) DownloadProgress.onAssemblyFinished(id); }
+        synchronized (active) {
+            Thread running = activeThreads.get(id);
+            if (running != null) running.interrupt();
+            if (!active.contains(id)) DownloadProgress.onAssemblyFinished(id);
+        }
         OwnDownloadService service = current;
         if (service != null) service.checkFinished();
     }
@@ -144,28 +150,32 @@ public final class OwnDownloadService extends Service {
         try {
             boolean authorized = DownloadTrackPatch.authorizationAvailable();
             java.util.List<DownloadQueueStore.Task> pending = queue(this).snapshot();
-            if (announced.compareAndSet(false, true)) {
+            java.util.List<DownloadQueueStore.Task> dispatchable = new java.util.ArrayList<>();
+            for (DownloadQueueStore.Task task : pending) {
+                boolean hasHint;
+                synchronized (hints) { hasHint = hints.containsKey(task.id); }
+                if (!authorized && !hasHint) continue;
+                if (queue(this).contains(task)) dispatchable.add(task);
+            }
+            if (announced.compareAndSet(false, true) && !dispatchable.isEmpty()) {
                 java.util.List<String> ids = new java.util.ArrayList<>();
-                for (DownloadQueueStore.Task task : pending) ids.add(task.id);
+                for (DownloadQueueStore.Task task : dispatchable) ids.add(task.id);
                 ProgressPill.onDownloadsQueued(ids);
                 synchronized (active) {
-                    for (DownloadQueueStore.Task task : pending) {
-                        if (!queue(this).contains(task)) continue;
+                    for (DownloadQueueStore.Task task : dispatchable) {
                         DownloadProgress.tryBeginAssembly(task.id, task.playlist);
                         ProgressPill.onDownloadStarted(task.id, true);
                     }
                 }
             }
-            for (DownloadQueueStore.Task task : pending) {
-                // A service-only process restart can precede SoundCloud's account initialization. Keep the intention
-                // until the account is ready; do not turn a missing OAuth helper into hundreds of failed downloads.
-                synchronized (hints) { if (!authorized && !hints.containsKey(task.id)) continue; }
+            for (DownloadQueueStore.Task task : dispatchable) {
                 synchronized (active) {
                     if (active.size() >= 2) continue;
                     if (stopping || !queue(this).contains(task) || !active.add(task.id)) continue;
                     DownloadProgress.tryBeginAssembly(task.id, task.playlist);
                     Thread thread = new Thread(() -> run(task), "arsound-download-" + task.id);
                     threads.add(thread);
+                    activeThreads.put(task.id, thread);
                     thread.start();
                 }
             }
@@ -205,6 +215,7 @@ public final class OwnDownloadService extends Service {
             synchronized (active) {
                 DownloadProgress.onAssemblyFinished(task.id);
                 active.remove(task.id);
+                activeThreads.remove(task.id);
                 threads.remove(Thread.currentThread());
             }
             OwnDownloadService next = current;

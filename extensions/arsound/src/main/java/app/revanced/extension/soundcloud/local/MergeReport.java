@@ -48,11 +48,6 @@ final class MergeReport {
             if (duplicates > 0) {
                 message.append(text(", " + duplicates + " уже были", ", " + duplicates + " were already there"));
             }
-            if (overLimit > 0) {
-                message.append('\n').append(text("Не поместилось: ", "Did not fit: ")).append(overLimit)
-                        .append(text(" (в плейлисте не больше " + PlaylistMerge.MAX_TRACKS + " треков)",
-                                " (a playlist holds " + PlaylistMerge.MAX_TRACKS + " tracks at most)"));
-            }
             if (!failed.isEmpty()) {
                 StringBuilder names = new StringBuilder();
                 for (String name : failed) names.append(names.length() == 0 ? "" : ", ").append('«').append(name).append('»');
@@ -74,6 +69,14 @@ final class MergeReport {
             if (filesOnPhone > 0) {
                 notes.add(text("Файлы с этого телефона (" + filesOnPhone + ") остаются только на нём и не попадут в SoundCloud.",
                         "The files from this phone (" + filesOnPhone + ") stay on this phone and do not go to SoundCloud."));
+            }
+            if (overLimit > 0) {
+                notes.add(text("SoundCloud хранит в плейлисте не больше " + PlaylistMerge.MAX_TRACKS
+                                + " треков: остальные (" + overLimit + ") добавлены только на этом телефоне. "
+                                + "В плейлисте они играют и показываются как обычно, но на других устройствах и на сайте SoundCloud их не будет.",
+                        "SoundCloud keeps " + PlaylistMerge.MAX_TRACKS
+                                + " tracks in a playlist at most: the rest (" + overLimit + ") were added on this phone only. "
+                                + "They play and show in the playlist as usual, but will not appear on your other devices or on the SoundCloud site."));
             }
             if (offline) {
                 notes.add(text("Нет связи с SoundCloud (нет сети или включена защита по региону): изменения уйдут, когда она появится.",

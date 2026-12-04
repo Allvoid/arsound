@@ -33,11 +33,12 @@ public class ListenQueueTest {
     }
 
     @Test
-    public void atMostAHundredWaitAndTheOldestGoFirst() {
+    public void allPendingListensAreKeptInOrder() {
         ListenQueue queue = new ListenQueue();
         for (int i = 1; i <= 130; i++) queue.add(listen(i), "me");
-        assertEquals(ListenQueue.MAX, queue.size());
-        assertEquals("Song 31", queue.peek().title);
+        ListenQueue restored = ListenQueue.fromJson(queue.toJson().toString());
+        assertEquals(130, restored.size());
+        assertEquals("Song 1", restored.peek().title);
     }
 
     @Test

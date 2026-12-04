@@ -58,7 +58,15 @@ public final class LibrarySearchButton {
                 return;
             }
             Menu menu = (Menu) bar.getClass().getMethod("getMenu").invoke(bar);
-            // The Search tab is the hidden one whose title says so; the bar picks it as if its button was tapped.
+            int searchIdx = BottomTabs.searchIndex();
+            if (searchIdx >= 0 && searchIdx < menu.size()) {
+                MenuItem tab = menu.getItem(searchIdx);
+                if (!tab.isVisible()) {
+                    bar.getClass().getMethod("setSelectedItemId", int.class).invoke(bar, tab.getItemId());
+                    return;
+                }
+            }
+            // Fallback: find hidden Search tab by localized title if bar was not arranged here.
             for (int i = 0; i < menu.size(); i++) {
                 MenuItem tab = menu.getItem(i);
                 if (!tab.isVisible() && isSearch(tab.getTitle())) {

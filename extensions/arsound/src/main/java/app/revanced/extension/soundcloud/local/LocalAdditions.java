@@ -165,19 +165,43 @@ public final class LocalAdditions {
 
     /** The playlist's urns with its local additions, the tracks SoundCloud deleted and its own order. */
     private static Object withLocalAdditions(String key, Object value, ClassLoader loader, boolean playback) throws Exception {
-        List<Object> urns = new ArrayList<>((List<?>) value);
+        List<?> raw = (List<?>) value;
         // What SoundCloud lists itself: the library cell adds only the difference to its own number.
-        int serverSize = urns.size();
+        int serverSize = raw.size();
+        List<Object> urns = new ArrayList<>(raw.size());
+        Set<String> presentKeys = new java.util.HashSet<>();
+        for (Object u : raw) {
+            if (Urns.isLocalFile(u)) {
+                // Heal playlists where an earlier build let a plain sc-local: urn slip into SoundCloud's database.
+                serverSize = Math.max(0, serverSize - 1);
+                File file = null;
+                try {
+                    file = Urns.fileOf(u);
+                } catch (Exception ignored) {
+                }
+                if (file != null && file.isFile()) {
+                    String healedEntry = fileEntry(file);
+                    if (!LocalPlaylists.isLocal(key) && !isHealedRemoved(key, healedEntry)) add(key, healedEntry);
+                    if (!isHealedRemoved(key, healedEntry)) {
+                        Object localUrn = Urns.isLocalTrackUrn(u) ? u : Urns.forFile(loader, file);
+                        if (localUrn != null && presentKeys.add(String.valueOf(localUrn))) urns.add(localUrn);
+                    }
+                }
+            } else if (u != null && presentKeys.add(String.valueOf(u))) {
+                urns.add(u);
+            }
+        }
         RemovedTracks.onTrackList(key, urns);
         app.revanced.extension.soundcloud.recommendations.DuplicateFilter.filterSystemPlaylist(key, urns);
+        presentKeys.clear();
+        for (Object u : urns) presentKeys.add(String.valueOf(u));
         List<String> shown = getShownEntries(key);
         Logger.printInfo(() -> "Track urns requested for " + key + ", local additions: " + shown.size());
         // A set beside the list: the saved playlist adds every download, each checked against the list.
-        java.util.Set<Object> present = new java.util.HashSet<>(urns);
         List<String> skipped = new ArrayList<>();
         for (String entry : shown) {
             Object urn = toUrn(loader, entry);
-            if (urn != null && present.add(urn)) {
+            if (urn != null && presentKeys.add(String.valueOf(urn))) {
                 urns.add(urn);
             } else {
                 skipped.add(entry + (urn == null ? " (no file)" : " (already in the list)"));
@@ -268,6 +292,7 @@ public final class LocalAdditions {
             if (!local && !saved) return false;
 
             if (local) remove(playlist, entry);
+            if (!LocalPlaylists.isLocal(playlist) && Urns.isLocalFile(trackUrn)) markHealedRemoved(playlist, entry);
             if (saved) SavedPlaylist.exclude(entry);
             notifyPlaylistChanged(playlist);
             Logger.printInfo(() -> "Removed local track " + entry + " from " + playlist);
@@ -278,16 +303,64 @@ public final class LocalAdditions {
         }
     }
 
+    private static final String HEALED_REMOVED_PREFS = "arsound_healed_removed";
+
+    private static boolean isHealedRemoved(String playlistKey, String entry) {
+        android.content.Context context = Utils.getContext();
+        return context != null && context.getSharedPreferences(HEALED_REMOVED_PREFS, android.content.Context.MODE_PRIVATE)
+                .contains(playlistKey + '\n' + entry);
+    }
+
+    private static void markHealedRemoved(String playlistKey, String entry) {
+        android.content.Context context = Utils.getContext();
+        if (context != null) {
+            context.getSharedPreferences(HEALED_REMOVED_PREFS, android.content.Context.MODE_PRIVATE)
+                    .edit().putBoolean(playlistKey + '\n' + entry, true).apply();
+        }
+    }
+
     /** The entry of a track urn: the file entry of an imported file, the urn text of a SoundCloud track. */
     static String entryOf(Object trackUrn) {
+        if (trackUrn == null) return null;
         if (Urns.isLocalFile(trackUrn)) {
             try {
-                return fileEntry(Urns.fileOf(trackUrn));
+                File file = Urns.fileOf(trackUrn);
+                return file == null ? null : fileEntry(file);
             } catch (Exception ex) {
                 return null;
             }
         }
         return String.valueOf(trackUrn);
+    }
+
+    /**
+     * Injection point in {@code DefaultPlaylistOperations$myPlaylistsToAddTrack$1$1$1.apply}:
+     * adds playlists holding {@code trackUrn} on this phone ({@link AdditionsStore} or {@link SavedPlaylist})
+     * so the native "Add to playlist" sheet shows them checked and lets the user uncheck them.
+     */
+    public static Object withLocalPlaylistsContaining(Object playlistUrnsSet, Object trackUrn) {
+        if (!(playlistUrnsSet instanceof Set) || trackUrn == null) return playlistUrnsSet;
+        try {
+            String entry = entryOf(trackUrn);
+            if (entry == null) return playlistUrnsSet;
+            List<String> matching = AdditionsStore.playlistsContaining(entry);
+            String savedUrn = SavedPlaylist.getUrn();
+            if (savedUrn != null && SavedPlaylist.getEntries().contains(entry) && !matching.contains(savedUrn)) {
+                matching.add(savedUrn);
+            }
+            if (matching.isEmpty()) return playlistUrnsSet;
+            Set<Object> result = new LinkedHashSet<>((Set<?>) playlistUrnsSet);
+            ClassLoader loader = trackUrn.getClass().getClassLoader();
+            for (String playlistUrn : matching) {
+                if (playlistUrn.startsWith("soundcloud:playlists:")) {
+                    result.add(Urns.forPlaylist(loader, Urns.idOf(playlistUrn)));
+                }
+            }
+            return result;
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not add local playlists containing " + trackUrn, ex);
+            return playlistUrnsSet;
+        }
     }
 
     // endregion

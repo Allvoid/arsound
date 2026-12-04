@@ -26,8 +26,6 @@ import app.revanced.extension.soundcloud.shared.AtomicFiles;
  */
 final class PastedLyrics {
     private static final String FOLDER = "arsound-lyrics-pasted";
-    /** A pasted text longer than this is refused: no song has so many words. */
-    static final int MAX_CHARS = 20_000;
 
     private PastedLyrics() {
     }
@@ -49,12 +47,11 @@ final class PastedLyrics {
     /**
      * Aligns the text with the track and keeps it.
      *
-     * @return The words to show, or null when the text is empty, too long or could not be kept.
+     * @return The words to show, or null when the text is empty or could not be kept.
      */
     static Lyrics save(TrackInfo info, String pasted) {
         File folder = folder();
-        // A text over the limit is refused whole: cutting it would drop the end of the words without a word to the user.
-        if (folder == null || pasted == null || tooLong(pasted)) return null;
+        if (folder == null || pasted == null) return null;
         String text = pasted;
         Transcript heard = null;
         try {
@@ -75,11 +72,6 @@ final class PastedLyrics {
         return lyrics;
     }
 
-    /** Whether a pasted text is longer than the limit, so that it is refused rather than kept cut. */
-    static boolean tooLong(String pasted) {
-        return pasted != null && pasted.length() > MAX_CHARS;
-    }
-
     /**
      * Keeps words that came with their own times from a file (a Lyricsfile of LRCLIB) as the user's own text of the
      * track: they are shown as they are, not aligned or spread. The text of the file goes into the box that edits the
@@ -96,8 +88,7 @@ final class PastedLyrics {
     /** The same into the given folder, for the tests; the player's folder is the app's files. */
     static Lyrics saveImported(File folder, TrackInfo info, String raw, Lyrics lyrics) {
         if (folder == null || lyrics == null || lyrics.lines.length == 0) return null;
-        // The box that edits the text holds the words as one text: a file too long for it keeps its lines instead.
-        String text = raw == null || tooLong(raw) ? join(lyrics.lines) : raw;
+        String text = raw == null ? join(lyrics.lines) : raw;
         try {
             write(folder, info.urn, text, lyrics, info.durationMs);
         } catch (IOException | RuntimeException ex) {

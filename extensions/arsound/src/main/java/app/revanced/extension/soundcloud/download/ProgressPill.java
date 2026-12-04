@@ -106,7 +106,20 @@ public final class ProgressPill {
     static void onNativeQueued(Iterable<String> trackIds) {
         Utils.runOnMainThread(() -> {
             if (batch.isEmpty()) pending.clear();
-            for (String id : trackIds) batch.add(id);
+            for (String id : trackIds) {
+                if (batch.add(id)) pending.add(id);
+            }
+            refresh();
+        });
+    }
+
+    /** Called when native offline requests finish queuing (or failed to start). */
+    public static void onNativeQueuedReady(Iterable<String> trackIds, boolean started) {
+        Utils.runOnMainThread(() -> {
+            for (String id : trackIds) {
+                pending.remove(id);
+                if (!started) batch.remove(id);
+            }
             refresh();
         });
     }

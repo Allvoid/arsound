@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Reflect;
@@ -66,9 +67,10 @@ public final class LyricsClock {
     private static volatile Snapshot jump;
     private static volatile WeakReference<Object> service = new WeakReference<>(null);
 
-    private static volatile Method getState;
-    private static Method getPosition, getUpdateTime, getSpeed, getExtras;
-    private static Field sessionField;
+    private static volatile boolean stateResolved;
+    private static Method getState, getPosition, getUpdateTime, getSpeed, getExtras;
+    private static Field stateField, positionField, updateTimeField, speedField, extrasField;
+    private static Field sessionField, sessionControllerField;
     private static Method sessionController, controllerTransport, transportSeek, controllerState;
     private static long lastAdopt;
 
@@ -118,20 +120,49 @@ public final class LyricsClock {
     }
 
     private static Snapshot read(Object state, Snapshot previous) throws Exception {
-        if (getState == null) {
+        if (!stateResolved) {
             Class<?> type = Class.forName(STATE);
-            getPosition = type.getMethod("getPosition");
-            getUpdateTime = type.getMethod("getLastPositionUpdateTime");
-            getSpeed = type.getMethod("getPlaybackSpeed");
-            getExtras = type.getMethod("getExtras");
-            // Last: it is what tells another thread that all of them are there.
-            getState = type.getMethod("getState");
+            try {
+                getPosition = type.getMethod("getPosition");
+                getUpdateTime = type.getMethod("getLastPositionUpdateTime");
+                getSpeed = type.getMethod("getPlaybackSpeed");
+                getExtras = type.getMethod("getExtras");
+                getState = type.getMethod("getState");
+            } catch (NoSuchMethodException ignored) {
+                // R8 inlines PlaybackStateCompat getters into direct field reads (2026.12+):
+                // a=state(int), b=position(long), c=bufferedPos(long), d=speed(float), e=actions(long),
+                // f=errorCode(int), g=errorMessage(CharSequence), h=updateTime(long), ..., v=extras(Bundle).
+                int intCount = 0;
+                int longCount = 0;
+                for (Field f : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    Class<?> ft = f.getType();
+                    if (ft == int.class) {
+                        if (intCount == 0) stateField = f;
+                        intCount++;
+                    } else if (ft == long.class) {
+                        if (longCount == 0) positionField = f;
+                        else if (longCount == 3) updateTimeField = f;
+                        longCount++;
+                    } else if (ft == float.class && speedField == null) {
+                        speedField = f;
+                    } else if (ft == Bundle.class && extrasField == null) {
+                        extrasField = f;
+                    }
+                }
+            }
+            // Last: publishes all fields to other threads.
+            stateResolved = true;
         }
-        int code = (int) getState.invoke(state);
-        long position = (long) getPosition.invoke(state);
-        long updated = (long) getUpdateTime.invoke(state);
-        float speed = (float) getSpeed.invoke(state);
-        Bundle extras = (Bundle) getExtras.invoke(state);
+        int code = getState != null ? (int) getState.invoke(state) : stateField.getInt(state);
+        long position = getPosition != null ? (long) getPosition.invoke(state) : positionField.getLong(state);
+        long updated = getUpdateTime != null ? (long) getUpdateTime.invoke(state)
+                : (updateTimeField != null ? updateTimeField.getLong(state) : 0L);
+        float speed = getSpeed != null ? (float) getSpeed.invoke(state)
+                : (speedField != null ? speedField.getFloat(state) : 1f);
+        Bundle extras = getExtras != null ? (Bundle) getExtras.invoke(state)
+                : (extrasField != null ? (Bundle) extrasField.get(state) : null);
         // A state without a track (an ad, a stop) says nothing about the lyrics' track.
         String urn = extras == null ? null : extras.getString("urnKey");
         if (urn == null && previous != null && code != STOPPED && code != NONE) urn = previous.urn;
@@ -165,11 +196,17 @@ public final class LyricsClock {
             Object mediaService = service.get();
             Object session = mediaService == null ? null : sessionOf(mediaService);
             if (session == null) return;
-            Object state = controllerState.invoke(sessionController.invoke(session));
+            Object controller = controllerOf(session);
+            if (controller == null) return;
+            Object state = controllerState.invoke(controller);
             if (state != null) onState(mediaService, state);
         } catch (Throwable ex) {
             Logger.printException(() -> "Lyrics: could not read the state the session holds", ex);
         }
+    }
+
+    private static Object controllerOf(Object session) throws Exception {
+        return sessionController != null ? sessionController.invoke(session) : sessionControllerField.get(session);
     }
 
     /** The media session the service keeps; null if it has none yet or cannot be reached. */
@@ -178,11 +215,25 @@ public final class LyricsClock {
             Class<?> sessionType = Class.forName(SESSION);
             Field found = Reflect.field(mediaService.getClass(), Reflect.typeIs(sessionType));
             if (found == null) return null;
-            sessionController = sessionType.getMethod("getController");
             Class<?> controllerType = Class.forName(CONTROLLER);
-            controllerTransport = controllerType.getMethod("getTransportControls");
-            controllerState = controllerType.getMethod("getPlaybackState");
-            transportSeek = Class.forName(TRANSPORT).getMethod("seekTo", long.class);
+            Class<?> transportType = Class.forName(TRANSPORT);
+            Class<?> stateType = Class.forName(STATE);
+            sessionController = Reflect.method(sessionType,
+                    m -> m.getParameterTypes().length == 0 && m.getReturnType() == controllerType);
+            if (sessionController == null) {
+                sessionControllerField = Reflect.field(sessionType, Reflect.typeIs(controllerType));
+            }
+            controllerTransport = Reflect.method(controllerType,
+                    m -> m.getParameterTypes().length == 0 && m.getReturnType() == transportType);
+            controllerState = Reflect.method(controllerType,
+                    m -> m.getParameterTypes().length == 0 && m.getReturnType() == stateType);
+            transportSeek = Reflect.method(transportType,
+                    m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == long.class
+                            && m.getReturnType() == void.class);
+            if ((sessionController == null && sessionControllerField == null)
+                    || controllerTransport == null || controllerState == null || transportSeek == null) {
+                throw new NoSuchMethodException("MediaSessionCompat / MediaControllerCompat API missing");
+            }
             sessionField = found;
         }
         return sessionField.get(mediaService);
@@ -227,7 +278,9 @@ public final class LyricsClock {
             if (current != null && current.urn != null && !current.urn.equals(urn)) return false;
             Object session = sessionOf(mediaService);
             if (session == null) return false;
-            Object transport = controllerTransport.invoke(sessionController.invoke(session));
+            Object controller = controllerOf(session);
+            if (controller == null) return false;
+            Object transport = controllerTransport.invoke(controller);
             transportSeek.invoke(transport, positionMs);
             boolean playing = current != null && current.state == PLAYING;
             jump = new Snapshot(urn, playing ? PLAYING : PAUSED, positionMs, SystemClock.elapsedRealtime(),

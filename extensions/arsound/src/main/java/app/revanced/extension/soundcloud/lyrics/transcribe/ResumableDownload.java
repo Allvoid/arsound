@@ -128,6 +128,7 @@ final class ResumableDownload {
             return;
         }
         HttpURLConnection connection = open(url, have, cancel);
+        active = connection;
         try {
             int code = connection.getResponseCode();
             if (code == 416) {
@@ -153,13 +154,21 @@ final class ResumableDownload {
                 int count;
                 while ((count = input.read(buffer)) > 0) {
                     if (cancel.isCancelled()) throw new Cancelled();
-                    output.write(buffer, 0, count);
                     done += count;
+                    if (done > expectedSize) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partial.delete();
+                        throw new IOException("Server sent more bytes than expected (" + done + " > " + expectedSize + ")");
+                    }
+                    output.write(buffer, 0, count);
                     long now = System.nanoTime();
                     if (now - lastReport > 150_000_000L) {
                         lastReport = now;
                         progress.onBytes(done, expectedSize);
                     }
+                }
+                if (done < expectedSize) {
+                    throw new IOException("Download truncated at " + done + " of " + expectedSize);
                 }
                 progress.onBytes(done, expectedSize);
             } catch (IOException ex) {

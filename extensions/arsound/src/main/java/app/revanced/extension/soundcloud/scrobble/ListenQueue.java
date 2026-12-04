@@ -12,13 +12,10 @@ import java.util.Deque;
 import java.util.List;
 
 /**
- * The listens one service has not taken yet. At most {@link #MAX} wait (the oldest go first); the queue belongs to one
- * account (a digest of its token or session key), so listens made under one account are never sent to another. Kept on
+ * The listens one service has not taken yet. The queue belongs to one account (a digest of its token or session key), so listens made under one account are never sent to another. Kept on
  * the disk as JSON so that a session offline loses nothing. Pure: no Android, no clock. Not thread safe.
  */
 final class ListenQueue {
-    static final int MAX = 100;
-
     private final Deque<ScrobbleListen> listens = new ArrayDeque<>();
     /** Who the waiting listens belong to; "" when none wait. */
     private String owner = "";
@@ -45,7 +42,6 @@ final class ListenQueue {
         if (!listens.isEmpty() && !owner.equals(ownerDigest)) listens.clear();
         owner = ownerDigest;
         listens.addLast(listen);
-        while (listens.size() > MAX) listens.removeFirst();
     }
 
     /** Removes the front listen if it is {@code sent} (the queue may have been cleared while it was on its way). */
@@ -103,7 +99,6 @@ final class ListenQueue {
                 if (listen != null) read.add(listen);
             }
             for (ScrobbleListen listen : read) queue.listens.addLast(listen);
-            while (queue.listens.size() > MAX) queue.listens.removeFirst();
             if (!queue.listens.isEmpty()) queue.owner = object.optString("o", "");
         } catch (JSONException ex) {
             return new ListenQueue();

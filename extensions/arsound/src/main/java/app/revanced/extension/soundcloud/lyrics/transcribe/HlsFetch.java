@@ -42,7 +42,7 @@ final class HlsFetch {
                 byte[] data = fetcher.get(segment.url);
                 byte[] plain = segment.keyUrl == null || segment.isInit ? data : decrypt(segment, data, keys, fetcher);
                 total += plain.length;
-                if (total > maxBytes) throw new IOException("The track is too big");
+                if (total > maxBytes) throw new IOException("No space left for the track audio");
                 output.write(plain);
             }
         }

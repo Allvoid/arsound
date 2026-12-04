@@ -134,34 +134,44 @@ public final class LyricsImportActivity extends Activity {
 
     /** Reads the picked file, reads the words out of it and keeps them; then tells the page, on the main thread. */
     private static void take(String urn, TrackInfo track, ContentResolver resolver, Uri file) {
-        LyricsFile.Failure failure = null;
-        Lyrics lyrics = null;
         try {
             String document = readText(resolver, file);
-            LyricsFile.Result parsed = LyricsFile.parse(document, track == null ? 0 : track.durationMs);
-            Lyrics kept = new Lyrics(parsed.lines, parsed.times, Lyrics.Source.PASTED);
-            if (track == null || PastedLyrics.saveImported(track, parsed.plain, kept) == null) {
-                failure = LyricsFile.Failure.NOT_KEPT;
-            } else {
-                lyrics = kept;
-                LyricsRepository.rememberPasted(track, kept);
-                Logger.printInfo(() -> "Lyrics: a Lyricsfile was imported: " + parsed.lines.length + " lines"
-                        + (parsed.wordLevel ? ", word timings not used" : "")
-                        + (parsed.title.isEmpty() ? "" : ", for \"" + parsed.title + "\""));
+            LyricsFile.Result parsed;
+            try {
+                parsed = LyricsFile.parse(document, track == null ? 0 : track.durationMs);
+            } catch (LyricsFile.Refused refused) {
+                if (refused.reason != LyricsFile.Failure.OTHER_VERSION || track == null) throw refused;
+                LyricsFile.Result preview = LyricsFile.parse(document, 0);
+                Utils.runOnMainThread(() -> LyricsFileImport.confirmDifferentRecording(track, preview));
+                return;
             }
+            Lyrics lyrics = new Lyrics(parsed.lines, parsed.times, Lyrics.Source.PASTED);
+            LyricsFile.Failure failure = save(track, parsed, lyrics);
+            Utils.runOnMainThread(() -> {
+                if (failure == null) LyricsFileImport.delivered(urn, lyrics);
+                else LyricsFileImport.refused(urn, failure);
+            });
         } catch (LyricsFile.Refused refused) {
-            failure = refused.reason;
             Logger.printInfo(() -> "Lyrics: the imported file was refused: " + refused.reason);
+            Utils.runOnMainThread(() -> LyricsFileImport.refused(urn, refused.reason));
         } catch (IOException | RuntimeException | OutOfMemoryError ex) {
-            failure = LyricsFile.Failure.NOT_LYRICSFILE;
             Logger.printException(() -> "Lyrics: could not read the picked file", ex);
+            Utils.runOnMainThread(() -> LyricsFileImport.refused(urn, LyricsFile.Failure.NOT_LYRICSFILE));
         }
-        final Lyrics words = lyrics;
-        final LyricsFile.Failure reason = failure;
-        Utils.runOnMainThread(() -> {
-            if (words != null) LyricsFileImport.delivered(urn, words);
-            else LyricsFileImport.refused(urn, reason == null ? LyricsFile.Failure.NOT_LYRICSFILE : reason);
-        });
+    }
+
+    static LyricsFile.Failure save(TrackInfo track, LyricsFile.Result parsed, Lyrics lyrics) {
+        try {
+            if (track == null || PastedLyrics.saveImported(track, parsed.plain, lyrics) == null) {
+                return LyricsFile.Failure.NOT_KEPT;
+            }
+            LyricsRepository.rememberPasted(track, lyrics);
+            Logger.printInfo(() -> "Lyrics: imported " + parsed.lines.length + " lines");
+            return null;
+        } catch (RuntimeException | OutOfMemoryError ex) {
+            Logger.printException(() -> "Lyrics: could not save the imported text", ex);
+            return LyricsFile.Failure.NOT_KEPT;
+        }
     }
 
     private void finishWithFailure(LyricsFile.Failure reason) {

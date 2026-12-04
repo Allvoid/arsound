@@ -45,7 +45,7 @@ import app.revanced.extension.soundcloud.shared.Screens;
 @SuppressWarnings("unused")
 public final class UpdateChecker {
     /** Must match {@code version} in gradle.properties. */
-    public static final String VERSION = "1.3.2";
+    public static final String VERSION = "1.3.3";
 
     public static final String REPOSITORY_URL = "https://github.com/Allvoid/arsound";
     /** The ready APK of every version is posted here. */
@@ -74,7 +74,11 @@ public final class UpdateChecker {
     /** The screen the sheet of {@link #pendingRelease} was put on, and the sheet. */
     private static WeakReference<Activity> sheetActivity = new WeakReference<>(null);
     private static WeakReference<Dialog> sheet = new WeakReference<>(null);
+    private static final long CHECK_RETRY_MS = 60_000;
     private static boolean checkedThisLaunch;
+    private static boolean checkingAtLaunch;
+    private static long retryCheckAfter;
+    private static volatile long lastSuccessfulCheck;
 
     private UpdateChecker() {
     }
@@ -114,6 +118,8 @@ public final class UpdateChecker {
         CrashLog.install(application);
         app.revanced.extension.soundcloud.player.SleepTimer.onAppStart(application);
         app.revanced.extension.soundcloud.offline.NativeOffline.onAppStart(application);
+        app.revanced.extension.shared.Utils.runOnBackgroundThread(
+                () -> app.revanced.extension.soundcloud.branding.AppIcons.healIfNeeded(application));
         ScreenHooks hooks = screenHooks();
         application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
@@ -157,13 +163,25 @@ public final class UpdateChecker {
     }
 
     private static void startCheckOnce() {
-        if (checkedThisLaunch || !Settings.isUpdateCheckEnabled()) return;
-        checkedThisLaunch = true;
+        if (checkedThisLaunch || checkingAtLaunch || resumedActivity() == null || !Settings.isUpdateCheckEnabled()
+                || android.os.SystemClock.elapsedRealtime() < retryCheckAfter) return;
+        checkingAtLaunch = true;
         check((release, failed) -> {
+            checkingAtLaunch = false;
+            if (failed) {
+                retryCheckAfter = android.os.SystemClock.elapsedRealtime() + CHECK_RETRY_MS;
+                new Handler(Looper.getMainLooper()).postDelayed(UpdateChecker::startCheckOnce, CHECK_RETRY_MS);
+                return;
+            }
+            checkedThisLaunch = true;
             if (release == null) return;
             pendingRelease = release;
             showPendingRelease();
         });
+    }
+
+    public static long lastSuccessfulCheck() {
+        return lastSuccessfulCheck;
     }
 
     /** Checks for a newer release in the background. */
@@ -173,6 +191,7 @@ public final class UpdateChecker {
             boolean failed = false;
             try {
                 release = fetchNewerRelease();
+                lastSuccessfulCheck = System.currentTimeMillis();
             } catch (Exception ex) {
                 failed = true;
                 Logger.printInfo(() -> "Update check failed", ex);

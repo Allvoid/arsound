@@ -130,6 +130,7 @@ final class ProgressiveDownloader {
                     }
                 }
                 if (total >= 0 && have < total) throw new IOException("The file ended at " + have + " of " + total + " bytes");
+                if (have <= 0) throw new IOException("The download response was empty");
                 return tagBytes + have;
             } catch (IOException ex) {
                 // A file is picked up where it stopped, so a break after some progress costs nothing: the count of tries

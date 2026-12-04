@@ -36,12 +36,18 @@ public class YouTubeMusicParserTest {
     @Test
     public void publicPlaylistNextPage() throws Exception {
         YouTubeMusicParser.TrackPage page = YouTubeMusicParser.nextPage(Fixtures.json("ytmusic-playlist-continuation.json"));
+        assertTrue(page.hasList);
         assertEquals(2, page.tracks.size());
         SourceTrack first = page.tracks.get(0);
         assertEquals("Holy Night / Cantique de Noël (The Chosen Performance)", first.title);
         assertEquals(Arrays.asList("Virginia Bocelli", "Matteo Bocelli", "Andrea Bocelli"), first.artists);
         assertEquals(266_000, first.durationMs);
         assertNull(page.continuation);
+    }
+
+    @Test
+    public void answerWithoutAContinuationPageIsNotTheEndOfAPlaylist() {
+        assertFalse(YouTubeMusicParser.nextPage(new JSONObject()).hasList);
     }
 
     @Test

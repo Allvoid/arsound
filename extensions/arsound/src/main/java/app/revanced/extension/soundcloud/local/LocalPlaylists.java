@@ -91,6 +91,10 @@ public final class LocalPlaylists {
 
         boolean posted = isPosted(posts, urn);
         if (posted && title.equals(preferences.getString(STORED_TITLE + urn, null))) return true;
+        if (!DownloadTrackPatch.hasAuthorization()) {
+            Logger.printInfo(() -> "Local playlist " + urn + " deferred: not signed in yet");
+            return false;
+        }
 
         String[] me = DownloadTrackPatch.apiGet(API + "me");
         if (me[1] == null) {

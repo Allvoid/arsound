@@ -31,6 +31,10 @@ final class OrtLibs {
         return REFUSED.isSet(context);
     }
 
+    static void allowRetry(Context context) {
+        if (isRefused(context)) REFUSED.clear(context);
+    }
+
     static synchronized void load() throws IOException {
         if (loaded) return;
         Context context = Utils.getContext();

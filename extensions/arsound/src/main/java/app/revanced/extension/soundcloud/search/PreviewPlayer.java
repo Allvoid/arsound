@@ -19,6 +19,7 @@ import app.revanced.extension.soundcloud.shared.Toasts;
  */
 final class PreviewPlayer {
     private static MediaPlayer player;
+    private static OtherSource.PartSource activeSource;
     private static String playingUrl;
     private static boolean preparing;
     /** Changes with every tap and every stop, so a stream lookup of an earlier tap cannot start a second player. */
@@ -89,13 +90,17 @@ final class PreviewPlayer {
                 prepared.start();
                 if (playingUrl != null) SearchScreen.refreshRow(playingUrl);
             });
-            created.setOnCompletionListener(finished -> stop());
+            created.setOnCompletionListener(finished -> {
+                if (player == finished) stop();
+            });
             created.setOnErrorListener((failed, what, extra) -> {
+                if (player != failed) return true;
                 Logger.printInfo(() -> "Preview error " + what + "/" + extra);
                 stop();
                 Toasts.showLong(context, text("Не получилось включить трек.", "Could not play the track."));
                 return true;
             });
+            activeSource = source;
             player = created;
             created.prepareAsync();
         } catch (Exception ex) {
@@ -117,16 +122,22 @@ final class PreviewPlayer {
         token++;
         if (player != null) {
             MediaPlayer old = player;
+            OtherSource.PartSource oldSource = activeSource;
             player = null;
+            activeSource = null;
             // Off the main thread: the player may be inside a read of its stream on a slow network.
             Thread release = new Thread(() -> {
                 try {
                     old.release();
                 } catch (Exception ignored) {
                 }
+                if (oldSource != null) oldSource.close();
             }, "Arsound preview release");
             release.setDaemon(true);
             release.start();
+        } else if (activeSource != null) {
+            activeSource.close();
+            activeSource = null;
         }
         // The app's own context when no screen is up (the preview stops as the app goes to the background): without
         // one the audio focus was kept, and the music of another app stayed quiet.

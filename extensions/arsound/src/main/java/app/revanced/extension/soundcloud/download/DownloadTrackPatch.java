@@ -106,6 +106,7 @@ public final class DownloadTrackPatch {
     public static void setOAuth(Object instance) {
         oAuth = instance;
         OwnDownloadService.onAuthorizationAvailable();
+        if (hasAuthorization()) app.revanced.extension.soundcloud.local.SavedPlaylist.onSignedIn();
     }
 
     /**
@@ -252,7 +253,7 @@ public final class DownloadTrackPatch {
         boolean nativeDownloaded = !downloaded && !nativeWaiting
                 && app.revanced.extension.soundcloud.offline.NativeOffline.isDownloaded(trackId);
         title.setText(nativeDownloaded
-                ? text("Удалить скачанный файл", "Delete the downloaded file")
+                ? text("Удалить из офлайн-библиотеки SoundCloud", "Remove from the SoundCloud offline library")
                 : nativeWaiting
                 ? text("Отменить скачивание", "Cancel the download")
                 : downloaded
@@ -268,7 +269,7 @@ public final class DownloadTrackPatch {
             if (nativeDownloaded) {
                 Utils.runOnBackgroundThread(() -> {
                     app.revanced.extension.soundcloud.offline.NativeOffline.cancel(appContext, trackId);
-                    showToast(appContext, text("Файл удалён", "The file is deleted"));
+                    showToast(appContext, text("Попросили SoundCloud удалить офлайн-копию", "SoundCloud was asked to remove the offline copy"));
                 });
                 return;
             }
@@ -348,6 +349,8 @@ public final class DownloadTrackPatch {
                 // download instead of Arsound's file downloader.
                 if (goesToNativeOffline(source.status)) {
                     app.revanced.extension.soundcloud.offline.NativeOffline.makeAvailable(context, trackId);
+                    showToast(context, text("Трек добавляется в офлайн-библиотеку SoundCloud",
+                            "Adding the track to the SoundCloud offline library"));
                     return;
                 }
                 if (!source.isDownloadable()) {
@@ -572,29 +575,6 @@ public final class DownloadTrackPatch {
 
     /**
      * Starts a download through the author-provided file URL or the public progressive stream.
-     * Subscription-only and preview-only tracks never pass this method.
-     *
-     * @return True if the download started.
-     */
-    static boolean downloadSilently(Context context, String trackId) throws Exception {
-        return downloadSilently(context, trackId, null);
-    }
-
-    /**
-     * @param resolvedUrl A file URL resolved moments ago, or null to resolve it now.
-     */
-    static boolean downloadSilently(Context context, String trackId, String resolvedUrl) throws Exception {
-        return downloadSilently(context, trackId, resolvedUrl, null);
-    }
-
-    /**
-     * @param playlistId The playlist the download was started from, which then shows the download icon.
-     */
-    static boolean downloadSilently(Context context, String trackId, String resolvedUrl, String playlistId) throws Exception {
-        TrackSource source = resolvedUrl != null ? TrackSource.progressive(resolvedUrl) : resolveSource(trackId);
-        return downloadSilently(context, trackId, source, playlistId);
-    }
-
     /**
      * @param source A source resolved moments ago, or null to resolve it now.
      */
@@ -604,8 +584,9 @@ public final class DownloadTrackPatch {
         if (!starting.add(trackId)) return awaitOtherStart(trackId);
         try {
             if (source == null || !source.isFresh()) source = resolveSource(trackId);
-            // A DRM or subscription track is handed to SoundCloud's own offline download; Arsound cannot save it.
+            // A DRM track is handed to SoundCloud's own offline download; Arsound cannot save it.
             if (goesToNativeOffline(source.status)) {
+                ProgressPill.onNativeQueued(java.util.Collections.singletonList(trackId));
                 app.revanced.extension.soundcloud.offline.NativeOffline.makeAvailable(context, trackId);
                 return true;
             }
@@ -658,6 +639,7 @@ public final class DownloadTrackPatch {
         try {
             OwnDownloadService.enqueue(context, new DownloadQueueStore.Task(trackId, location.id(), playlistId, notify), source);
         } catch (java.io.IOException | RuntimeException ex) {
+            releaseFileName(trackId);
             DownloadProgress.onAssemblyFinished(trackId);
             throw ex;
         }
@@ -845,7 +827,10 @@ public final class DownloadTrackPatch {
         if (source.isFresh(HLS_LINK_FRESH_MS)) return source;
         try {
             TrackSource renewed = resolveSource(trackId);
-            if (renewed.status == source.status && renewed.isDownloadable()) return renewed;
+            boolean compatible = renewed.status == source.status
+                    || ((source.status == TrackSource.Status.READY || source.status == TrackSource.Status.REQUIRES_HLS_PROCESSING)
+                    && (renewed.status == TrackSource.Status.READY || renewed.status == TrackSource.Status.REQUIRES_HLS_PROCESSING));
+            if (compatible && renewed.isDownloadable()) return renewed;
         } catch (Exception ex) {
             Logger.printInfo(() -> "Could not renew the stream link of " + trackId + ": " + ex);
         }
@@ -1201,16 +1186,21 @@ public final class DownloadTrackPatch {
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN);
         location.setDestination(request, fileName);
 
-        DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
-        long job = manager.enqueue(request);
+        try {
+            DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+            long job = manager.enqueue(request);
 
-        // Before the job is recorded: a job that is recorded is settled, and the settling looks for these.
-        rememberTags(trackId, source);
-        // The row of the file is not known until the download manager is done with it, see settle.
-        rememberDownload(trackId, new DownloadIndex.Ref(location.id(), fileName, null), job, previous);
-        DownloadProgress.onStarted(trackId, playlistId);
+            // Before the job is recorded: a job that is recorded is settled, and the settling looks for these.
+            rememberTags(trackId, source);
+            // The row of the file is not known until the download manager is done with it, see settle.
+            rememberDownload(trackId, new DownloadIndex.Ref(location.id(), fileName, null), job, previous);
+            DownloadProgress.onStarted(trackId, playlistId);
 
-        if (notify) showToast(context, text("Скачивание началось: ", "Downloading to ") + location.label());
+            if (notify) showToast(context, text("Скачивание началось: ", "Downloading to ") + location.label());
+        } catch (RuntimeException ex) {
+            releaseFileName(trackId);
+            throw ex;
+        }
     }
 
     /** In-flight filename reservations (locationId + "/" + fileName -> trackId) so parallel workers don't collide. */
@@ -1681,7 +1671,9 @@ public final class DownloadTrackPatch {
         return null;
     }
 
-    static boolean authorizationAvailable() { return getAuthorization() != null; }
+    public static boolean hasAuthorization() { return getAuthorization() != null; }
+
+    static boolean authorizationAvailable() { return hasAuthorization(); }
 
     public enum DownloadState {NOT_DOWNLOADED, IN_PROGRESS, DOWNLOADED}
 
@@ -1742,6 +1734,7 @@ public final class DownloadTrackPatch {
         // A file that stays (made before a reinstall, so not this app's own) keeps its record: it still plays,
         // and the settings can have it removed through the system.
         if (file != null && !DownloadIndex.delete(context, file)) return false;
+        releaseFileName(trackId);
         // Downloading the same tracks again and again left copies of them; they must not become the track again.
         DownloadIndex.deleteCopies(context, trackId);
 
@@ -1750,18 +1743,8 @@ public final class DownloadTrackPatch {
     }
 
     /**
-     * Forgets a downloaded track without touching its files: for a track in a folder that is gone for good, where the
-     * files cannot be removed and the record would stay for ever.
-     *
-     * @return True if the record was dropped.
-     */
-    static boolean forgetDownload(String trackId) {
-        return trackId != null && forgetDownloads(java.util.Collections.singletonList(trackId)) == 1;
-    }
-
-    /**
-     * The same for many tracks at once, in one change of the records: one at a time copied the whole set of downloads
-     * for each track.
+     * Forgets downloaded tracks in one change of the records: for tracks in a folder that is gone for good, where the
+     * files cannot be removed and the record would stay forever.
      *
      * @return How many records were dropped.
      */

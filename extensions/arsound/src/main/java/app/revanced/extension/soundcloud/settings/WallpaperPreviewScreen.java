@@ -324,6 +324,10 @@ final class WallpaperPreviewScreen {
         note.addView(text);
         View load = ui.createPillButton(text("Загрузить полное превью", "Load the full preview"), false, v -> {
             note.setVisibility(View.GONE);
+            if (download.isFailed()) {
+                download = new WallpaperDownload(ui.activity, item.source, item.fullUrl);
+                listen();
+            }
             download.start();
             showBusy();
         });
@@ -409,6 +413,7 @@ final class WallpaperPreviewScreen {
             public void onFinished(boolean saved) {
                 showBusy();
                 if (saved) showFullPicture();
+                else if (open && download.isFailed()) fullNote.setVisibility(View.VISIBLE);
             }
         });
     }
@@ -534,7 +539,11 @@ final class WallpaperPreviewScreen {
         setButton.setAlpha(1f);
         bar.setVisibility(View.INVISIBLE);
         if (!ui.activity.isFinishing() && !ui.activity.isDestroyed()) {
-            Toast.makeText(ui.activity, text("Не удалось скачать обои", "Could not download the wallpaper"), Toast.LENGTH_SHORT).show();
+            String message = download.exceedsDownloadLimit()
+                    ? text("Файл из каталога больше 80 МиБ", "The catalog file is larger than 80 MiB")
+                    : download.ranOutOfSpace() ? text("Не хватает места для обоев", "Not enough storage for the wallpaper")
+                    : text("Не удалось скачать или сохранить обои. Повторите попытку.", "Could not download or save the wallpaper. Try again.");
+            Toast.makeText(ui.activity, message, Toast.LENGTH_SHORT).show();
         }
         listen();
     }

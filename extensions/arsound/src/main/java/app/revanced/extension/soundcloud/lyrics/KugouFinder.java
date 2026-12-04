@@ -24,7 +24,7 @@ final class KugouFinder {
 
     /** @return Found, instrumental or missing. A failed request throws: it says nothing about the track. */
     LyricsResult find(TrackQuery query) throws IOException {
-        if (query.durationMs > LyricsFinder.MAX_TRACK_MS || query.variants.isEmpty()) return LyricsResult.missing();
+        if (query.variants.isEmpty()) return LyricsResult.missing();
         TrackQuery.Variant first = query.variants.get(0);
         stopIfCancelled();
         String name = first.artist.isEmpty() ? first.track : first.artist + " - " + first.track;

@@ -10,14 +10,11 @@ import java.util.function.Function;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Rx;
 
-import android.os.Looper;
-
 /**
  * SoundCloud's track repository drops the urns of imported files from track lists. This puts the tracks of the
  * files back at their positions, using {@link LocalTrackLoader} for the files whose tags are not read yet.
  */
 final class LocalFileTracks {
-    private static final long LOCAL_TRACK_BUDGET_MS = 1_500;
     private static final String RESPONSE_PREFIX = "com.soundcloud.android.foundation.domain.repository.ListResponse$Success$";
 
     private LocalFileTracks() {
@@ -34,39 +31,42 @@ final class LocalFileTracks {
      */
     static Object withLocalFiles(Object repository, Object urns, Object strategy) {
         try {
+            ClassLoader loader = repository.getClass().getClassLoader();
             List<Object> requested = new ArrayList<>();
             List<Object> remote = new ArrayList<>();
             for (Object urn : (Iterable<?>) urns) {
-                requested.add(urn);
-                if (!Urns.isLocalFile(urn)) remote.add(urn);
+                if (Urns.isLocalFile(urn)) {
+                    if (!Urns.isLocalTrackUrn(urn)) {
+                        java.io.File file = null;
+                        try {
+                            file = Urns.fileOf(urn);
+                        } catch (Exception ignored) {
+                        }
+                        if (file != null && file.isFile()) {
+                            Object upgraded = Urns.forFile(loader, file);
+                            if (upgraded != null) requested.add(upgraded);
+                        }
+                    } else {
+                        requested.add(urn);
+                    }
+                } else {
+                    requested.add(urn);
+                    remote.add(urn);
+                }
             }
             if (remote.size() == requested.size()) return null;
             Logger.printInfo(() -> "Adding " + (requested.size() - remote.size()) + " local file tracks to a track list");
 
-            ClassLoader loader = repository.getClass().getClassLoader();
             Method track = LocalTrackLoader.trackMethod(repository);
             Method tracks = repository.getClass().getMethod("tracks", Iterable.class, LocalTrackLoader.strategyClass(loader));
             Object response = tracks.invoke(repository, remote, strategy);
 
             return Rx.mapObservable(response, value -> {
                 try {
-                    // Waiting here froze the app: this can run on the main thread, and every missing file
-                    // track waited up to 5 s in turn. Now: cached items, a short total budget off the main
-                    // thread only, and anything still missing is loaded in the background for the next update.
-                    boolean mainThread = Looper.myLooper() == Looper.getMainLooper();
-                    long deadline = System.currentTimeMillis() + LOCAL_TRACK_BUDGET_MS;
                     return merge(loader, value, requested, urn -> {
                         Object cached = LocalTrackLoader.cached(urn);
-                        if (cached != null) return cached;
-                        long left = deadline - System.currentTimeMillis();
-                        if (mainThread || left <= 0) {
-                            LocalTrackLoader.queue(repository, track, urn, strategy);
-                            return null;
-                        }
-                        Object item = LocalTrackLoader.loadWithin(repository, track, urn, strategy, left);
-                        // Not ready within the budget, or another file is being read: it continues in the background.
-                        if (item == null) LocalTrackLoader.queue(repository, track, urn, strategy);
-                        return item;
+                        if (cached == null) LocalTrackLoader.queue(repository, track, urn, strategy);
+                        return cached;
                     });
                 } catch (Exception ex) {
                     Logger.printException(() -> "Could not merge local file tracks", ex);
@@ -90,12 +90,14 @@ final class LocalFileTracks {
         else if (partial.isInstance(response)) found = (List<?>) partial.getMethod("getFound").invoke(response);
         else return response;
 
-        Map<Object, Object> byUrn = new HashMap<>();
-        for (Object item : found) byUrn.put(app.revanced.extension.soundcloud.shared.Getters.get(item, "getTrackUrn"), item);
+        Map<String, Object> byUrn = new HashMap<>();
+        for (Object item : found) {
+            byUrn.put(String.valueOf(app.revanced.extension.soundcloud.shared.Getters.get(item, "getTrackUrn")), item);
+        }
 
         List<Object> merged = new ArrayList<>();
         for (Object urn : requested) {
-            Object item = byUrn.get(urn);
+            Object item = byUrn.get(String.valueOf(urn));
             if (item == null && Urns.isLocalFile(urn)) item = loadLocal.apply(urn);
             if (item != null) merged.add(item);
         }

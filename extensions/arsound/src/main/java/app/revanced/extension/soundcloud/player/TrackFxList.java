@@ -2,21 +2,17 @@ package app.revanced.extension.soundcloud.player;
 
 import org.json.JSONArray;
 
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * The tracks that keep a reverb or a bass boost of their own, as they are kept: track urn to the strength of each
  * ({@link VersionStrength#OFF} is a choice: "this one without reverb"; no strength at all is "as for every track"), the
- * one set longest ago first. At most {@link #MAX_TRACKS}; one more pushes the oldest out. Stored as one text, a JSON
+ * one set longest ago first. Stored as one text, a JSON
  * array of triples [urn, reverb, bass] with an empty text for "as for every track", so the order is kept. No Android
  * here, so tests can run it. The same as the rows "urn=reverb,bass" of Arsound Desktop.
  */
 final class TrackFxList {
-    /** As the list of the speeds: far more than anyone sets by hand. */
-    static final int MAX_TRACKS = 500;
-
     /** What one track keeps; a null strength follows the common choice. */
     static final class Own {
         static final Own NONE = new Own(null, null);
@@ -61,7 +57,6 @@ final class TrackFxList {
         } catch (Exception ex) {
             list.rows.clear();
         }
-        list.trim();
         return list;
     }
 
@@ -83,19 +78,10 @@ final class TrackFxList {
         rows.remove(urn);
         Own own = new Own(reverb, bass);
         if (!own.isEmpty()) rows.put(urn, own);
-        trim();
     }
 
     int size() {
         return rows.size();
-    }
-
-    private void trim() {
-        Iterator<Map.Entry<String, Own>> oldest = rows.entrySet().iterator();
-        while (rows.size() > MAX_TRACKS && oldest.hasNext()) {
-            oldest.next();
-            oldest.remove();
-        }
     }
 
     /** The text to store. */

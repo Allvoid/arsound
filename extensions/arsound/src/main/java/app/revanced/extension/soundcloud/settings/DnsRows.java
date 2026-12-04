@@ -107,9 +107,11 @@ final class DnsRows {
                 text("Свой DNS", "Custom DNS"),
                 text("Приложение узнаёт адреса серверов через выбранный DNS, а не через DNS провайдера. "
                                 + "Помогает, если провайдер режет или подменяет SoundCloud. Если сервер не отвечает, "
-                                + "используется обычный DNS.",
+                                + "используется обычный DNS. Если SoundCloud и так работает, лучше не включать: через "
+                                + "публичный DNS-прокси чаще срабатывает проверка на бота.",
                         "The app resolves server addresses through the chosen DNS instead of the provider DNS. "
-                                + "If the server does not answer, the normal DNS is used."),
+                                + "If the server does not answer, the normal DNS is used. If SoundCloud already works "
+                                + "without it, leave it off: a shared DNS proxy can trigger frequent bot checks."),
                 BoolSettings.CUSTOM_DNS,
                 options,
                 (button, checked) -> CustomDns.clearCache()

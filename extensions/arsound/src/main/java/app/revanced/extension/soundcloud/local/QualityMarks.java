@@ -64,6 +64,7 @@ public final class QualityMarks {
         if (line == null || trackItem == null) return line;
         try {
             Object urn = Urns.of(trackItem);
+            if (urn != null) ComposeMultiSelect.rememberTrack(line, urn);
             File file = LikeObjects.fileOf(urn);
             if (file == null) {
                 String lyrics = lyricsMark(trackItem, urn);

@@ -81,17 +81,9 @@ public final class AccountSwitch {
         final SavedAccount saved;
         /** True when there was something to keep and it did not reach the disk: a switch must not remove the account. */
         final boolean failed;
-        /** True when it did not fit: ten other accounts are kept, and none is dropped for it. */
-        final boolean full;
-
         Kept(SavedAccount saved, boolean failed) {
-            this(saved, failed, false);
-        }
-
-        Kept(SavedAccount saved, boolean failed, boolean full) {
             this.saved = saved;
             this.failed = failed;
-            this.full = full;
         }
     }
 
@@ -154,10 +146,6 @@ public final class AccountSwitch {
             // Nothing to write when the copy at the top is the same: this runs on every return to the app.
             java.util.List<SavedAccount> kept = AccountVault.list(context);
             if (!kept.isEmpty() && kept.get(0).sameSession(saved)) return new Kept(kept.get(0), false);
-            if (AccountVault.isFullFor(context, saved.name)) {
-                Logger.printInfo(() -> "Accounts: ten accounts are kept, the signed-in one is not added");
-                return new Kept(null, true, true);
-            }
             if (!AccountVault.save(context, saved)) {
                 Logger.printInfo(() -> "Accounts: the copy of the signed-in account was not written");
                 return new Kept(null, true);
@@ -335,10 +323,8 @@ public final class AccountSwitch {
             }
             if (kept.failed || !AccountVault.setPending(context, what)) {
                 Logger.printInfo(() -> "Accounts: the switch is stopped, the account could not be kept");
-                final boolean full = kept.full;
                 MAIN.post(() -> {
-                    if (full) listFull(activity);
-                    else couldNotKeep(activity);
+                    couldNotKeep(activity);
                 });
                 return;
             }
@@ -651,34 +637,16 @@ public final class AccountSwitch {
                 .show();
     }
 
-    /** The account the full-list message was shown for last: not repeated at every return to the app. */
-    private static volatile String toldFullFor;
+    /** Keeps the current session on return to the app and reports a failed write once per account. */
+    private static volatile String reportedSaveErrorFor;
 
-    /**
-     * On a return to the app: keeps a copy of the signed-in account; when the list is full and the account is not in it (a
-     * fresh sign-in of another), says so once, so the user does not learn it at the next switch.
-     */
     static void snapshotAndTell(Activity activity) {
         Kept kept = keepCurrent(activity);
-        if (!kept.full) return;
+        if (!kept.failed) return;
         String name = currentName(activity);
-        if (name == null || name.equals(toldFullFor)) return;
-        toldFullFor = name;
-        MAIN.post(() -> listFull(activity));
-    }
-
-    /** Ten accounts are kept and the one signed in is not among them: nothing is dropped, the user removes one. */
-    static void listFull(Activity activity) {
-        hideProgress();
-        if (!screenAlive(activity)) return;
-        new ArsoundDialog(activity)
-                .setTitle(Lang.text("Список аккаунтов полон", "The list of accounts is full"))
-                .setMessage(Lang.text("Сохранено " + AccountVault.MAX_ACCOUNTS + " аккаунтов. Уберите один из сохранённых "
-                                + "аккаунтов (долгое нажатие на строке в списке) и повторите: ничего не удаляется само.",
-                        "Remove one of your saved accounts first (a long press on its row in the list), then try again: "
-                                + AccountVault.MAX_ACCOUNTS + " are kept, and nothing is deleted by itself."))
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+        if (name == null || name.equals(reportedSaveErrorFor)) return;
+        reportedSaveErrorFor = name;
+        MAIN.post(() -> couldNotKeep(activity));
     }
 
     private static void failed(Activity activity) {

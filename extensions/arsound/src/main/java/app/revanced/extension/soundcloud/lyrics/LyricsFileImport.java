@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.shared.Utils;
 
 /**
  * The way from the lyrics page to a Lyricsfile on the phone: opens the system file picker
@@ -21,6 +22,8 @@ final class LyricsFileImport {
 
         /** The file was not taken; the reason is said in the page's words. */
         void refused(LyricsFile.Failure reason);
+
+        void confirmDifferentRecording(LyricsFile.Result preview, Runnable save);
 
         /** The user closed the picker without picking a file: nothing to say. */
         void cancelled();
@@ -74,6 +77,21 @@ final class LyricsFileImport {
     static void delivered(String urn, Lyrics lyrics) {
         Done done = doneFor(urn);
         if (done != null) done.imported(lyrics);
+    }
+
+    static void confirmDifferentRecording(TrackInfo track, LyricsFile.Result preview) {
+        Done done = doneFor(track.urn);
+        if (done == null || track == null) return;
+        done.confirmDifferentRecording(preview, () -> {
+            Utils.runOnBackgroundThread(() -> {
+                Lyrics previewLyrics = new Lyrics(preview.lines, preview.times, Lyrics.Source.PASTED);
+                LyricsFile.Failure failure = LyricsImportActivity.save(track, preview, previewLyrics);
+                Utils.runOnMainThread(() -> {
+                    if (failure == null) done.imported(previewLyrics);
+                    else done.refused(failure);
+                });
+            });
+        });
     }
 
     /** The file was not taken. Called by the activity on the main thread. */

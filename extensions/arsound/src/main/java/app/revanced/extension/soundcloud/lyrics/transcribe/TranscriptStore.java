@@ -8,8 +8,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
-import java.util.Comparator;
 
 import app.revanced.extension.soundcloud.shared.AtomicFiles;
 
@@ -17,18 +15,14 @@ import app.revanced.extension.soundcloud.shared.AtomicFiles;
  * The recognised texts on the phone, one file per track and model, in the app's own files folder (not the cache: the
  * system may empty a cache when space runs short, and recognising a song costs minutes of work).
  * <p>
- * A file holds a finished transcript, or a partial one that the next try continues. The oldest are removed when
- * there are more than {@value #MAX_FILES} or they take more than 12 MB. No Android classes, so it is tested on the JVM.
+ * A file holds a finished transcript, or a partial one that the next try continues.
  * Used by {@link TranscriptionManager} and {@link TranscriptionJob}.
  */
 final class TranscriptStore {
-    private static final int MAX_FILES = 2000;
-    private static final long MAX_BYTES = 12L * 1024 * 1024;
     /** A name longer than this is replaced by a hash: the urn of an imported file carries its whole path. */
     private static final int MAX_NAME = 80;
 
     private final File directory;
-    private int writesSincePrune;
 
     TranscriptStore(File directory) {
         this.directory = directory;
@@ -92,10 +86,6 @@ final class TranscriptStore {
         AtomicFiles.write(new File(directory, target.getName() + ".tmp"), target,
                 TranscriptCodec.encode(transcript).getBytes(StandardCharsets.UTF_8));
         if (transcript.isDone()) app.revanced.extension.soundcloud.lyrics.LyricsSearch.onSaved(transcript.urn, transcript.lines);
-        if (++writesSincePrune >= 25) {
-            writesSincePrune = 0;
-            prune();
-        }
     }
 
     synchronized void delete(String urn, String modelId) {
@@ -135,33 +125,6 @@ final class TranscriptStore {
         File[] files = directory.listFiles();
         if (files == null) return;
         for (File file : files) {
-            //noinspection ResultOfMethodCallIgnored
-            file.delete();
-        }
-    }
-
-    private void prune() {
-        File[] files = directory.listFiles();
-        if (files == null) return;
-        long total = 0;
-        for (File file : files) total += file.length();
-        if (files.length <= MAX_FILES && total <= MAX_BYTES) return;
-        // The time of each file is read once, not twice per comparison of the sort.
-        long[] times = new long[files.length];
-        Integer[] order = new Integer[files.length];
-        for (int i = 0; i < files.length; i++) {
-            times[i] = files[i].lastModified();
-            order[i] = i;
-        }
-        Arrays.sort(order, (a, b) -> Long.compare(times[a], times[b]));
-        File[] sorted = new File[files.length];
-        for (int i = 0; i < order.length; i++) sorted[i] = files[order[i]];
-        files = sorted;
-        int count = files.length;
-        for (File file : files) {
-            if (count <= MAX_FILES * 9 / 10 && total <= MAX_BYTES * 9 / 10) break;
-            total -= file.length();
-            count--;
             //noinspection ResultOfMethodCallIgnored
             file.delete();
         }

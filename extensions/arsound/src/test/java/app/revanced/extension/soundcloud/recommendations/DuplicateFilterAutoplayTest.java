@@ -25,22 +25,32 @@ public final class DuplicateFilterAutoplayTest {
     }
 
     @Test
-    public void recyclesWhenEveryReturnedTrackWasAlreadyPlayed() {
-        List<String> incoming = Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2", "soundcloud:tracks:3");
-        List<String> staying = Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2", "soundcloud:tracks:3");
+    public void rejectsTwoTrackLoopWhenBothWereAlreadyPlayed() {
+        List<String> incoming = Arrays.asList("soundcloud:sounds:1", "soundcloud:tracks:1", "soundcloud:tracks:2");
+        List<String> staying = Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2");
 
         List<Object> result = DuplicateFilter.filterAutoplayTracks(
-                incoming, "soundcloud:tracks:0", staying, "soundcloud:tracks:3",
+                incoming, "soundcloud:tracks:0", staying, "soundcloud:tracks:2",
                 false, false, urn -> false, urn -> null, urn -> urn, track -> null);
 
-        // Excludes currently playing track (3) so it does not repeat back-to-back, recycles 1 and 2.
-        assertEquals(Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2"), result);
+        assertEquals(Collections.emptyList(), result);
     }
 
     @Test
-    public void recycledTracksStillExcludeDislikedAndBatchDuplicates() {
+    public void keepsFirstEntryPerUrnWithDuplicateSettingOff() {
+        List<String> incoming = Arrays.asList("soundcloud:tracks:1", "soundcloud:sounds:1", "soundcloud:tracks:1",
+                "soundcloud:tracks:2", "soundcloud:tracks:3", "soundcloud:tracks:4");
+
+        List<Object> result = DuplicateFilter.filterAutoplayTracks(
+                incoming, "soundcloud:tracks:2", Collections.emptyList(), "soundcloud:tracks:3",
+                false, false, urn -> false, urn -> null, urn -> urn, track -> null);
+
+        assertEquals(Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:4"), result);
+    }
+
+    @Test
+    public void excludesDislikedTracksAndReuploads() {
         List<String> incoming = Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2", "soundcloud:tracks:3", "soundcloud:tracks:4");
-        List<String> staying = Arrays.asList("soundcloud:tracks:1", "soundcloud:tracks:2", "soundcloud:tracks:3", "soundcloud:tracks:4");
         Map<String, SongRef> songs = new HashMap<>();
         songs.put("soundcloud:tracks:1", new SongRef("Track A", 180_000L));
         songs.put("soundcloud:tracks:2", new SongRef("Track A", 180_000L)); // duplicate of 1
@@ -48,7 +58,7 @@ public final class DuplicateFilterAutoplayTest {
         songs.put("soundcloud:tracks:4", new SongRef("Track C", 150_000L)); // playing
 
         List<Object> result = DuplicateFilter.filterAutoplayTracks(
-                incoming, "soundcloud:tracks:0", staying, "soundcloud:tracks:4",
+                incoming, "soundcloud:tracks:0", Collections.emptyList(), "soundcloud:tracks:4",
                 true, false, "soundcloud:tracks:3"::equals, songs::get, urn -> urn,
                 track -> {
                     SongRef ref = songs.get(String.valueOf(track));

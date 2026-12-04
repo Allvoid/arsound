@@ -108,4 +108,25 @@ public class DnsMessageTest {
         DnsMessage.parseResponse(answer(record(DnsMessage.TYPE_A, 90, (byte) 2, (byte) 2, (byte) 2, (byte) 2)), ttl);
         assertEquals(90, ttl.seconds());
     }
+
+    @Test
+    public void malformedTruncatedRecordsAndBadPointersNeverThrow() throws Exception {
+        byte[] valid = answer(record(DnsMessage.TYPE_A, 120, (byte) 1, (byte) 2, (byte) 3, (byte) 4));
+        for (int len = 12; len <= valid.length; len++) {
+            byte[] cut = java.util.Arrays.copyOf(valid, len);
+            List<InetAddress> parsed = DnsMessage.parseResponse(cut, new DnsMessage.Ttl());
+            if (len < valid.length) assertTrue(parsed.isEmpty());
+            else assertEquals(1, parsed.size());
+        }
+        // Oversized rdlength claiming more bytes than remain in the packet.
+        byte[] inflated = valid.clone();
+        inflated[inflated.length - 5] = 99;
+        assertTrue(DnsMessage.parseResponse(inflated, new DnsMessage.Ttl()).isEmpty());
+        // Single-byte truncated compression pointer right at end of buffer.
+        byte[] badPtr = new byte[14];
+        badPtr[5] = 1; // 1 question
+        badPtr[12] = (byte) 0xC0;
+        badPtr[13] = 0x0C; // question name ends, zero room for qtype/qclass
+        assertTrue(DnsMessage.parseResponse(badPtr, new DnsMessage.Ttl()).isEmpty());
+    }
 }

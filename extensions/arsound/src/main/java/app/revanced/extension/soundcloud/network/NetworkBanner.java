@@ -55,6 +55,7 @@ public final class NetworkBanner {
 
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static WeakReference<Activity> activity = new WeakReference<>(null);
+    private static int activityToken;
     private static State shown = State.ONLINE;
     private static boolean callbackRegistered;
     private static boolean checking;
@@ -71,6 +72,7 @@ public final class NetworkBanner {
             shown = State.ONLINE;
             return;
         }
+        if (activity.get() != resumed) activityToken++;
         activity = new WeakReference<>(resumed);
         registerCallback(resumed);
         handler.removeCallbacks(PERIODIC);
@@ -157,8 +159,11 @@ public final class NetworkBanner {
                 Holder holder = find(current);
                 if (holder == null || holder.root.getVisibility() != View.VISIBLE) return;
                 if (previous != State.ONLINE || answer) {
+                    int token = activityToken;
                     holder.setState(false, ArsoundTheme.palette(current, "special"));
-                    holder.say(text("Подключено", "Connected"), CONNECTED_MS, () -> holder.hide());
+                    holder.say(text("Подключено", "Connected"), CONNECTED_MS, () -> {
+                        if (activityToken == token && !current.isFinishing()) holder.hide();
+                    });
                 } else {
                     holder.hide();
                 }
@@ -295,7 +300,8 @@ public final class NetworkBanner {
         void hide() {
             if (pill.getVisibility() != View.VISIBLE) return;
             pill.setTag(Boolean.TRUE);
-            foldNow();
+            cancelPending();
+            animateLabel(0);
             pill.animate().cancel();
             pill.animate().alpha(0f).scaleX(.6f).scaleY(.6f).setDuration(200)
                     .setInterpolator(new DecelerateInterpolator()).withEndAction(() -> {
@@ -307,18 +313,34 @@ public final class NetworkBanner {
         void say(String message, long visibleMs, Runnable after) {
             show();
             label.setText(message);
-            if (fold != null) handler.removeCallbacks(fold);
+            cancelPending();
             int screen = context.getResources().getDisplayMetrics().widthPixels;
             label.measure(View.MeasureSpec.makeMeasureSpec(screen - dp(120), View.MeasureSpec.AT_MOST),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             animateLabel(label.getMeasuredWidth());
             if (visibleMs > 0) {
+                pendingAfter = after;
                 fold = () -> {
+                    Runnable next = pendingAfter;
+                    pendingAfter = null;
                     foldNow();
-                    if (after != null) handler.postDelayed(after, 250);
+                    if (next != null) {
+                        afterTask = next;
+                        handler.postDelayed(next, 250);
+                    }
                 };
                 handler.postDelayed(fold, visibleMs);
             }
+        }
+
+        private Runnable pendingAfter;
+        private Runnable afterTask;
+
+        private void cancelPending() {
+            if (fold != null) handler.removeCallbacks(fold);
+            if (afterTask != null) handler.removeCallbacks(afterTask);
+            pendingAfter = null;
+            afterTask = null;
         }
 
         private void foldNow() {

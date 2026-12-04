@@ -1,15 +1,22 @@
 package app.arsound.patches.soundcloud.misc.settings
 
+import app.revanced.patcher.definingClass
+import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.name
+import app.revanced.patcher.returnType
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.fieldReference
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.extensions.replaceInstruction
+import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
 import app.arsound.patches.soundcloud.misc.applicationOnCreateMethod
 import app.arsound.patches.soundcloud.misc.extension.sharedExtensionPatch
+import app.arsound.patches.soundcloud.misc.hooks.GuardExit
+import app.arsound.patches.soundcloud.misc.hooks.insertGuard
 import app.arsound.patches.soundcloud.misc.manifest.addApplicationComponent
 import app.arsound.util.ResourceGroup
 import app.arsound.util.copyResources
@@ -25,6 +32,13 @@ private const val SETTINGS_ENTRY_CLASS_DESCRIPTOR =
 
 private const val LANGUAGE_CHOICE_CLASS_DESCRIPTOR =
     "Lapp/revanced/extension/soundcloud/settings/LanguageChoice;"
+
+/** SoundCloud opens a subscription offer from Downloads for accounts without offline settings. */
+private val BytecodePatchContext.offlineSettingsOfferMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/listeners/navigation/DefaultSettingsFragmentNavigator;")
+    returnType("V")
+    name("E")
+}
 
 private val settingsActivityPatch = resourcePatch {
     apply {
@@ -99,6 +113,19 @@ val settingsPatch = bytecodePatch {
             replaceInstruction(
                 start,
                 "invoke-static { v$fragment }, $LANGUAGE_CHOICE_CLASS_DESCRIPTOR->openFromSoundCloud(Ljava/lang/Object;)V",
+            )
+        }
+
+        // A hidden subscription offer otherwise leaves Downloads as a dead row for free accounts.
+        offlineSettingsOfferMethod.apply {
+            indexOfFirstInstructionOrThrow {
+                opcode == Opcode.SGET_OBJECT && fieldReference?.let {
+                    it.definingClass == "Lcom/soundcloud/android/foundation/upsell/UpsellContext;" && it.name == "OFFLINE_SETTINGS"
+                } == true
+            }
+            insertGuard(
+                "invoke-static {}, $SETTINGS_ENTRY_CLASS_DESCRIPTOR->openStorageIfOffersHidden()Z",
+                GuardExit.ReturnVoid,
             )
         }
 

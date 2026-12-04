@@ -178,6 +178,7 @@ public final class LocalMusic {
             for (File file : files) paths.add(file.getPath());
             if (!prefs.edit().putStringSet(LINK_PATHS, paths).commit()) return Collections.emptyList();
         }
+        for (File file : files) app.revanced.extension.soundcloud.download.UnplayedDownloads.onLinked(file);
         if (!files.isEmpty()) onFileAdded();
         return files;
     }
@@ -277,21 +278,23 @@ public final class LocalMusic {
      * @return The imported files.
      */
     public static List<File> importFileList(Context context, List<Uri> uris) {
+        return importFileList(context, uris, name -> {});
+    }
+
+    static List<File> importFileList(Context context, List<Uri> uris, java.util.function.Consumer<String> failed) {
         ContentResolver resolver = context.getContentResolver();
         List<File> imported = new ArrayList<>();
         for (Uri uri : uris) {
             String name = displayName(resolver, uri);
             try (InputStream input = resolver.openInputStream(uri)) {
-                if (input == null) {
-                    Logger.printInfo(() -> "Could not open " + uri);
-                    continue;
-                }
+                if (input == null) throw new java.io.IOException("No stream for " + uri);
                 imported.add(importThroughPart(context, name, output -> {
                     FileIo.copy(input, output);
                     output.getFD().sync();
                 }));
             } catch (Exception ex) {
                 Logger.printException(() -> "Could not import " + uri, ex);
+                failed.accept(name);
             }
         }
         return imported;

@@ -1,5 +1,6 @@
 package app.revanced.extension.soundcloud.network;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
@@ -24,7 +25,12 @@ final class ReflectiveProxy {
                 if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
                 return name;
             }
-            return handler.invoke(method, args);
+            try {
+                return handler.invoke(method, args);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                throw cause != null ? cause : e;
+            }
         });
     }
 

@@ -94,6 +94,7 @@ public final class NativeOffline {
         Utils.runOnBackgroundThread(() -> {
             Object operations = offlineOperations.get();
             if (operations == null) {
+                app.revanced.extension.soundcloud.download.ProgressPill.onNativeQueuedReady(trackIds, false);
                 DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
                         "Не удалось начать скачивание", "Could not start the download"));
                 Logger.printInfo(() -> "No offline operations captured yet");
@@ -101,6 +102,7 @@ public final class NativeOffline {
             }
             watchNetwork(context);
             int queued = 0;
+            lastRequestAt = System.currentTimeMillis();
             for (String trackId : trackIds) {
                 // The track may already be in SoundCloud's offline library. A request of this run that is not there
                 // any more (it failed, or the copy was removed in SoundCloud) is made again, not skipped until a restart.
@@ -121,13 +123,18 @@ public final class NativeOffline {
                     }
                     queued++;
                     justRequested.put(trackId, android.os.SystemClock.elapsedRealtime());
+                    requestedThisRun.add(trackId);
                     watch(context, trackId);
                     Logger.printInfo(() -> "DRM track " + trackId + " requested for the native offline download");
                 } catch (Throwable ex) {
                     Logger.printException(() -> "Could not request " + trackId + " for the native offline download", ex);
                 }
             }
-            if (queued == 0) return;
+            if (queued == 0) {
+                app.revanced.extension.soundcloud.download.ProgressPill.onNativeQueuedReady(trackIds, true);
+                return;
+            }
+            app.revanced.extension.soundcloud.download.ProgressPill.onNativeQueuedReady(trackIds, true);
             lastRequestAt = System.currentTimeMillis();
             waitCheckedAt = 0;
             DownloadProgress.onNativeChanged();
@@ -157,7 +164,7 @@ public final class NativeOffline {
      */
     private static final long FAIL_AFTER_MS = 2 * 60_000;
     private static final long CHECK_EVERY_MS = 30_000;
-    private static volatile boolean checking;
+    private static final AtomicBoolean checking = new AtomicBoolean();
     /**
      * The last time SoundCloud's downloader was seen at work (a track of its library downloading). A request waits in
      * its queue while other tracks download; it has failed only when the downloader stood still that long.
@@ -170,6 +177,8 @@ public final class NativeOffline {
     private static volatile long unmeteredSince;
     /** Tracks the user was told wait for Wi-Fi, so it is said once. */
     private static final Set<String> toldWifi = Collections.synchronizedSet(new HashSet<>());
+    /** Tracks requested in this process run: carried-over requests from earlier runs must not pop up Wi-Fi toasts. */
+    private static final Set<String> requestedThisRun = Collections.synchronizedSet(new HashSet<>());
 
     private static android.content.SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
@@ -196,13 +205,12 @@ public final class NativeOffline {
     }
 
     private static void scheduleCheck(Context context) {
-        if (checking) return;
-        checking = true;
+        if (!checking.compareAndSet(false, true)) return;
         Utils.runOnMainThreadDelayed(() -> Utils.runOnBackgroundThread(() -> check(context)), CHECK_EVERY_MS);
     }
 
     private static void check(Context context) {
-        checking = false;
+        checking.set(false);
         if (offlineOperations.get() == null) {
             // SoundCloud's offline part is not made yet this run: asked again later.
             scheduleCheck(context);
@@ -213,8 +221,11 @@ public final class NativeOffline {
         long now = System.currentTimeMillis();
         if (metered) unmeteredSince = 0;
         else if (unmeteredSince == 0) unmeteredSince = now;
-        if (isDownloaderBusy()) busyAt = now;
+        boolean downloaderBusy = isDownloaderBusy();
+        if (downloaderBusy) busyAt = now;
         List<String> failed = new ArrayList<>();
+        List<String> meteredRequested = new ArrayList<>();
+        boolean sawUnavailable = false;
         for (Map.Entry<String, ?> entry : watched.entrySet()) {
             String trackId = entry.getKey();
             long requestedAt = entry.getValue() instanceof Long ? (Long) entry.getValue() : 0;
@@ -223,18 +234,12 @@ public final class NativeOffline {
             if (!"REQUESTED".equals(state)) {
                 // Downloaded, or gone from the library (removed in SoundCloud): nothing more to follow.
                 forget(context, trackId);
-                if ("UNAVAILABLE".equals(state)) {
-                    DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
-                            "SoundCloud не даёт сохранить этот трек офлайн", "SoundCloud does not let this track be saved offline"));
-                }
+                if ("UNAVAILABLE".equals(state)) sawUnavailable = true;
                 continue;
             }
             if (metered) {
-                // SoundCloud downloads only over Wi-Fi unless told otherwise in its settings: the request waits for it.
-                if (toldWifi.add(trackId)) {
-                    DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
-                            "Защищённый трек SoundCloud скачает по Wi-Fi", "SoundCloud downloads the protected track over Wi-Fi"));
-                }
+                // SoundCloud downloads only over Wi-Fi unless told otherwise in its settings: the request may wait for it.
+                meteredRequested.add(trackId);
                 continue;
             }
             if (now - Math.max(Math.max(requestedAt, busyAt), unmeteredSince) < FAIL_AFTER_MS) continue;
@@ -242,12 +247,30 @@ public final class NativeOffline {
                     + (System.currentTimeMillis() - requestedAt) / 1000 + " s on Wi-Fi: it failed, the request is taken back");
             failed.add(trackId);
         }
+        boolean inForeground = app.revanced.extension.soundcloud.update.UpdateChecker.resumedActivity() != null;
+        if (sawUnavailable && inForeground) {
+            DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
+                    "SoundCloud не даёт сохранить этот трек офлайн", "SoundCloud does not let this track be saved offline"));
+        }
+        boolean waitsForWifi = WifiWait.waits(metered, downloaderBusy, now, busyAt, lastRequestAt);
+        List<String> toTell = WifiWait.tracksToNotify(meteredRequested, requestedThisRun, toldWifi, waitsForWifi, inForeground);
+        if (!toTell.isEmpty()) {
+            toldWifi.addAll(toTell);
+            String message = toTell.size() == 1
+                    ? DownloadTrackPatch.text("Защищённый трек SoundCloud скачает по Wi-Fi",
+                    "SoundCloud downloads the protected track over Wi-Fi")
+                    : DownloadTrackPatch.text("Защищённые треки SoundCloud скачает по Wi-Fi",
+                    "SoundCloud downloads the protected tracks over Wi-Fi");
+            DownloadTrackPatch.showToast(context, message);
+        }
         if (!failed.isEmpty()) {
             // One batch, one restart of SoundCloud's worker and one message, however many tracks of a playlist failed.
             cancelAll(context, failed);
-            DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
-                    "Не удалось сохранить защищённый трек: SoundCloud отдаёт такие треки для офлайна только с подпиской Go+",
-                    "Could not save the protected track: SoundCloud gives such tracks for offline only with Go+"));
+            if (inForeground) {
+                DownloadTrackPatch.showToast(context, DownloadTrackPatch.text(
+                        "Не удалось сохранить защищённый трек: SoundCloud отдаёт такие треки для офлайна только с подпиской Go+",
+                        "Could not save the protected track: SoundCloud gives such tracks for offline only with Go+"));
+            }
         }
         if (!preferences(context).getAll().isEmpty()) scheduleCheck(context);
     }
@@ -279,6 +302,7 @@ public final class NativeOffline {
         for (String trackId : trackIds) {
             editor.remove(trackId);
             toldWifi.remove(trackId);
+            requestedThisRun.remove(trackId);
         }
         editor.apply();
     }
@@ -286,7 +310,7 @@ public final class NativeOffline {
     private static boolean isMetered(Context context) {
         try {
             ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            return manager != null && manager.isActiveNetworkMetered();
+            return manager != null && manager.getActiveNetwork() != null && manager.isActiveNetworkMetered();
         } catch (Exception ex) {
             return false;
         }

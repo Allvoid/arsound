@@ -3,13 +3,12 @@ package app.revanced.extension.soundcloud.local;
 import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 import android.app.Activity;
+import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.UriPermission;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.DocumentsContract;
 import android.widget.Toast;
 
 import java.io.File;
@@ -18,8 +17,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
@@ -44,13 +41,6 @@ public final class ImportActivity extends LocalActivity {
     private static final int REQUEST_EXPORT = 4;
     /** A picked picture bigger than this is refused: it is read into memory before it is made smaller. */
     private static final int MAX_PICTURE_BYTES = 32 * 1024 * 1024;
-    /**
-     * Most picked files whose access is kept for the copy. The system keeps few such grants per app (128
-     * before Android 11) and drops the oldest first, which would be the watched folder.
-     */
-    private static final int MAX_KEPT_ACCESS = 100;
-    /** Files whose kept access an import in progress still needs. */
-    private static final Set<Uri> COPYING = ConcurrentHashMap.newKeySet();
 
     /** Asks where to save a playlist as M3U8 ({@link PlaylistExport}); the file name is suggested. */
     static void exportPlaylist(Context context, String playlistUrn, String fileName) {
@@ -221,6 +211,10 @@ public final class ImportActivity extends LocalActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PICK && resultCode == RESULT_OK && data != null) {
+            onFilesPicked(data);
+            return;
+        }
         finish();
         if (requestCode == REQUEST_EXPORT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -230,8 +224,6 @@ public final class ImportActivity extends LocalActivity {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) onFolderPicked(data.getData());
         } else if (requestCode == REQUEST_COVER) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) onCoverPicked(data.getData());
-        } else if (requestCode == REQUEST_PICK) {
-            if (resultCode == RESULT_OK && data != null) onFilesPicked(data);
         }
     }
 
@@ -251,84 +243,49 @@ public final class ImportActivity extends LocalActivity {
         } else if (data.getData() != null) {
             uris.add(data.getData());
         }
-        if (uris.isEmpty()) return;
+        if (uris.isEmpty()) {
+            finish();
+            return;
+        }
 
         Context context = getApplicationContext();
         String playlistUrn = getIntent().getStringExtra(EXTRA_PLAYLIST_URN);
-        List<Uri> kept = keepAccess(uris);
         Toast.makeText(context, text("Импортирую…", "Importing…"), Toast.LENGTH_SHORT).show();
         Utils.runOnBackgroundThread(() -> {
-            List<File> files;
+            List<String> failed = new ArrayList<>();
             try {
-                files = LocalMusic.importFileList(context, uris);
-            } finally {
-                releaseAccess(context, kept);
-            }
-            // The saved playlist already shows every imported file.
-            boolean addToPlaylist = playlistUrn != null && !SavedPlaylist.isSavedPlaylist(playlistUrn);
-            if (addToPlaylist) {
-                // One read and one write for the whole batch: one add per file read and wrote the playlist each time.
-                List<String> entries = new java.util.ArrayList<>(files.size());
-                for (File file : files) entries.add(LocalAdditions.fileEntry(file));
-                LocalAdditions.addAll(playlistUrn, entries);
-            }
-            String saved = SavedPlaylist.getUrn();
-            Utils.runOnMainThread(() -> {
-                if (addToPlaylist) LocalAdditions.notifyPlaylistChanged(playlistUrn);
-                if (saved != null) LocalAdditions.notifyPlaylistChanged(saved);
-                // Files that could not be copied are told, not silently left out.
-                String count = files.size() < uris.size() ? files.size() + text(" из ", " of ") + uris.size() : String.valueOf(files.size());
-                Toast.makeText(context, text("Импортировано: ", "Imported: ") + count, Toast.LENGTH_SHORT).show();
-            });
-        });
-    }
-
-    /**
-     * The system lets this screen read the picked files only while it is open. It is closed at once and
-     * the copy goes on in the background, so the later files could not be read. A persistable grant
-     * outlives the screen; it is given back when the copy is over.
-     *
-     * @return The files whose access is kept: at most {@link #MAX_KEPT_ACCESS} of the first ones.
-     */
-    private List<Uri> keepAccess(List<Uri> uris) {
-        // Access kept by an import that the system cut short (the app was closed during the copy) is given back
-        // now; only the watched folder, a folder grant, keeps its access for good.
-        try {
-            for (UriPermission permission : getContentResolver().getPersistedUriPermissions()) {
-                Uri uri = permission.getUri();
-                if (permission.isReadPermission() && !DocumentsContract.isTreeUri(uri)
-                        && !COPYING.contains(uri)) {
-                    getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                List<File> files = LocalMusic.importFileList(context, uris, failed::add);
+                boolean addToPlaylist = playlistUrn != null && !SavedPlaylist.isSavedPlaylist(playlistUrn);
+                if (addToPlaylist) {
+                    List<String> entries = new ArrayList<>(files.size());
+                    for (File file : files) entries.add(LocalAdditions.fileEntry(file));
+                    LocalAdditions.addAll(playlistUrn, entries);
                 }
+                String saved = SavedPlaylist.getUrn();
+                Utils.runOnMainThread(() -> {
+                    if (addToPlaylist) LocalAdditions.notifyPlaylistChanged(playlistUrn);
+                    if (saved != null) LocalAdditions.notifyPlaylistChanged(saved);
+                    String summary = text("Импортировано: ", "Imported: ") + files.size()
+                            + text(" из ", " of ") + uris.size();
+                    if (failed.isEmpty() || isFinishing() || isDestroyed()) {
+                        Toast.makeText(context, summary, Toast.LENGTH_LONG).show();
+                        finish();
+                    } else {
+                        new ArsoundDialog(this).setTitle(summary)
+                                .setMessage(text("Не удалось прочитать или сохранить:\n", "Could not read or save:\n")
+                                        + String.join("\n", failed))
+                                .setPositiveButton(text("Закрыть", "Close"), null)
+                                .setOnDismissListener(dialog -> finish()).show();
+                    }
+                });
+            } catch (RuntimeException ex) {
+                Logger.printException(() -> "Could not complete local import", ex);
+                Utils.runOnMainThread(() -> {
+                    Toast.makeText(context, text("Не удалось завершить импорт. Проверьте раздел «Импортированные».",
+                            "Import did not finish. Check the Imported section."), Toast.LENGTH_LONG).show();
+                    finish();
+                });
             }
-        } catch (Exception ex) {
-            Logger.printInfo(() -> "Could not give back old file access: " + ex);
-        }
-        List<Uri> kept = new ArrayList<>();
-        int failed = 0;
-        for (Uri uri : uris.subList(0, Math.min(uris.size(), MAX_KEPT_ACCESS))) {
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                kept.add(uri);
-                COPYING.add(uri);
-            } catch (Exception ex) {
-                // Not every provider gives access that outlives the screen.
-                failed++;
-            }
-        }
-        int count = failed;
-        if (count > 0) Logger.printInfo(() -> "Access to " + count + " picked files cannot be kept");
-        return kept;
-    }
-
-    private static void releaseAccess(Context context, List<Uri> kept) {
-        for (Uri uri : kept) {
-            COPYING.remove(uri);
-            try {
-                context.getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (Exception ex) {
-                Logger.printInfo(() -> "Could not give back the access to " + uri + ": " + ex);
-            }
-        }
+        });
     }
 }

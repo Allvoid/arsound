@@ -65,20 +65,28 @@ public final class Crossfade {
             synchronized (lock) {
                 PlayerVolume.bind(exoPlayer);
                 handler = PlayerVolume.handler();
-                if (!newTrack) return;
-                boolean ended = duration > 0
-                        && SystemClock.uptimeMillis() - reportedAt < TRACK_SWITCH_WAIT_MS
-                        && duration - position <= fadeLength(duration) + ENDED_SLACK_MS;
-                fadingIn = isEnabled() && ended && !overlapped;
-                muteNow = fadingIn;
-                position = 0;
-                duration = 0;
-                reported = false;
-                reportedAt = SystemClock.uptimeMillis();
+                if (!newTrack) {
+                    muteNow = false;
+                } else {
+                    boolean ended = duration > 0
+                            && SystemClock.uptimeMillis() - reportedAt < TRACK_SWITCH_WAIT_MS
+                            && duration - position <= fadeLength(duration) + ENDED_SLACK_MS;
+                    fadingIn = isEnabled() && ended && !overlapped;
+                    muteNow = fadingIn;
+                    position = 0;
+                    duration = 0;
+                    reported = false;
+                    reportedAt = SystemClock.uptimeMillis();
+                }
+            }
+            if (!newTrack) {
+                PlayerVolume.restoreIfSilent();
+                return;
             }
             // Silence immediately on the player thread so there is no loud blip before TICK runs, then reassert via TICK
-            // in case SoundCloud sets full volume right after onPlay.
-            if (muteNow) PlayerVolume.set(PlayerVolume.Source.CROSSFADE, 0f);
+            // in case SoundCloud sets full volume right after onPlay. Otherwise restore immediately if this player
+            // instance was left at 0.00 by an earlier fade-out.
+            PlayerVolume.set(PlayerVolume.Source.CROSSFADE, muteNow ? 0f : 1f);
             handler.post(TICK);
         } catch (Throwable ex) {
             Logger.printException(() -> "Crossfade: could not follow the new track", ex);

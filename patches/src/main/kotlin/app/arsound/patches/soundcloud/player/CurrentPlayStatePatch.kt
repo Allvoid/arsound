@@ -41,21 +41,21 @@ private val BytecodePatchContext.bindTrackPageMethod by gettingFirstMethodDeclar
 // here so that a renamed one fails the patch instead of the player.
 private val BytecodePatchContext.playStatePlayingMethod by gettingFirstMethodDeclaratively {
     definingClass(PLAY_STATE)
-    name("a")
+    name("c")
     returnType("Z")
     parameterTypes()
 }
 
 private val BytecodePatchContext.playStateBufferingMethod by gettingFirstMethodDeclaratively {
     definingClass(PLAY_STATE)
-    name("h")
+    name("i")
     returnType("Z")
     parameterTypes()
 }
 
 private val BytecodePatchContext.playStateUrnMethod by gettingFirstMethodDeclaratively {
     definingClass(PLAY_STATE)
-    name("o")
+    name("p")
     returnType("Lcom/soundcloud/android/foundation/domain/Urn;")
     parameterTypes()
 }

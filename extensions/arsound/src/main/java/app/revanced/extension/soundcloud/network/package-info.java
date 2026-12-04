@@ -15,8 +15,8 @@
  * {@code power.PowerSavingPatch.isBackgroundReportBlocked}; the answer of a like sent to the server
  * ({@code /likes/tracks|playlists/create|delete}) goes to the log through {@code LikeWrites}, and a refusal in the 400s
  * shows a toast: SoundCloud takes a like back without a word when the server says no) and wraps the {@code Dns} with
- * {@code CustomDns.lookup}. The wrappers are
- * {@code ReflectiveProxy} objects with a name, so a client copied with {@code newBuilder()} is not wrapped twice.</li>
+ * {@code CustomDns.lookup}. The builder checks for the adapter classes so a client copied with
+ * {@code newBuilder()} does not wrap them twice. The interceptor handles cancellation as an {@code IOException}.</li>
  * <li>{@code RegionGuard.isConnected(boolean)} - every {@code return} of SoundCloud's "is the network connected" check
  * passes through it, so the app also sees "offline" while the guard blocks.</li>
  * <li>{@code DataDomePrompt.start(Context, Intent)} - replaces the start of the DataDome check screen.</li>

@@ -1,5 +1,6 @@
 package app.revanced.extension.soundcloud.power;
 
+import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.settings.Settings;
 import app.revanced.extension.soundcloud.shared.PlaybackStreams;
 
@@ -28,6 +29,7 @@ public final class PowerSavingPatch {
     }
 
     private static volatile boolean playingFile;
+    private static volatile boolean reportedStreamError;
 
     /**
      * Injection point. Called when SoundCloud's player starts a playback item.
@@ -36,17 +38,27 @@ public final class PowerSavingPatch {
     public static void onPlaybackItem(Object player, Object item) {
         try {
             java.lang.reflect.Method stream = null;
+            boolean ambiguous = false;
             for (java.lang.reflect.Method method : player.getClass().getMethods()) {
-                if (method.getName().equals("k") && method.getParameterTypes().length == 1
-                        && method.getReturnType().getName().endsWith(".Stream")) {
+                Class<?>[] params = method.getParameterTypes();
+                if (params.length != 1 || !params[0].isInstance(item)
+                        || !method.getReturnType().getName().endsWith(".Stream")) continue;
+                if (method.getName().equals("k")) {
                     stream = method;
+                    ambiguous = false;
                     break;
                 }
+                ambiguous |= stream != null;
+                stream = method;
             }
-            Object result = stream == null ? null : stream.invoke(player, item);
-            playingFile = PlaybackStreams.isFileStream(result);
+            if (stream == null || ambiguous) throw new NoSuchMethodException("playback item stream");
+            playingFile = PlaybackStreams.isFileStream(stream.invoke(player, item));
         } catch (Exception ex) {
             playingFile = false;
+            if (!reportedStreamError) {
+                reportedStreamError = true;
+                Logger.printException(() -> "Could not detect local playback for power saving", ex);
+            }
         }
     }
 

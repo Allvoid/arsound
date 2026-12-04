@@ -39,7 +39,7 @@ final class TransferFiles {
      * stand in for the made-up value: with the pictures when {@code withPictures} (the export), else only a mark that
      * there are some (enough to plan an import, and without cutting every cover down).
      */
-    static Map<String, Map<String, ?>> read(Context context, boolean withPictures) {
+    static Map<String, Map<String, ?>> read(Context context, boolean withPictures) throws IOException {
         Map<String, Map<String, ?>> current = new LinkedHashMap<>();
         for (TransferPlan.Source source : TransferPlan.SOURCES) {
             if (COVERS_FILE.equals(source.file)) {
@@ -51,7 +51,7 @@ final class TransferFiles {
         return current;
     }
 
-    private static Map<String, ?> coverValues(boolean withPictures) {
+    private static Map<String, ?> coverValues(boolean withPictures) throws IOException {
         Map<String, String> pictures = withPictures ? PlaylistCoverBackup.snapshot() : Collections.emptyMap();
         if (pictures.isEmpty()) return Collections.emptyMap();
         return Collections.singletonMap(PlaylistCoversMerge.KEY, PlaylistCoversMerge.write(pictures));
@@ -64,17 +64,24 @@ final class TransferFiles {
 
     /** Writes the settings into the file the user created with the system's picker. */
     static TransferExport export(Context context, Uri destination) throws IOException, TransferException {
-        TransferExport export = SettingsTransfer.export(read(context, true), UpdateChecker.VERSION,
-                SettingsTransfer.dateOf(System.currentTimeMillis(), TimeZone.getDefault()));
-        byte[] bytes = export.json.getBytes(StandardCharsets.UTF_8);
         ContentResolver resolver = context.getContentResolver();
         try {
+            Map<String, Map<String, ?>> current;
+            try {
+                current = read(context, true);
+            } catch (PlaylistCoverBackup.TooLargeException ex) {
+                throw new TransferException(TransferException.Reason.COVERS_TOO_BIG);
+            }
+            TransferExport export = SettingsTransfer.export(current, UpdateChecker.VERSION,
+                    SettingsTransfer.dateOf(System.currentTimeMillis(), TimeZone.getDefault()));
+            byte[] bytes = export.json.getBytes(StandardCharsets.UTF_8);
             if (bytes.length > SettingsTransfer.MAX_BYTES) throw new TransferException(TransferException.Reason.TOO_BIG);
             // "wt": an existing file is cut to nothing first, so no tail of an older, longer one stays behind.
             try (OutputStream out = resolver.openOutputStream(destination, "wt")) {
                 if (out == null) throw new IOException("No stream for " + destination);
                 out.write(bytes);
             }
+            return export;
         } catch (IOException | TransferException | RuntimeException ex) {
             // The picker already made an empty file; a failed export must not leave it looking like a good one.
             try {
@@ -84,7 +91,6 @@ final class TransferFiles {
             }
             throw ex;
         }
-        return export;
     }
 
     /** Reads and checks the file the user picked. Nothing is written to the phone. */
@@ -131,7 +137,7 @@ final class TransferFiles {
     }
 
     /** Sets the covers of the file on their playlists; they are files of the app, not a preference. */
-    private static void restoreCovers(Map<String, Object> writes) {
+    private static void restoreCovers(Map<String, Object> writes) throws IOException {
         Object value = writes == null ? null : writes.get(PlaylistCoversMerge.KEY);
         Map<String, String> pictures = PlaylistCoversMerge.read(value);
         if (pictures != null && !pictures.isEmpty()) PlaylistCoverBackup.restore(pictures);

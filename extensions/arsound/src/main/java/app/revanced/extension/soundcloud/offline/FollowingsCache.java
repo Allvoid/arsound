@@ -63,7 +63,7 @@ public final class FollowingsCache {
             List<String> stored = stored(key);
             if (stored.isEmpty()) return remembered;
             Logger.printInfo(() -> "Following shown from storage: " + stored.size() + " profiles");
-            return Rx.localUntilRemote(storedPage(args[0], stored), Rx.ignoreErrors(remembered));
+            return Rx.localUntilRemoteKeepingLocal(storedPage(args[0], stored), remembered, OfflineFirstPatch::reportStale);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not show stored followings", ex);
             return remote;

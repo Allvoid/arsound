@@ -66,13 +66,19 @@ final class DnsMessage {
         int questions = u16(data, 4);
         int answers = u16(data, 6);
         int offset = HEADER_BYTES;
-        for (int i = 0; i < questions; i++) offset = skipName(data, offset) + 4;
-        for (int i = 0; i < answers && offset < data.length; i++) {
+        for (int i = 0; i < questions && offset < data.length; i++) {
             offset = skipName(data, offset);
+            if (offset < 0 || offset + 4 > data.length) return addresses;
+            offset += 4;
+        }
+        for (int i = 0; i < answers && offset >= 0 && offset + 10 <= data.length; i++) {
+            offset = skipName(data, offset);
+            if (offset < 0 || offset + 10 > data.length) break;
             int type = u16(data, offset);
             long recordTtl = ((long) u16(data, offset + 4) << 16) | u16(data, offset + 6);
             int length = u16(data, offset + 8);
             offset += 10;
+            if (offset + length > data.length) break;
             if ((type == TYPE_A && length == 4) || (type == TYPE_AAAA && length == 16)) {
                 byte[] address = new byte[length];
                 System.arraycopy(data, offset, address, 0, length);
@@ -85,13 +91,13 @@ final class DnsMessage {
     }
 
     private static int skipName(byte[] data, int offset) {
-        while (offset < data.length) {
+        while (offset >= 0 && offset < data.length) {
             int length = data[offset] & 0xff;
             if (length == 0) return offset + 1;
-            if ((length & 0xc0) == 0xc0) return offset + 2; // Compression pointer.
+            if ((length & 0xc0) == 0xc0) return offset + 2 <= data.length ? offset + 2 : -1; // Compression pointer.
             offset += length + 1;
         }
-        return offset;
+        return -1;
     }
 
     private static int u16(byte[] data, int offset) {

@@ -38,18 +38,19 @@ public class AccountVaultTest {
     }
 
     @Test
-    public void anEleventhAccountIsRefusedAndNoneIsDropped() {
+    public void anEleventhAccountIsKeptWithoutDroppingAnyone() {
         List<SavedAccount> accounts = new ArrayList<>();
-        for (int i = 0; i < AccountVault.MAX_ACCOUNTS; i++) {
+        for (int i = 0; i < 10; i++) {
             accounts = AccountVault.upsert(accounts, account("u-" + i, "" + i, "t", i));
             assertEquals(i + 1, accounts.size());
         }
         // RULE A: the vault itself never drops a usable entry to make room.
-        assertNull(AccountVault.upsert(accounts, account("u-new", "99", "t", 99)));
-        assertEquals(AccountVault.MAX_ACCOUNTS, accounts.size());
+        accounts = AccountVault.upsert(accounts, account("u-new", "99", "t", 99));
+        assertEquals(11, accounts.size());
+        assertEquals("u-0", accounts.get(10).name);
         // A copy of an account that is there is renewed in place, at the top.
         List<SavedAccount> renewed = AccountVault.upsert(accounts, account("u-3", "3", "fresh", 100));
-        assertEquals(AccountVault.MAX_ACCOUNTS, renewed.size());
+        assertEquals(11, renewed.size());
         assertEquals("u-3", renewed.get(0).name);
         assertEquals("fresh", renewed.get(0).accessToken);
     }
@@ -176,7 +177,7 @@ public class AccountVaultTest {
         List<SavedAccount> renewed = AccountVault.upsert(accounts, account("u-5", "5", "fresh", 99));
         assertEquals(12, renewed.size());
         assertEquals("fresh", renewed.get(0).accessToken);
-        assertNull(AccountVault.upsert(accounts, account("u-new", "99", "t", 99)));
+        assertEquals(accounts.size() + 1, AccountVault.upsert(accounts, account("u-new", "99", "t", 99)).size());
     }
 
     @Test
@@ -197,12 +198,6 @@ public class AccountVaultTest {
         assertFalse(backups.contains("bad 1"));
         // The same text again changes nothing.
         assertEquals(backups, AccountVault.addBackup(backups, "bad 5"));
-    }
-
-    @Test
-    public void anotherAccountCanBeAddedOnlyBelowTheLimit() {
-        assertTrue(AccountVault.canAddAnother(AccountVault.MAX_ACCOUNTS - 1));
-        assertFalse(AccountVault.canAddAnother(AccountVault.MAX_ACCOUNTS));
     }
 
     @Test

@@ -8,11 +8,11 @@ import com.soundcloud.android.foundation.domain.Urn;
  */
 public interface PlayState {
     /** @return True while playing. */
-    boolean a();
+    boolean c();
 
     /** @return True while buffering or connecting. */
-    boolean h();
+    boolean i();
 
     /** @return The track (or other item) the state is about. */
-    Urn o();
+    Urn p();
 }

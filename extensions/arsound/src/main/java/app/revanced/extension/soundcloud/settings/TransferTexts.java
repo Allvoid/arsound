@@ -91,6 +91,9 @@ final class TransferTexts {
             case NOTHING_TO_IMPORT:
                 return text("В файле нет настроек, которые можно применить.",
                         "The file has no settings that can be applied.");
+            case COVERS_TOO_BIG:
+                return text("Обложки плейлистов превышают лимит резервной копии. Экспорт прерван.",
+                        "Playlist covers exceed the backup size limit. The export stopped.");
             case TOO_BIG:
                 return text("Файл слишком большой для файла настроек.",
                         "The file is too big to be a settings file.");

@@ -131,7 +131,7 @@ val powerSavingPatch = bytecodePatch {
         appsFlyerStartMethod.addInstructions(
             0,
             """
-                sget-object p0, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;
+                sget-object p0, Lkotlin/Unit;->a:Lkotlin/Unit;
                 return-object p0
             """,
         )

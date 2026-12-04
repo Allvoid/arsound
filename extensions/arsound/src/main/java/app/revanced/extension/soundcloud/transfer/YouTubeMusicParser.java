@@ -98,11 +98,13 @@ final class YouTubeMusicParser {
     static TrackPage nextPage(JSONObject response) {
         List<SourceTrack> tracks = new ArrayList<>();
         String next = null;
+        boolean hasList = false;
         JSONArray actions = response.optJSONArray("onResponseReceivedActions");
         for (int i = 0; actions != null && i < actions.length(); i++) {
             JSONObject action = actions.optJSONObject(i);
             JSONObject append = action == null ? null : action.optJSONObject("appendContinuationItemsAction");
             if (append == null) continue;
+            hasList = true;
             String token = readItems(append.optJSONArray("continuationItems"), tracks);
             if (token != null) next = token;
         }
@@ -111,11 +113,12 @@ final class YouTubeMusicParser {
         for (int i = 0; contents != null && i < SHELF_CONTINUATIONS.size(); i++) {
             JSONObject shelf = contents.optJSONObject(SHELF_CONTINUATIONS.get(i));
             if (shelf == null) continue;
+            hasList = true;
             String token = readItems(shelf.optJSONArray("contents"), tracks);
             if (token == null) token = nextContinuationData(shelf);
             if (token != null) next = token;
         }
-        return new TrackPage("", tracks, next, true);
+        return new TrackPage("", tracks, next, hasList);
     }
 
     /** Adds the tracks of the items; the token of the next page if the last item is one. */

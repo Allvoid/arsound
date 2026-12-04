@@ -72,13 +72,13 @@ public final class TransferTiles {
      * Injection point: replaces {@code CollectionsKt.chunked(apps, size)}, which cuts the list of apps into the rows of
      * the screen. The tiles go first, so the rows hold them as more apps.
      */
-    public static List<List<Object>> rows(Iterable<Object> apps, int size) {
+    public static ArrayList<List<Object>> rows(Iterable<Object> apps, int size) {
         List<Object> all = new ArrayList<>();
         Drawing found = drawing();
         if (found != null) all.addAll(found.tiles.keySet());
         for (Object app : apps) all.add(app);
         int perRow = Math.max(1, size);
-        List<List<Object>> rows = new ArrayList<>();
+        ArrayList<List<Object>> rows = new ArrayList<>();
         for (int start = 0; start < all.size(); start += perRow) {
             rows.add(new ArrayList<>(all.subList(start, Math.min(all.size(), start + perRow))));
         }

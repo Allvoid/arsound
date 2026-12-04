@@ -115,6 +115,7 @@ public final class WholeCover {
         /** Counts the pictures asked for, so a late one does not replace a newer one. */
         private int generation;
         private boolean predrawing;
+        private boolean layoutListening;
 
         static Page create(FrameLayout artwork) {
             loadIds();
@@ -152,7 +153,6 @@ public final class WholeCover {
             }
             holder.setTranslationX(0);
 
-            if (artwork.getParent() instanceof View) ((View) artwork.getParent()).addOnLayoutChangeListener(this);
             artwork.addOnAttachStateChangeListener(this);
             if (artwork.isAttachedToWindow()) onViewAttachedToWindow(artwork);
         }
@@ -228,6 +228,10 @@ public final class WholeCover {
 
         @Override
         public void onViewAttachedToWindow(View view) {
+            if (!layoutListening && artwork.getParent() instanceof View) {
+                ((View) artwork.getParent()).addOnLayoutChangeListener(this);
+                layoutListening = true;
+            }
             ViewTreeObserver observer = artwork.getViewTreeObserver();
             if (predrawing || !observer.isAlive()) return;
             observer.addOnPreDrawListener(this);
@@ -236,6 +240,10 @@ public final class WholeCover {
 
         @Override
         public void onViewDetachedFromWindow(View view) {
+            if (layoutListening && artwork.getParent() instanceof View) {
+                ((View) artwork.getParent()).removeOnLayoutChangeListener(this);
+                layoutListening = false;
+            }
             if (!predrawing) return;
             ViewTreeObserver observer = artwork.getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
@@ -287,12 +295,12 @@ public final class WholeCover {
                 return;
             }
             // A drawn placeholder: small enough to draw here.
-            Bitmap small = Bitmap.createBitmap(CoverBackdrop.SIDE, CoverBackdrop.SIDE, Bitmap.Config.ARGB_8888);
             Rect bounds = cover.getBounds();
             if (bounds.isEmpty()) {
                 source = new WeakReference<>(null);
                 return;
             }
+            Bitmap small = Bitmap.createBitmap(CoverBackdrop.SIDE, CoverBackdrop.SIDE, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(small);
             canvas.scale(CoverBackdrop.SIDE / (float) bounds.width(), CoverBackdrop.SIDE / (float) bounds.height());
             canvas.translate(-bounds.left, -bounds.top);
@@ -326,10 +334,11 @@ public final class WholeCover {
                 Bitmap small = Bitmap.createScaledBitmap(step, CoverBackdrop.SIDE, CoverBackdrop.SIDE, true);
                 if (step != readable && step != small) step.recycle();
                 if (readable != bitmap && readable != small) readable.recycle();
-                if (!small.isMutable()) {
+                if (small == bitmap || !small.isMutable()) {
                     Bitmap mutable = small.copy(Bitmap.Config.ARGB_8888, true);
-                    small.recycle();
+                    if (small != bitmap) small.recycle();
                     small = mutable;
+                    if (small == null) return null;
                 }
                 return finish(small);
             } catch (Exception ex) {

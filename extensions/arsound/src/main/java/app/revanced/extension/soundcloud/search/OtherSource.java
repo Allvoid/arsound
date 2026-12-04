@@ -240,19 +240,16 @@ public final class OtherSource {
         return artists;
     }
 
-    /** Most continuation pages read for one album or artist. */
-    private static final int MAX_PAGES = 30;
-
     /** The tracks of an album, in album order. */
     public static List<Track> albumTracks(Album album) throws Exception {
         StreamingService service = service();
         PlaylistInfo info = PlaylistInfo.getInfo(service, album.url);
         List<StreamInfoItem> items = new ArrayList<>(info.getRelatedItems());
         Page page = info.getNextPage();
-        // A page without items ends the loop: a valid continuation that never fills would otherwise spin for ever.
-        for (int pages = 0; Page.isValid(page) && items.size() < 500 && pages < MAX_PAGES; pages++) {
+        java.util.Set<List<?>> seenPages = new java.util.HashSet<>();
+        while (Page.isValid(page)) {
+            requireNewPage(page, seenPages);
             ListExtractor.InfoItemsPage<StreamInfoItem> more = PlaylistInfo.getMoreItems(service, album.url, page);
-            if (more.getItems().isEmpty()) break;
             items.addAll(more.getItems());
             page = more.getNextPage();
         }
@@ -279,9 +276,10 @@ public final class OtherSource {
             ChannelTabInfo info = ChannelTabInfo.getInfo(service, tab);
             List<InfoItem> items = new ArrayList<>(info.getRelatedItems());
             Page page = info.getNextPage();
-            for (int pages = 0; Page.isValid(page) && items.size() < 300 && pages < MAX_PAGES; pages++) {
+            java.util.Set<List<?>> seenPages = new java.util.HashSet<>();
+            while (Page.isValid(page)) {
+                requireNewPage(page, seenPages);
                 ListExtractor.InfoItemsPage<InfoItem> more = ChannelTabInfo.getMoreItems(service, tab, page);
-                if (more.getItems().isEmpty()) break;
                 items.addAll(more.getItems());
                 page = more.getNextPage();
             }
@@ -291,6 +289,13 @@ public final class OtherSource {
             }
         }
         return albums;
+    }
+
+    private static void requireNewPage(Page page, java.util.Set<List<?>> seen) throws java.io.IOException {
+        List<?> key = java.util.Arrays.asList(page.getUrl(), page.getId(), page.getIds(), java.util.Arrays.toString(page.getBody()));
+        if (seen.size() >= 30) throw new java.io.IOException("YouTube exceeded the continuation request budget; reading is incomplete");
+        if (!seen.add(key)) throw new java.io.IOException("YouTube repeated a page");
+        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Reading YouTube stopped");
     }
 
     /** The best audio stream that Android stores as .m4a, or the best of any kind. */

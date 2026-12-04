@@ -34,7 +34,14 @@ public final class PlaybackEvents {
             Logger.printException(() -> "Playback events: the item has no urn", ex);
             return;
         }
-        boolean newTrack = !urn.equals(playingUrn);
+        boolean fromStart = false;
+        try {
+            Object pos = item.getClass().getMethod("e").invoke(item);
+            if (pos instanceof Number && ((Number) pos).longValue() <= 0) fromStart = true;
+        } catch (Exception ex) {
+            failed("reading the start position", ex);
+        }
+        boolean newTrack = !urn.equals(playingUrn) || fromStart;
         playingUrn = urn;
         // Each listener on its own: one that fails must not stop the others, and nothing may reach the player,
         // where an exception closes the app.
@@ -90,6 +97,11 @@ public final class PlaybackEvents {
             failed("crossfade, progress", ex);
         }
         AudioDiagnostics.onProgress(position, duration);
+        try {
+            MediaForegroundGuard.repinIfVisible();
+        } catch (Throwable ex) {
+            failed("foreground guard, progress", ex);
+        }
         try {
             SlowedPlayback.reassert();
         } catch (Throwable ex) {

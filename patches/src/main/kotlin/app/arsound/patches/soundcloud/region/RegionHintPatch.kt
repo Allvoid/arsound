@@ -70,7 +70,9 @@ private fun MutableMethod.resultRegister(callIndex: Int): Int {
 
 private fun MutableMethod.indexOfDropCall() = indexOfFirstInstructionOrThrow {
     opcode == Opcode.INVOKE_STATIC && methodReference?.let {
-        it.definingClass == COLLECTIONS_CLASS && it.name == "drop"
+        it.definingClass == COLLECTIONS_CLASS &&
+            it.returnType == "Ljava/util/List;" &&
+            it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Iterable;", "I")
     } == true
 }
 

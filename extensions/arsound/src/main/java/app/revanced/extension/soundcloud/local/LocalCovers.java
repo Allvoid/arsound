@@ -196,6 +196,7 @@ public final class LocalCovers {
             if (hash == null) return false;
             removeUnused();
             LocalTrackLoader.forget(audio);
+            firstTrackRequests.removeIf(req -> req.endsWith('/' + audio.getName()));
             Logger.printInfo(() -> "User cover set for " + audio.getName() + ": " + hash);
             return true;
         } catch (Exception | OutOfMemoryError ex) {
@@ -288,8 +289,8 @@ public final class LocalCovers {
         return covers;
     }
 
-    private static Field artworkField;
-    private static Field urnField;
+    private static volatile Field artworkField;
+    private static volatile Field urnField;
 
     /**
      * Injection point: replaces {@code Playlist.getArtworkImageUrl()}, which has no spare register
@@ -433,6 +434,8 @@ public final class LocalCovers {
     }
 
     private static void findFirstTrackCover(SharedPreferences preferences, String playlistUrn, String entry) {
+        String requestKey = playlistUrn + '\n' + entry;
+        boolean foundCover = false;
         try {
             String address = null;
             if (entry.startsWith("file:")) {
@@ -460,6 +463,7 @@ public final class LocalCovers {
                 Logger.printInfo(() -> "No cover for the first track of " + playlistUrn);
                 return;
             }
+            foundCover = true;
             String found = address;
             preferences.edit().putString(FIRST_TRACK_PREFIX + playlistUrn, entry + '\n' + address).apply();
             Logger.printInfo(() -> "Playlist " + playlistUrn + " takes the cover of its first track: " + found);
@@ -469,6 +473,8 @@ public final class LocalCovers {
             Logger.printInfo(() -> "No first track cover of " + playlistUrn + " without a network: " + ex);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not find the first track cover of " + playlistUrn, ex);
+        } finally {
+            if (!foundCover) firstTrackRequests.remove(requestKey);
         }
     }
 

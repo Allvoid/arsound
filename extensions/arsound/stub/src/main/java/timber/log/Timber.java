@@ -9,6 +9,6 @@ public final class Timber {
         }
 
         /** Receives one formatted line. */
-        public abstract void j(String tag, int priority, String message, Throwable throwable);
+        public abstract void j(int priority, String tag, String message, Throwable throwable);
     }
 }

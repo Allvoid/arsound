@@ -73,7 +73,10 @@ public final class MixWithOtherApps {
 
     /** Called when the setting changes. Turning it on lets go of the focus at once, not at the next track. */
     public static void onSettingChanged(boolean enabled) {
-        if (!enabled) return;
+        if (!enabled) {
+            withoutFocus = false;
+            return;
+        }
         Object request = focusRequest.get();
         Context context = Utils.getContext();
         if (request == null || context == null) return;

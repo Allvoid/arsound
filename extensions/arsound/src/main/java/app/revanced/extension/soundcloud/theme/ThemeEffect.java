@@ -37,16 +37,19 @@ public final class ThemeEffect extends Drawable implements Runnable {
     public static final int SCREEN_FPS = 60;
     /** The same for a preview tile: small, and several of them at once. */
     public static final int TILE_FPS = 30;
+    private static final long FADE_IN_MS = 220;
 
     /** The delay asked of the drawable's callback after a frame, so the next one comes a whole number of refreshes later. */
     private final long frameMs;
 
     private final EffectBrush brush;
     private final EffectScene scene;
-    private boolean still;
+    private int alpha = 255;
+    private long fadeStartedAt = -1;
+    private long stillSince = -1;
     /** True once the scene was told a size it can draw in. */
     private boolean laidOut;
-    private final long start = SystemClock.uptimeMillis();
+    private long start = SystemClock.uptimeMillis();
 
     /**
      * @param kind      Effect id, the theme id by default ({@link ArsoundTheme#effect}).
@@ -69,7 +72,7 @@ public final class ThemeEffect extends Drawable implements Runnable {
     private ThemeEffect(Context context, EffectKind kind, float sizeScale, float density, boolean night, int accent,
                         int maxFps) {
         this.brush = new EffectBrush(context.getResources().getDisplayMetrics().density * sizeScale, night, accent);
-        this.still = isStill(context);
+        if (isStill(context)) stillSince = start;
         this.frameMs = frameMs(context, maxFps);
         this.scene = kind.scene(brush, density);
         // The ice of «Зима» is drawn off the main thread and arrives later.
@@ -82,10 +85,23 @@ public final class ThemeEffect extends Drawable implements Runnable {
      * hears of both switches.
      */
     public void refreshStill(Context context) {
-        boolean now = isStill(context);
-        if (now == still) return;
-        still = now;
+        boolean still = isStill(context);
+        if (still == (stillSince >= 0)) return;
+        long now = SystemClock.uptimeMillis();
+        if (still) {
+            stillSince = now;
+            fadeStartedAt = -1;
+            unscheduleSelf(this);
+        } else {
+            start += now - stillSince;
+            stillSince = -1;
+        }
         invalidateSelf();
+    }
+
+    /** Arms a fade before this drawable is made visible again, using its regular animation frames. */
+    void fadeIn() {
+        if (stillSince < 0) fadeStartedAt = SystemClock.uptimeMillis();
     }
 
     /**
@@ -139,16 +155,26 @@ public final class ThemeEffect extends Drawable implements Runnable {
     @Override
     public void draw(Canvas canvas) {
         Rect bounds = getBounds();
-        if (bounds.isEmpty() || !laidOut) return;
-        float time = (SystemClock.uptimeMillis() - start) / 1000f;
-        canvas.save();
-        canvas.clipRect(bounds);
-        canvas.translate(bounds.left, bounds.top);
-        scene.draw(canvas, time, bounds.width(), bounds.height());
-        canvas.restore();
-        if (!still && isVisible()) {
+        if (bounds.isEmpty() || !laidOut || !isVisible()) return;
+        long now = SystemClock.uptimeMillis();
+        int frameAlpha = alpha;
+        if (fadeStartedAt >= 0) {
+            float progress = (now - fadeStartedAt) / (float) FADE_IN_MS;
+            if (progress >= 1f) fadeStartedAt = -1;
+            else frameAlpha = Math.round(alpha * progress * progress * (3f - 2f * progress));
+        }
+        if (frameAlpha > 0) {
+            float time = ((stillSince >= 0 ? stillSince : now) - start) / 1000f;
+            brush.setAlpha(frameAlpha);
+            canvas.save();
+            canvas.clipRect(bounds);
+            canvas.translate(bounds.left, bounds.top);
+            scene.draw(canvas, time, bounds.width(), bounds.height());
+            canvas.restore();
+        }
+        if (stillSince < 0) {
             unscheduleSelf(this);
-            scheduleSelf(this, SystemClock.uptimeMillis() + frameMs);
+            scheduleSelf(this, now + frameMs);
         }
     }
 
@@ -162,20 +188,23 @@ public final class ThemeEffect extends Drawable implements Runnable {
         boolean changed = super.setVisible(visible, restart);
         // Battery saver and Android's animations are not read here: this runs at the end of every slide of the player,
         // and ThemeBackdrop is told of both switches as they happen.
-        if (!visible) unscheduleSelf(this);
+        if (!visible) {
+            fadeStartedAt = -1;
+            unscheduleSelf(this);
+        }
         else if (changed) invalidateSelf();
         return changed;
     }
 
     @Override
     public void setAlpha(int alpha) {
-        brush.setAlpha(alpha);
+        this.alpha = alpha;
         invalidateSelf();
     }
 
     @Override
     public int getAlpha() {
-        return brush.getAlpha();
+        return alpha;
     }
 
     @Override

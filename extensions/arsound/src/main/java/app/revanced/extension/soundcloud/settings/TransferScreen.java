@@ -52,7 +52,7 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
 
     /** The account's lists, null until they are read. */
     private List<SourceList> library;
-    private boolean libraryFailed;
+    private String libraryError;
     /** The service no longer takes the sign-in: the sign-in row is offered again. */
     private boolean libraryExpired;
     private TransferSource source;
@@ -448,7 +448,7 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
 
     private void resetLibrary() {
         library = null;
-        libraryFailed = false;
+        libraryError = null;
         libraryExpired = false;
         // A read still under way is of the account shown before: it is dropped.
         libraryGeneration++;
@@ -490,14 +490,14 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
                     }
             ).icon("account").chevron());
             if (!shown.isSignedIn()) return;
-        } else if (library == null && !libraryFailed) {
+        } else if (library == null && libraryError == null) {
             accountPart.addView(ui.createActionRow(text("Читаю ваши списки…", "Reading your lists…"), "", v -> {
             }).icon("music"));
             loadLibrary(shown);
-        } else if (libraryFailed) {
-            accountPart.addView(ui.createActionRow(text("Списки не прочитались", "Could not read the lists"),
+        } else if (libraryError != null) {
+            accountPart.addView(ui.createActionRow(libraryError,
                     text("Нажмите, чтобы попробовать снова.", "Tap to try again."), v -> {
-                        libraryFailed = false;
+                        libraryError = null;
                         fillAccount();
                     }).icon("reset"));
         } else {
@@ -524,21 +524,23 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
         int generation = ++libraryGeneration;
         Utils.runOnBackgroundThread(() -> {
             List<SourceList> lists = null;
-            boolean failed = false;
+            String error = null;
             try {
                 lists = shown.library();
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Transfer: could not read the lists of " + shown.id() + ": " + ex);
-                failed = true;
+                error = ex instanceof TransferSource.IncompleteReadException
+                        ? text("Источник отдал неполный список", "The source gave an incomplete list")
+                        : text("Списки не прочитались", "Could not read the lists");
             }
             List<SourceList> read = lists;
-            boolean readFailed = failed;
+            String readError = error;
             Utils.runOnMainThread(() -> {
                 if (generation != libraryGeneration || activity.isFinishing()) return;
                 library = read;
-                libraryFailed = readFailed;
+                libraryError = readError;
                 // Yandex and VK forget a sign-in that expired; YouTube Music's stays the search's until it is renewed.
-                libraryExpired = read == null && !readFailed;
+                libraryExpired = read == null && readError == null;
                 if (libraryExpired) {
                     Toast.makeText(activity, text("Вход устарел: войдите ещё раз", "The sign-in expired: sign in again"),
                             Toast.LENGTH_LONG).show();

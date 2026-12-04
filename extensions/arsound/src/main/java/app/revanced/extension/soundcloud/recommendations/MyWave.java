@@ -60,8 +60,9 @@ public final class MyWave {
     private static volatile int generation;
     /** Whether the wave being started was started from a track menu ({@link #startFromTrack}), not from the tab. */
     private static volatile boolean fromTrack;
-    /** Whether a wave was playing when the start in progress began: a failed "by this track" gives it back. */
+    /** Whether a wave was playing when the start in progress began: a failed "by this track" or refresh gives it back. */
     private static volatile boolean activeBeforeStart;
+    private static volatile boolean refreshing;
     /**
      * Batches built in a row that brought nothing, and when the next one may be tried. Without the wait every change
      * of track asked every source again while they had nothing to give (no network, everything offered already heard).
@@ -81,6 +82,11 @@ public final class MyWave {
     private static final long PREPARE_RETRY_MS = 60 * 1000L;
 
     private MyWave() {
+    }
+
+    /** Generation counter bumped on every started or jumped wave; stale async results check against it. */
+    public static int generation() {
+        return generation;
     }
 
     /** How many tracks the wave has queued since it was started. */
@@ -210,6 +216,7 @@ public final class MyWave {
         }
         emptyBatches = 0;
         nextBatchAt = 0;
+        refreshing = true;
         begin(null);
     }
 
@@ -290,13 +297,17 @@ public final class MyWave {
 
     /** @param seed The track the wave starts from, or null for the wave of the person's taste. */
     private static void begin(String seed) {
+        restore();
         if (building) return;
         fromTrack = seed != null;
+        if (!fromTrack) refreshing = refreshing;
+        else refreshing = false;
         activeBeforeStart = active;
         building = true;
+        topUp = false;
         active = true;
         holdUntil = Long.MAX_VALUE;
-        generation++;
+        int started = ++generation;
         problem = null;
         // The list of the last wave stays until the new one has tracks: a start that finds nothing keeps it on the tab.
         synchronized (QUEUED) {
@@ -305,18 +316,22 @@ public final class MyWave {
         List<String> ready = seed == null ? takePrepared() : null;
         if (ready != null) {
             // Picked while the tab was open: the music starts at once.
-            play(ready);
+            play(ready, started);
             return;
         }
         Utils.runOnBackgroundThread(() -> {
             try {
                 List<String> entries = seed == null ? new WaveBuilder(new ArrayList<>(), recentSnapshot()).buildQuick(QUICK_BATCH)
                         : stationEntries(seed);
-                Utils.runOnMainThread(() -> play(entries));
+                Utils.runOnMainThread(() -> {
+                    if (started == generation) play(entries, started);
+                });
             } catch (Exception ex) {
                 Logger.printException(() -> "My Wave: could not start", ex);
-                Utils.runOnMainThread(() -> fail(text("Волна не включилась: проверьте интернет",
-                        "The wave did not start: check the connection")));
+                Utils.runOnMainThread(() -> {
+                    if (started == generation) fail(text("Волна не включилась: проверьте интернет",
+                            "The wave did not start: check the connection"));
+                });
             }
         });
     }
@@ -332,7 +347,8 @@ public final class MyWave {
     }
 
     /** Plays the first tracks, then at once looks for the rest with every source, while those play. */
-    private static void play(List<String> entries) {
+    private static void play(List<String> entries, int started) {
+        if (started != generation) return;
         if (entries.isEmpty()) {
             fail(fromTrack
                     ? text("К этому треку ничего похожего не нашлось: проверьте интернет и источники волны",
@@ -367,6 +383,7 @@ public final class MyWave {
             return;
         }
         holdUntil = System.currentTimeMillis() + START_HOLD_MS;
+        refreshing = false;
         building = false;
         extend(entries.get(0));
         Utils.runOnMainThreadDelayed(() -> logQueue("after start"), 2500);
@@ -412,7 +429,8 @@ public final class MyWave {
     }
 
     private static void fail(String message) {
-        active = activeAfterFailedStart(fromTrack, activeBeforeStart);
+        active = activeAfterFailedStart(fromTrack, activeBeforeStart) || (refreshing && activeBeforeStart);
+        refreshing = false;
         building = false;
         holdUntil = 0;
         problem = message;
@@ -437,11 +455,13 @@ public final class MyWave {
         }
         preparing = true;
         preparedTriedAt = System.currentTimeMillis();
+        int started = generation;
         Utils.runOnBackgroundThread(() -> {
             try {
                 List<String> entries = new WaveBuilder(new ArrayList<>(), recentSnapshot()).buildQuick(QUICK_BATCH);
                 if (entries.isEmpty()) return;
                 synchronized (QUEUED) {
+                    if (started != generation || active || building) return;
                     prepared = entries;
                     preparedAt = System.currentTimeMillis();
                 }
@@ -497,7 +517,7 @@ public final class MyWave {
             }
             List<String> batch = entries;
             Utils.runOnMainThread(() -> {
-                topUp = false;
+                if (started == generation) topUp = false;
                 if (batch != null) add(batch, started);
             });
         });
@@ -570,11 +590,20 @@ public final class MyWave {
             return;
         }
         boolean wasActive = active;
+        long previousHold = holdUntil;
+        int previousGen = generation;
+        boolean previousTopUp = topUp;
         active = true;
+        holdUntil = System.currentTimeMillis() + START_HOLD_MS;
+        generation++;
+        topUp = false;
         problem = null;
         takeOutAddedTracks();
         if (!LocalMusic.playTracks(from)) {
             active = wasActive;
+            holdUntil = previousHold;
+            generation = previousGen;
+            topUp = previousTopUp;
             problem = notReady();
             return;
         }

@@ -32,6 +32,10 @@ final class NativeLibs {
         return REFUSED.isSet(context);
     }
 
+    static void allowRetry(Context context) {
+        if (isRefused(context)) REFUSED.clear(context);
+    }
+
     static synchronized boolean load(Context context) {
         if (loaded) return true;
         if (!DeviceState.isSupportedDevice() || isRefused(context) || !AsrInstaller.isLibraryInstalled(context)) return false;

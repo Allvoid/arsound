@@ -22,8 +22,6 @@ import app.revanced.extension.shared.Logger;
  * the window carries and the preview shows, and the media itself plays on top of it ({@link MediaWallpaper}).
  */
 final class WallpaperMedia {
-    /** A video or an animation bigger than this is refused: it would sit on the phone for good. */
-    static final long MAX_BYTES = 400L * 1024 * 1024;
 
     enum Kind {
         STILL, ANIMATED, VIDEO, UNKNOWN

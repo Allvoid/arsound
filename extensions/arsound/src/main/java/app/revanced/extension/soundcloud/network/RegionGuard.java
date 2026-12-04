@@ -61,7 +61,7 @@ public final class RegionGuard {
         }
     });
 
-    private static volatile boolean recheckRunning;
+    private static final AtomicBoolean recheckRunning = new AtomicBoolean();
     /** Only one background check waits in the pool for a connectivity query; see {@link #isConnected}. */
     private static final AtomicBoolean checkQueued = new AtomicBoolean();
 
@@ -196,16 +196,18 @@ public final class RegionGuard {
     }
 
     private static void recheckIfStaleNow() {
-        if (recheckRunning || System.currentTimeMillis() - state.checkedAt() < BLOCKED_RECHECK_MS) return;
-        recheckRunning = true;
+        if (System.currentTimeMillis() - state.checkedAt() < BLOCKED_RECHECK_MS) return;
+        if (!recheckRunning.compareAndSet(false, true)) return;
         Utils.runOnBackgroundThread(() -> {
             try {
                 int started = state.generation();
                 String previous = state.country();
                 String fresh = fetchCountry();
                 state.publishBackgroundCheck(started, previous, fresh, RegionGuard::isBlockedCountry);
+            } catch (Throwable ex) {
+                Logger.printException(() -> "Region guard: background recheck failed", ex);
             } finally {
-                recheckRunning = false;
+                recheckRunning.set(false);
             }
         });
     }

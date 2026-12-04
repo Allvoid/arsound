@@ -5,8 +5,10 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 
+import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 import app.revanced.extension.soundcloud.shared.Lang;
+import app.revanced.extension.soundcloud.shared.Toasts;
 
 /** "The logs are saved": where the file is, and a button that sends it. */
 final class SavedLogsDialog {
@@ -23,19 +25,45 @@ final class SavedLogsDialog {
                         + Lang.text("Отправьте этот файл разработчику.", "Send this file to the developer."));
         if (uri != null) {
             dialog.setNegativeButton(Lang.text("Закрыть", "Close"), null);
-            dialog.setPositiveButton(Lang.text("Отправить", "Send"), (d, which) -> {
-                Intent send = new Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                // Lets the share sheet itself read the file, so it shows the file name instead of its number.
-                send.setClipData(ClipData.newUri(activity.getContentResolver(), path, uri));
-                activity.startActivity(Intent.createChooser(send, Lang.text("Отправить журналы", "Send the logs")));
-            });
+            dialog.setPositiveButton(Lang.text("Отправить", "Send"), (d, which) -> share(activity, path, uri));
         } else {
             dialog.setPositiveButton(android.R.string.ok, null);
         }
         dialog.show();
+    }
+
+    /**
+     * Shares the saved log file. On Android 17 (API 37), {@code MediaStore.Downloads} URIs can throw
+     * {@link SecurityException} when passed to {@link Intent#createChooser} via {@link Intent#setClipData}; fall back
+     * to a plain {@code ACTION_SEND} without {@code ClipData} and finally to a toast so the app never crashes.
+     */
+    private static void share(Activity activity, String path, Uri uri) {
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(null, uri));
+        CharSequence title = Lang.text("Отправить журнал", "Send log");
+        try {
+            activity.startActivity(Intent.createChooser(send, title));
+            return;
+        } catch (SecurityException ex) {
+            Logger.printException(() -> "SavedLogsDialog: share with ClipData rejected, retrying without ClipData", ex);
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "SavedLogsDialog: share failed", ex);
+            Toasts.showLong(activity, Lang.text("Файл сохранён: ", "File saved: ") + path);
+            return;
+        }
+        Intent fallback = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            activity.startActivity(Intent.createChooser(fallback, title));
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "SavedLogsDialog: fallback share failed", ex);
+            Toasts.showLong(activity, Lang.text("Файл сохранён: ", "File saved: ") + path);
+        }
     }
 
     /** The settings screen has nothing to save yet: the playback log starts after a restart, or is turned off. */

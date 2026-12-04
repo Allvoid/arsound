@@ -118,12 +118,13 @@ public final class StreamCache {
                 } else {
                     Logger.printInfo(() -> "Stream cache opens, size " + (hasCustomSize() ? customSize() : "default")
                             + ", keep days " + days);
-                    // The old parts are found and moved to the trash in the background, not while SoundCloud waits for the
-                    // cache: walking thousands of parts took seconds. A part moved away under the open cache is one it
-                    // forgets when it misses it, and these were not played for days.
-                    if (days > 0) removeOldInBackground(directory, trash, System.currentTimeMillis() - days * DAY_MS);
+                    // Bounded synchronous sweep before SoundCloud opens the cache, so background threads never delete under active spans.
+                    if (days > 0) {
+                        int removed = removeOlderThanBounded(directory, System.currentTimeMillis() - days * DAY_MS, 200, 150);
+                        if (removed > 0) Logger.printInfo(() -> "Stream cache: " + removed + " old parts removed");
+                    }
                     // Also what an earlier run did not finish deleting.
-                    else deleteInBackground(trash);
+                    deleteInBackground(trash);
                 }
                 if (hasCustomSize()) measureInBackground(directory);
             }
@@ -243,6 +244,27 @@ public final class StreamCache {
      */
     private static int removeOlderThan(File directory, long before) {
         return FileTree.deleteFiles(directory, file -> file.getName().endsWith(".exo") && lastUse(file) < before);
+    }
+
+    private static int removeOlderThanBounded(File directory, long before, int maxDelete, long budgetMs) {
+        if (directory == null || !directory.isDirectory()) return 0;
+        long deadline = System.currentTimeMillis() + budgetMs;
+        int removed = 0;
+        java.util.ArrayDeque<File> stack = new java.util.ArrayDeque<>();
+        stack.push(directory);
+        while (!stack.isEmpty() && removed < maxDelete && System.currentTimeMillis() < deadline) {
+            File[] children = stack.pop().listFiles();
+            if (children == null) continue;
+            for (File child : children) {
+                if (child.isDirectory()) {
+                    stack.push(child);
+                } else if (child.getName().endsWith(".exo") && lastUse(child) < before && child.delete()) {
+                    removed++;
+                    if (removed >= maxDelete || System.currentTimeMillis() >= deadline) break;
+                }
+            }
+        }
+        return removed;
     }
 
     private static long lastUse(File part) {

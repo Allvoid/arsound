@@ -25,8 +25,13 @@ public final class Rx {
         return Reflect.type(loader, name);
     }
 
+    @FunctionalInterface
+    private interface Body {
+        Object apply(Object[] args) throws Throwable;
+    }
+
     /** Implements a single-method RxJava functional interface with a Java lambda. */
-    private static Object function(ClassLoader loader, String interfaceName, java.util.function.Function<Object[], Object> body)
+    private static Object function(ClassLoader loader, String interfaceName, Body body)
             throws ClassNotFoundException {
         Class<?> type = type(loader, FUNCTIONS + interfaceName);
         return Proxy.newProxyInstance(loader, new Class<?>[]{type}, (proxy, method, args) -> {
@@ -53,6 +58,22 @@ public final class Rx {
         throw new IllegalStateException("RxJava method not found: " + returnSimpleName);
     }
 
+    private static Object deferIfAvailable(ClassLoader loader, Class<?> observable, Body factory) throws Exception {
+        try {
+            Class<?> supplier = type(loader, FUNCTIONS + "Supplier");
+            Method defer = find(observable, true, "ObservableDefer", supplier);
+            return defer.invoke(null, function(loader, "Supplier", factory));
+        } catch (Throwable ignored) {
+            try {
+                return factory.apply(null);
+            } catch (Exception ex) {
+                throw ex;
+            } catch (Throwable ex) {
+                throw new RuntimeException(ex);
+            }
+        }
+    }
+
     /**
      * Emits {@code local} until {@code remote} emits its first item, and {@code remote} from then on.
      * Behaves like {@code merge(local.takeUntil(remote), remote)}, without needing operators R8 removed.
@@ -65,59 +86,94 @@ public final class Rx {
         Class<?> predicate = type(loader, FUNCTIONS + "Predicate");
         Class<?> source = type(loader, CORE + "ObservableSource");
 
-        java.util.concurrent.atomic.AtomicBoolean remoteEmitted = new java.util.concurrent.atomic.AtomicBoolean();
+        return deferIfAvailable(loader, observable, ignored -> {
+            java.util.concurrent.atomic.AtomicBoolean remoteEmitted = new java.util.concurrent.atomic.AtomicBoolean();
 
-        Object markRemote = function(loader, "Consumer", args -> {
-            remoteEmitted.set(true);
-            return null;
+            Object markRemote = function(loader, "Consumer", args -> {
+                remoteEmitted.set(true);
+                return null;
+            });
+            Object ignore = function(loader, "Consumer", args -> null);
+            Object noAction = function(loader, "Action", args -> null);
+            Object untilRemote = function(loader, "Predicate", args -> !remoteEmitted.get());
+
+            // doOnEach(onNext, onError, onComplete, onAfterTerminate)
+            Object markedRemote = find(observable, false, "ObservableDoOnEach", consumer, consumer, action, action)
+                    .invoke(remote, markRemote, ignore, noAction, noAction);
+            Object filteredLocal = find(observable, false, "ObservableFilter", predicate)
+                    .invoke(local, untilRemote);
+
+            return mergeMethod(loader, observable, source).invoke(null, filteredLocal, markedRemote);
         });
-        Object ignore = function(loader, "Consumer", args -> null);
-        Object noAction = function(loader, "Action", args -> null);
-        Object untilRemote = function(loader, "Predicate", args -> !remoteEmitted.get());
-
-        // doOnEach(onNext, onError, onComplete, onAfterTerminate)
-        Object markedRemote = find(observable, false, "ObservableDoOnEach", consumer, consumer, action, action)
-                .invoke(remote, markRemote, ignore, noAction, noAction);
-        Object filteredLocal = find(observable, false, "ObservableFilter", predicate)
-                .invoke(local, untilRemote);
-
-        return mergeMethod(loader, observable, source).invoke(null, filteredLocal, markedRemote);
     }
 
     /**
      * The same as {@link #localUntilRemote}, but a failure of {@code remote} after {@code local} has shown something
-     * ends the list quietly with what is on screen: the stored list stays instead of turning into an error. With
-     * nothing stored, the failure goes on to the screen, which then says so.
+     * ends the list with what is on screen and reports the failed refresh: the stored list stays instead of turning into an error. With
+     * nothing stored, the failure goes on to the screen, which then says so — and a fast remote error does not cancel
+     * an in-flight local read.
      */
-    public static Object localUntilRemoteKeepingLocal(Object local, Object remote) throws Exception {
+    public static Object localUntilRemoteKeepingLocal(Object local, Object remote, Consumer<Throwable> stale) throws Exception {
         ClassLoader loader = remote.getClass().getClassLoader();
         Class<?> observable = type(loader, CORE + "Observable");
         Class<?> consumer = type(loader, FUNCTIONS + "Consumer");
         Class<?> action = type(loader, FUNCTIONS + "Action");
-        java.util.concurrent.atomic.AtomicBoolean localShown = new java.util.concurrent.atomic.AtomicBoolean();
-        Object markLocal = function(loader, "Consumer", args -> {
-            localShown.set(true);
-            return null;
-        });
-        Object ignore = function(loader, "Consumer", args -> null);
-        Object noAction = function(loader, "Action", args -> null);
-        Object markedLocal = find(observable, false, "ObservableDoOnEach", consumer, consumer, action, action)
-                .invoke(local, markLocal, ignore, noAction, noAction);
         Object empty = type(loader, "io.reactivex.rxjava3.internal.operators.observable.ObservableEmpty")
                 .getField("a").get(null);
         // R8 narrowed the return type of Observable.error(Throwable) to the operator class.
         Method error = find(observable, true, "ObservableError", Throwable.class);
-        Object resume = function(loader, "Function", args -> {
-            if (localShown.get()) return empty;
-            try {
-                return error.invoke(null, args[0]);
-            } catch (ReflectiveOperationException ex) {
-                return empty;
-            }
+
+        return deferIfAvailable(loader, observable, ignored -> {
+            final Object gate = new Object();
+            final boolean[] localShown = {false};
+            final boolean[] localDone = {false};
+            final Throwable[] remoteError = {null};
+
+            Object markLocal = function(loader, "Consumer", args -> {
+                synchronized (gate) {
+                    localShown[0] = true;
+                }
+                return null;
+            });
+            Object onLocalComplete = function(loader, "Action", args -> {
+                Throwable pending;
+                boolean shown;
+                synchronized (gate) {
+                    localDone[0] = true;
+                    shown = localShown[0];
+                    pending = remoteError[0];
+                }
+                if (pending != null) {
+                    if (!shown) throw pending;
+                    stale.accept(pending);
+                }
+                return null;
+            });
+            Object ignore = function(loader, "Consumer", args -> null);
+            Object noAction = function(loader, "Action", args -> null);
+            Object markedLocal = find(observable, false, "ObservableDoOnEach", consumer, consumer, action, action)
+                    .invoke(local, markLocal, ignore, onLocalComplete, noAction);
+            Object resume = function(loader, "Function", args -> {
+                Throwable err = args != null && args.length > 0 && args[0] instanceof Throwable
+                        ? (Throwable) args[0] : new IllegalStateException("Remote source failed");
+                boolean shown;
+                synchronized (gate) {
+                    shown = localShown[0];
+                    if (!shown && !localDone[0]) {
+                        remoteError[0] = err;
+                        return empty;
+                    }
+                }
+                if (shown) {
+                    stale.accept(err);
+                    return empty;
+                }
+                return error.invoke(null, err);
+            });
+            Object quietRemote = find(observable, false, "ObservableOnErrorNext", type(loader, FUNCTIONS + "Function"))
+                    .invoke(remote, resume);
+            return localUntilRemote(markedLocal, quietRemote);
         });
-        Object quietRemote = find(observable, false, "ObservableOnErrorNext", type(loader, FUNCTIONS + "Function"))
-                .invoke(remote, resume);
-        return localUntilRemote(markedLocal, quietRemote);
     }
 
     /** {@code Observable.merge(first, second)}: both sources at once, items in the order they come. */
@@ -160,22 +216,30 @@ public final class Rx {
         throw new IllegalStateException("RxJava merge not found");
     }
 
-    /**
-     * Ends the observable quietly instead of failing: {@code onErrorResumeNext(error -> empty())}. Used for
-     * a server answer that may fail while stored data is already on the screen.
-     */
-    public static Object ignoreErrors(Object source) throws Exception {
-        ClassLoader loader = source.getClass().getClassLoader();
-        Class<?> observable = type(loader, CORE + "Observable");
-        Object empty = type(loader, "io.reactivex.rxjava3.internal.operators.observable.ObservableEmpty")
-                .getField("a").get(null);
-        Object toEmpty = function(loader, "Function", args -> empty);
-        return find(observable, false, "ObservableOnErrorNext", type(loader, FUNCTIONS + "Function"))
-                .invoke(source, toEmpty);
-    }
-
     public static Object mapSingle(Object single, java.util.function.Function<Object, Object> mapper) throws Exception {
         return map(single, "Single", "SingleMap", mapper);
+    }
+
+    /** After a successful Single, optionally tries a second Single. A failed retry keeps the original response. */
+    public static Object singleWithFallback(Object single, java.util.function.Function<Object, Object> fallback)
+            throws Exception {
+        ClassLoader loader = single.getClass().getClassLoader();
+        Class<?> base = type(loader, CORE + "Single");
+        Class<?> functionClass = type(loader, FUNCTIONS + "Function");
+        Method just = find(base, true, "SingleJust", Object.class);
+        Method resume = find(base, false, "SingleResumeNext", functionClass);
+        Object mapper = function(loader, "Function", args -> {
+            Object value = args[0];
+            Object alternate = fallback.apply(value);
+            Object original = just.invoke(null, value);
+            if (alternate == null) return original;
+            Object onError = function(loader, "Function", error -> {
+                Logger.printDebug(() -> "Autoplay: alternate related request failed");
+                return original;
+            });
+            return resume.invoke(alternate, onError);
+        });
+        return find(base, false, "SingleFlatMap", functionClass).invoke(single, mapper);
     }
 
     public static Object mapObservable(Object observable, java.util.function.Function<Object, Object> mapper) throws Exception {
@@ -341,6 +405,7 @@ public final class Rx {
             throw new IllegalStateException("subscribe(onSuccess, onError) not found on " + reactive.getClass());
         } catch (Exception ex) {
             Logger.printException(() -> "Could not subscribe", ex);
+            onError.accept(ex);
         }
     }
 }

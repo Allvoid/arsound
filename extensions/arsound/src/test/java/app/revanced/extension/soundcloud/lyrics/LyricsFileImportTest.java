@@ -12,6 +12,10 @@ public class LyricsFileImportTest {
         @Override public void imported(Lyrics lyrics) { imported++; }
         @Override public void refused(LyricsFile.Failure reason) { refused++; }
         @Override public void cancelled() { cancelled++; }
+        @Override public void confirmDifferentRecording(LyricsFile.Result preview, Runnable save) {
+            assertNotNull(preview);
+            assertNotNull(save);
+        }
     }
 
     @After public void clear() { LyricsFileImport.cancelled(TRACK.urn); }

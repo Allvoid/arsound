@@ -27,8 +27,14 @@ import app.revanced.extension.soundcloud.shared.Dimens;
  */
 final class WaveChip extends View {
     /** The label's typefaces, made once: asked for in every frame of the chip's animation before. */
-    private static final Typeface LABEL_OFF = Typeface.create(Typeface.DEFAULT, 500, false);
-    private static final Typeface LABEL_ON = Typeface.create(Typeface.DEFAULT, 600, false);
+    private static final Typeface LABEL_OFF = font(500);
+    private static final Typeface LABEL_ON = font(600);
+
+    private static Typeface font(int weight) {
+        return android.os.Build.VERSION.SDK_INT >= 28
+                ? Typeface.create(Typeface.DEFAULT, weight, false)
+                : Typeface.create(Typeface.DEFAULT, weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
+    }
 
     /** Answers a tap: whether the chip may change; it then shows the new state itself. */
     interface Toggle {
@@ -69,7 +75,7 @@ final class WaveChip extends View {
         dotSpace = Dimens.dp(context, 8 + 8);
         corner = Dimens.dpExact(context, 14);
         text.setTextSize(Dimens.dpExact(context, 14.5f));
-        text.setTypeface(Typeface.create(Typeface.DEFAULT, 500, false));
+        text.setTypeface(LABEL_OFF);
         tick.setStyle(Paint.Style.STROKE);
         tick.setStrokeWidth(Dimens.dpExact(context, 1.5f));
         outline.setStyle(Paint.Style.STROKE);

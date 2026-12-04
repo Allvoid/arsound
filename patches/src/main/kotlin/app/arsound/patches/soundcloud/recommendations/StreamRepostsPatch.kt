@@ -5,6 +5,7 @@ import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstructions
+import app.revanced.patcher.extensions.fieldReference
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
@@ -62,8 +63,9 @@ val streamRepostsPatch = bytecodePatch {
             // The method must still be the one that reads the page's items; if SoundCloud moved that work, stop here
             // rather than filter a method that stores something else.
             indexOfFirstInstructionOrThrow {
-                (opcode == Opcode.INVOKE_STATIC || opcode == Opcode.INVOKE_STATIC_RANGE) &&
-                    methodReference?.toString() == "$STREAM_ITEM_EXTENSIONS->b(Ljava/lang/Iterable;)Ljava/util/ArrayList;"
+                ((opcode == Opcode.INVOKE_STATIC || opcode == Opcode.INVOKE_STATIC_RANGE) &&
+                    methodReference?.definingClass == STREAM_ITEM_EXTENSIONS) ||
+                    (opcode == Opcode.SGET_OBJECT && fieldReference?.definingClass == STREAM_ITEM_EXTENSIONS)
             }
 
             // p1 is the page. A high register: the range form reaches it, the result is moved back into it.

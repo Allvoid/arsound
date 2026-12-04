@@ -27,7 +27,7 @@ final class OvhFinder {
 
     /** @return Found or missing. A failed request throws: it says nothing about the track. */
     LyricsResult find(TrackQuery query) throws IOException {
-        if (query.durationMs > LyricsFinder.MAX_TRACK_MS || query.variants.isEmpty()) return LyricsResult.missing();
+        if (query.variants.isEmpty()) return LyricsResult.missing();
         TrackQuery.Variant first = query.variants.get(0);
         // A track without an artist cannot be asked for here.
         if (first.artist.isEmpty() || first.track.isEmpty()) return LyricsResult.missing();

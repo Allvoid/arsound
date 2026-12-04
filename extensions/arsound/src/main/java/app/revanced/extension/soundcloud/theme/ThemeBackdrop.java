@@ -32,29 +32,22 @@ public final class ThemeBackdrop {
     private static final java.util.Set<ThemeEffect> live =
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private static boolean switchesWatched;
-    /** The effect over the main screen, the only one the player sheet's slide has to wait for. */
-    private static java.lang.ref.WeakReference<ThemeEffect> mainScreen = new java.lang.ref.WeakReference<>(null);
     /** The view that carries it. */
     private static java.lang.ref.WeakReference<View> mainLayer = new java.lang.ref.WeakReference<>(null);
 
     private ThemeBackdrop() {
     }
 
-    /**
-     * Called when the player sheet starts or stops moving, and when it comes to rest. The effect lies over the sheet and
-     * asks for a new frame of its own after every frame, which makes the slide of the player compete with it for the
-     * same milliseconds: it stands still while the sheet moves and goes on once it has arrived. Over the open player
-     * it is not drawn at all: the player covers the main screen, and the window would be redrawn for nothing.
-     */
-    public static void onSheet(boolean busy, boolean expanded) {
+    /** The overlay draws only with the player collapsed. Fade it back in once the sheet has settled. */
+    public static void onSheet(boolean covered) {
         View layer = mainLayer.get();
-        // First the view: showing it makes its drawable visible again, which the line below may take back.
-        if (layer != null) {
-            int visibility = expanded ? View.INVISIBLE : View.VISIBLE;
-            if (layer.getVisibility() != visibility) layer.setVisibility(visibility);
+        if (layer == null) return;
+        if (covered) {
+            if (layer.getVisibility() == View.VISIBLE) layer.setVisibility(View.INVISIBLE);
+        } else if (layer.getVisibility() != View.VISIBLE) {
+            ((ThemeEffect) layer.getBackground()).fadeIn();
+            layer.setVisibility(View.VISIBLE);
         }
-        ThemeEffect effect = mainScreen.get();
-        if (effect != null) effect.setVisible(!busy && !expanded, false);
     }
 
     /** Particle amount chosen in the settings, 1 as in the design. */
@@ -141,9 +134,8 @@ public final class ThemeBackdrop {
             if (existing != null) {
                 if (key.equals(existing.getTag(TAG.hashCode()))) {
                     if (existing.getBackground() instanceof ThemeEffect) {
-                        mainScreen = new java.lang.ref.WeakReference<>((ThemeEffect) existing.getBackground());
                         mainLayer = new java.lang.ref.WeakReference<>(existing);
-                        onSheet(PlayerSheet.isBusy(), PlayerSheet.isExpanded());
+                        onSheet(PlayerSheet.coversBackdrop());
                     }
                     return;
                 }
@@ -151,7 +143,6 @@ public final class ThemeBackdrop {
             }
             ThemeEffect effect = forCurrentTheme(activity, 1f);
             if (effect == null) return;
-            mainScreen = new java.lang.ref.WeakReference<>(effect);
             View layer = new View(activity);
             layer.setTag(TAG);
             layer.setTag(TAG.hashCode(), key);
@@ -167,7 +158,7 @@ public final class ThemeBackdrop {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             mainLayer = new java.lang.ref.WeakReference<>(layer);
             // The screen may come back with the player open.
-            onSheet(PlayerSheet.isBusy(), PlayerSheet.isExpanded());
+            onSheet(PlayerSheet.coversBackdrop());
         } catch (Exception ex) {
             Logger.printException(() -> "Theme effect: could not add to the main screen", ex);
         }

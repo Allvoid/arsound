@@ -179,7 +179,7 @@ final class WaveBuilder {
     List<String> buildStation(String seed, int count) throws Exception {
         List<WaveSource> sources = WaveSource.chosen();
         Set<String> never = new HashSet<>(WaveMemory.ledger().resting(System.currentTimeMillis()));
-        never.addAll(TrackDislikes.getAll().keySet());
+        if (TrackDislikes.isEnabled()) never.addAll(TrackDislikes.getAll().keySet());
         never.addAll(alreadyQueued);
         never.add(seed);
 
@@ -211,7 +211,7 @@ final class WaveBuilder {
             stage.shutdownNow();
         }
         // No liked tracks are held back: a station is for the track the person chose, but artist diversity & dislikes still apply.
-        Map<String, Integer> dislikedArtists = TrackDislikes.artistCounts();
+        Map<String, Integer> dislikedArtists = TrackDislikes.isEnabled() ? TrackDislikes.artistCounts() : Collections.emptyMap();
         List<String> result = finish(
                 new WaveMixer(never, Collections.emptyList(), random, WaveBuilder::artistKeyOf, dislikedArtists,
                         recentArtists(seed), WaveMixer.DEFAULT_MAX_PER_ARTIST).mix(offers, count * 3),
@@ -307,7 +307,7 @@ final class WaveBuilder {
      * the playing one) or came earlier in this batch, respecting the user's "merge edited versions" setting ({@link WaveDedupe}).
      */
     private List<String> finish(List<String> mixed, String playing, int count, boolean includeRecent) {
-        List<SongRef> dislikedSongs = TrackDislikes.songs();
+        List<SongRef> dislikedSongs = TrackDislikes.isEnabled() ? TrackDislikes.songs() : Collections.emptyList();
         List<SongRef> present = WaveDedupe.songsOf(alreadyQueued, KnownTracks::get);
         if (includeRecent && !recentHistory.isEmpty()) {
             present.addAll(WaveDedupe.songsOf(recentHistory, KnownTracks::get));

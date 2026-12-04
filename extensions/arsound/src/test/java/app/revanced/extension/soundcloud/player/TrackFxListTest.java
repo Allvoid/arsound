@@ -68,12 +68,12 @@ public class TrackFxListTest {
     }
 
     @Test
-    public void theOldestTracksGoWhenThereAreTooMany() {
+    public void anOlderTrackKeepsItsEffectsAfterFiveHundredEntries() {
         TrackFxList list = new TrackFxList();
-        for (int i = 0; i < TrackFxList.MAX_TRACKS + 3; i++) list.put("soundcloud:tracks:" + i, VersionStrength.LOW, null);
-        assertEquals(TrackFxList.MAX_TRACKS, list.size());
-        assertTrue(list.get("soundcloud:tracks:0").isEmpty());
-        assertEquals(VersionStrength.LOW, list.get("soundcloud:tracks:" + (TrackFxList.MAX_TRACKS + 2)).reverb);
+        for (int i = 0; i < 503; i++) list.put("soundcloud:tracks:" + i, VersionStrength.LOW, null);
+        assertEquals(503, TrackFxList.parse(list.format()).size());
+        assertEquals(VersionStrength.LOW, list.get("soundcloud:tracks:0").reverb);
+        assertEquals(VersionStrength.LOW, list.get("soundcloud:tracks:502").reverb);
     }
 
     @Test

@@ -2,119 +2,181 @@ package app.revanced.extension.soundcloud.branding;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.Build;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 import app.revanced.extension.shared.Logger;
 
 /**
  * Which launcher entry is enabled. Every icon variant is its own entry (an activity alias of SoundCloud's start
- * screen), and only one of them is enabled. SoundCloud's own icon switch disables the start screen itself, which also
- * breaks the app restart and links that open it, so the start screen keeps no launcher entry and is never disabled.
+ * screen), and only one of them is enabled.
  */
 final class LauncherAlias {
-    /** Must match the alias names the branding patch adds to the manifest. */
-    static final String ALIAS_PREFIX = "com.soundcloud.android.launcher.ArsoundIcon_";
+    private static final String PREFERENCES_NAME = "arsound_app_icon";
+    private static final String CHOSEN = "chosen";
 
     private LauncherAlias() {
     }
 
-    private static ComponentName component(Context context, String id) {
-        return new ComponentName(context.getPackageName(), ALIAS_PREFIX + id);
+    private static ComponentName component(Context context, String className) {
+        return new ComponentName(context.getPackageName(), className);
     }
 
-    /** The variant chosen last, remembered so the picker does not ask the system about some 155 entries each time. */
-    private static final String PREFERENCES_NAME = "arsound_app_icon";
-    private static final String CHOSEN = "chosen";
-
-    private static android.content.SharedPreferences preferences(Context context) {
+    private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
     }
 
-    /** Whether the launcher entry of the variant is on: switched on, or the default one never switched. */
-    private static boolean isOn(PackageManager manager, Context context, String id) {
-        int state = manager.getComponentEnabledSetting(component(context, id));
-        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && id.equals(IconCatalog.defaultId()));
+    /** Returns every MAIN/LAUNCHER activity or activity-alias currently active for this package. */
+    private static List<String> activeLauncherClasses(Context context, PackageManager manager) {
+        Intent query = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(context.getPackageName());
+        List<ResolveInfo> resolved = manager.queryIntentActivities(query, 0);
+        List<String> names = new ArrayList<>(resolved.size());
+        for (ResolveInfo info : resolved) {
+            if (info.activityInfo != null && info.activityInfo.name != null) names.add(info.activityInfo.name);
+        }
+        return names;
+    }
+
+    private static boolean isTargetActivityDisabled(Context context, PackageManager manager) {
+        try {
+            return manager.getComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY))
+                    == PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private static boolean isComponentEnabledOrDefault(PackageManager manager, ComponentName name, String defaultAlias) {
+        try {
+            int state = manager.getComponentEnabledSetting(name);
+            return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && name.getClassName().equals(defaultAlias));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /** Re-enables LauncherActivity if an earlier build's native SoundCloud switcher disabled it. */
+    static void healIfNeeded(Context context) {
+        try {
+            PackageManager manager = context.getPackageManager();
+            if (!isTargetActivityDisabled(context, manager)) return;
+            manager.setComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+            Logger.printInfo(() -> "Re-enabled disabled LauncherActivity");
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not heal LauncherActivity state", ex);
+        }
     }
 
     /** The variant whose launcher entry is enabled; the default one if the user never changed it. */
     static String current(Context context) {
+        healIfNeeded(context);
         PackageManager manager = context.getPackageManager();
         String chosen = preferences(context).getString(CHOSEN, null);
-        try {
-            // The remembered one, checked with one question to the system.
-            if (chosen != null && isOn(manager, context, chosen)) return chosen;
-            // Never changed: the default entry is on as the manifest made it.
-            if (chosen == null && isOn(manager, context, IconCatalog.defaultId())
-                    && manager.getComponentEnabledSetting(component(context, IconCatalog.defaultId()))
-                    == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
-                return IconCatalog.defaultId();
-            }
-        } catch (Exception ignored) {
-            // An alias missing from the manifest: the whole list is asked.
+        List<String> active = activeLauncherClasses(context, manager);
+        String found = LauncherSwitchPlan.resolveCurrent(active, chosen, IconCatalog.defaultId(), IconCatalog::isKnown);
+        if (!found.equals(chosen)) {
+            preferences(context).edit().putString(CHOSEN, found).apply();
         }
-        String found = scan(context, manager);
-        preferences(context).edit().putString(CHOSEN, found).apply();
         return found;
     }
 
-    /** Asks the system about every entry: for an install that changed the icon before it was remembered. */
-    private static String scan(Context context, PackageManager manager) {
-        for (String[] row : IconCatalog.rows()) {
-            try {
-                if (manager.getComponentEnabledSetting(component(context, row[0]))
-                        == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-                    return row[0];
-                }
-            } catch (Exception ignored) {
-                // An alias missing from the manifest.
-            }
-        }
-        return IconCatalog.defaultId();
-    }
-
     /**
-     * Shows another icon. The new entry is enabled before the old one is disabled, so the app always has one.
-     * The launcher redraws within a few seconds; some launchers drop the shortcut from the home screen.
+     * Shows another icon. Commits the choice synchronously, re-enables {@code LauncherActivity} if needed, enables
+     * only the chosen alias, and disables all other active launcher components (atomically on Android 13+).
      */
     static boolean apply(Context context, String id) {
         try {
             PackageManager manager = context.getPackageManager();
             String before = preferences(context).getString(CHOSEN, null);
-            manager.setComponentEnabledSetting(component(context, id),
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-            if (before != null) {
-                // The one shown so far and the default one are all there is to switch off.
-                for (String other : new String[]{before, IconCatalog.defaultId()}) {
-                    if (!other.equals(id) && isOn(manager, context, other)) {
-                        manager.setComponentEnabledSetting(component(context, other),
-                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-                    }
-                }
-                preferences(context).edit().putString(CHOSEN, id).apply();
-                BrandMark.onIconChanged(id);
-                Logger.printInfo(() -> "App icon changed to " + id);
-                return true;
-            }
-            for (String[] row : IconCatalog.rows()) {
-                if (row[0].equals(id)) continue;
-                ComponentName other = component(context, row[0]);
-                int state = manager.getComponentEnabledSetting(other);
-                // The default entry is enabled by the manifest, so it is switched off explicitly.
-                boolean enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                        || (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && row[0].equals(IconCatalog.defaultId()));
-                if (enabled) {
-                    manager.setComponentEnabledSetting(other,
-                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            // Commit synchronously before PackageManager flips component states in case the launcher/OS kills the task.
+            preferences(context).edit().putString(CHOSEN, id).commit();
+
+            List<String> active = activeLauncherClasses(context, manager);
+            boolean targetDisabled = isTargetActivityDisabled(context, manager);
+            LauncherSwitchPlan.Plan plan = LauncherSwitchPlan.build(
+                    id, IconCatalog.defaultId(), before, active, targetDisabled);
+
+            String defaultAlias = LauncherSwitchPlan.ALIAS_PREFIX + IconCatalog.defaultId();
+            List<String> toDisable = new ArrayList<>();
+            for (String className : plan.disableComponents) {
+                ComponentName candidate = component(context, className);
+                if (active.contains(className) || isComponentEnabledOrDefault(manager, candidate, defaultAlias)) {
+                    toDisable.add(className);
                 }
             }
-            preferences(context).edit().putString(CHOSEN, id).apply();
+
+            if (!applyAtomicallyIfSupported(context, manager, plan, toDisable)) {
+                applySequentially(context, manager, plan, toDisable);
+            }
+
             BrandMark.onIconChanged(id);
-            Logger.printInfo(() -> "App icon changed to " + id);
+            List<String> after = activeLauncherClasses(context, manager);
+            Logger.printInfo(() -> "App icon changed to " + id + " (active: " + after + ")");
             return true;
         } catch (Exception ex) {
             Logger.printException(() -> "Could not change the app icon", ex);
             return false;
+        }
+    }
+
+    private static boolean applyAtomicallyIfSupported(Context context,
+                                                      PackageManager manager,
+                                                      LauncherSwitchPlan.Plan plan,
+                                                      List<String> toDisable) {
+        if (Build.VERSION.SDK_INT < 33) return false;
+        try {
+            Class<?> settingClass = Class.forName("android.content.pm.PackageManager$ComponentEnabledSetting");
+            Constructor<?> ctor = settingClass.getConstructor(ComponentName.class, int.class, int.class);
+            Method batchMethod = PackageManager.class.getMethod("setComponentEnabledSettings", List.class);
+
+            List<Object> batch = new ArrayList<>();
+            if (plan.enableLauncherActivity) {
+                batch.add(ctor.newInstance(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
+                        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP));
+            }
+            batch.add(ctor.newInstance(component(context, plan.enableAlias),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP));
+            for (String className : toDisable) {
+                batch.add(ctor.newInstance(component(context, className),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP));
+            }
+            batchMethod.invoke(manager, batch);
+            return true;
+        } catch (Throwable ex) {
+            Logger.printInfo(() -> "Atomic icon switch unavailable, using sequential update: " + ex);
+            return false;
+        }
+    }
+
+    private static void applySequentially(Context context,
+                                          PackageManager manager,
+                                          LauncherSwitchPlan.Plan plan,
+                                          List<String> toDisable) {
+        if (plan.enableLauncherActivity) {
+            manager.setComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+        }
+        manager.setComponentEnabledSetting(component(context, plan.enableAlias),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        for (String className : toDisable) {
+            try {
+                manager.setComponentEnabledSetting(component(context, className),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            } catch (Exception ex) {
+                Logger.printInfo(() -> "Could not disable launcher component " + className + ": " + ex);
+            }
         }
     }
 }

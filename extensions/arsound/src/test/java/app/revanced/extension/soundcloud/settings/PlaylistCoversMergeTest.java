@@ -63,14 +63,14 @@ public class PlaylistCoversMergeTest {
     }
 
     @Test
-    public void aHugePictureAndAHugeCountAreCut() {
+    public void largePictureAndCoverCollectionAreKept() {
         StringBuilder big = new StringBuilder();
         for (int i = 0; i < 400_001; i++) big.append('A');
-        assertTrue(PlaylistCoversMerge.read(coversJson("p:1", big.toString())).isEmpty());
+        assertEquals(big.toString(), PlaylistCoversMerge.read(coversJson("p:1", big.toString())).get("p:1"));
 
         Map<String, String> many = new LinkedHashMap<>();
         for (int i = 0; i < 500; i++) many.put("p:" + i, "QUJD");
-        assertEquals(400, PlaylistCoversMerge.read(PlaylistCoversMerge.write(many)).size());
+        assertEquals(500, PlaylistCoversMerge.read(PlaylistCoversMerge.write(many)).size());
     }
 
     @Test

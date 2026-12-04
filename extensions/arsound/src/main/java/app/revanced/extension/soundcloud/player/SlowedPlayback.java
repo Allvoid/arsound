@@ -10,6 +10,8 @@ import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.regex.Pattern;
 
 import app.revanced.extension.shared.Logger;
@@ -45,8 +47,8 @@ public final class SlowedPlayback {
     private static Boolean alreadyRetimed;
     /** Bumped by every read of the title, so a read that finishes late (the setting changed meanwhile) is dropped. */
     private static int titleReads;
-    /** Whether the speed of the player is one set here: only then normal speed is put back. Player thread. */
-    private static boolean slowedHere;
+    /** Players whose speed was set here: only then normal speed is put back, without affecting other wrappers. */
+    private static final Set<Object> slowedPlayers = Collections.newSetFromMap(new WeakHashMap<>());
     /** Whether the track that plays has a speed of its own other than normal: then it is kept up with the common choice off. */
     private static volatile boolean ownSpeedNow;
 
@@ -216,7 +218,11 @@ public final class SlowedPlayback {
         // The title is still being read: the apply that follows it decides. A speed of the track's own needs no title.
         if (base == null || (retimed == null && own == null)) return;
         // A speed SoundCloud set itself is not reset: only a slowdown made here is undone.
-        if (!slowed && !slowedHere) return;
+        boolean wasSlowedHere;
+        synchronized (lock) {
+            wasSlowedHere = slowedPlayers.contains(base);
+        }
+        if (!slowed && !wasSlowedHere) return;
         float factor = slowed ? TrackVersions.factorOf(wanted) : 1f;
         try {
             Object exo = exoPlayer(base);
@@ -225,11 +231,17 @@ public final class SlowedPlayback {
             // The pitch follows the speed: slower and lower, as a record played slower.
             Object speedAndPitch = parameters.newInstance(factor, factor);
             if (getParameters != null && speedAndPitch.equals(getParameters.invoke(exo))) {
-                slowedHere = slowed;
+                synchronized (lock) {
+                    if (slowed) slowedPlayers.add(base);
+                    else slowedPlayers.remove(base);
+                }
                 return;
             }
             setParameters.invoke(exo, speedAndPitch);
-            slowedHere = slowed;
+            synchronized (lock) {
+                if (slowed) slowedPlayers.add(base);
+                else slowedPlayers.remove(base);
+            }
             Logger.printInfo(() -> "Slowed playback: " + (again ? "the speed was lost, set again: " : "") + (slowed ? wanted.key + " at " : "normal speed, ") + factor + " for " + urn
                     + (own != null ? " (the track's own speed)"
                     : Boolean.TRUE.equals(retimed) ? " (its title says it is at another speed already)" : ""));

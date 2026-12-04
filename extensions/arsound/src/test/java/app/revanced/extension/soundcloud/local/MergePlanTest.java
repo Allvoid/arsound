@@ -52,29 +52,62 @@ public class MergePlanTest {
     }
 
     @Test
-    public void tracksOverTheLimitAreCountedNotAdded() {
+    public void tracksOverTheLimitGoToPhoneInOrder() {
         MergePlan plan = editable(2, 3);
         plan.offer("A", "a", false);
         plan.offer("B", "b", false);
         plan.offer("C", "c", false);
-        assertEquals(1, plan.incoming().size());
+        assertEquals(3, plan.incoming().size());
+        assertEquals(1, plan.sentCount());
         assertEquals(2, plan.overLimit());
+        assertEquals(0, plan.filesOnPhone());
+        assertEquals(Arrays.asList("b", "c"), plan.phoneEntries());
     }
 
     @Test
-    public void recheckSkipsWhatCameMeanwhileAndWhatNoLongerFits() {
+    public void targetAlreadyAtLimitAddsEverythingOnPhoneWithoutServerSave() {
+        MergePlan plan = editable(500, 500, "existing");
+        plan.offer("A", "a", false);
+        plan.offer("B", "b", false);
+        plan.offer("A", "a", false);
+        assertFalse(plan.hasServerTracks());
+        assertEquals(0, plan.sentCount());
+        assertEquals(2, plan.overLimit());
+        assertEquals(1, plan.duplicates());
+        assertEquals(Arrays.asList("a", "b"), plan.phoneEntries());
+    }
+
+    @Test
+    public void recheckMovesOverflowTracksToPhoneAndSkipsArrivals() {
         MergePlan plan = editable(0, 3);
         plan.offer("A", "a", false);
         plan.offer("B", "b", false);
         plan.offer("C", "c", false);
-        // Meanwhile "a" came to the playlist and it has another track: 2 + "b" fits, "c" does not.
-        plan.recheck(Arrays.asList("a", "x"));
+        plan.offer("D", "d", false);
+        // Meanwhile "a" and "d" arrived on the playlist: 2 + "b" fits on SoundCloud, "c" moves to the phone.
+        plan.recheck(Arrays.asList("a", "d"));
         assertTrue(plan.incoming().get(0).skipped);
         assertFalse(plan.incoming().get(1).skipped);
-        assertTrue(plan.incoming().get(2).skipped);
+        assertTrue(plan.incoming().get(1).server);
+        assertFalse(plan.incoming().get(2).skipped);
+        assertFalse(plan.incoming().get(2).server);
+        assertTrue(plan.incoming().get(3).skipped);
         assertEquals(1, plan.sentCount());
-        assertEquals(1, plan.duplicates());
+        assertEquals(2, plan.duplicates());
         assertEquals(1, plan.overLimit());
+        assertEquals(Collections.singletonList("c"), plan.phoneEntries());
+    }
+
+    @Test
+    public void filesAndOverflowStaySeparateInCountsAndCombinedOnPhone() {
+        MergePlan plan = editable(1, 2);
+        plan.offer("A", "a", false);
+        plan.offer("F", "file:/x.mp3", true);
+        plan.offer("B", "b", false);
+        assertEquals(1, plan.sentCount());
+        assertEquals(1, plan.filesOnPhone());
+        assertEquals(1, plan.overLimit());
+        assertEquals(Arrays.asList("file:/x.mp3", "b"), plan.phoneEntries());
     }
 
     @Test

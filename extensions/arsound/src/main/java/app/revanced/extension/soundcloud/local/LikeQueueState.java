@@ -31,8 +31,6 @@ final class LikeQueueState {
     private static final String HEADER = "arsound-like-queue 1";
     /** The last line of a file written whole. */
     private static final String END = "end";
-    /** Longest queue kept: far more than any transfer gives (a playlist holds 500 tracks). */
-    private static final int MAX_QUEUE = 20_000;
 
     private final Deque<String> pending = new ArrayDeque<>();
     /** The tracks that were queued in all, those liked or skipped and those still waiting. */
@@ -146,7 +144,7 @@ final class LikeQueueState {
                             if (!stamp.trim().isEmpty()) state.given.add(Stamp.parse(stamp));
                         }
                     }
-                } else if (line.startsWith("soundcloud:tracks:") && state.pending.size() < MAX_QUEUE) {
+                } else if (line.startsWith("soundcloud:tracks:")) {
                     state.pending.add(line);
                 }
             }
@@ -200,7 +198,7 @@ final class LikeQueueState {
             fresh.add(urn);
         }
         int count = 0;
-        for (int i = fresh.size() - 1; i >= 0 && pending.size() < MAX_QUEUE; i--) {
+        for (int i = fresh.size() - 1; i >= 0; i--) {
             pending.addLast(fresh.get(i));
             count++;
         }
@@ -373,7 +371,7 @@ final class LikeQueueState {
         Set<String> seen = new HashSet<>();
         for (String line : saved.split("\n")) {
             String urn = line.trim();
-            if (isTrackUrn(urn) && seen.add(urn) && state.pending.size() < MAX_QUEUE) state.pending.add(urn);
+            if (isTrackUrn(urn) && seen.add(urn)) state.pending.add(urn);
         }
         state.total = state.pending.size();
         return state;

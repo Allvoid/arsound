@@ -195,12 +195,12 @@ public class LyricsFileTest {
     }
 
     @Test
-    public void tooManyLinesAreRefused() throws Exception {
+    public void aFileWithMoreThanTwoThousandLinesIsKept() throws Exception {
         StringBuilder file = new StringBuilder("lines:\n");
-        for (int i = 0; i <= LyricsFile.MAX_LINES; i++) {
+        for (int i = 0; i <= 2000; i++) {
             file.append("- text: line ").append(i).append("\n  start_ms: ").append(i * 10).append("\n");
         }
-        assertRefused(LyricsFile.Failure.TOO_MANY_LINES, file.toString(), 0);
+        assertEquals(2001, LyricsFile.parse(file.toString(), 0).lines.length);
     }
 
     @Test
@@ -224,21 +224,12 @@ public class LyricsFileTest {
     }
 
     @Test
-    public void aTextOfIntsAndDecimalsReadsNumbers() {
-        assertEquals(17120, LyricsFile.number("17120", -1));
-        assertEquals(17120, LyricsFile.number("'17120'", -1));
-        assertEquals(17120, LyricsFile.number("\"17120.9\"", -1));
-        assertEquals(-1, LyricsFile.number("", -1));
-        assertEquals(-1, LyricsFile.number("soon", -1));
-    }
-
-    @Test
-    public void quotedTextKeepsTheSignsYamlEscapes() {
-        assertEquals("I'm", LyricsFile.scalar("'I''m'"));
-        assertEquals("a: b", LyricsFile.scalar("'a: b'"));
-        assertEquals("say \"hi\"", LyricsFile.scalar("\"say \\\"hi\\\"\""));
-        assertEquals("plain words", LyricsFile.scalar("plain words"));
-        assertEquals("", LyricsFile.scalar("|"));
+    public void flowStyleAndBlockScalarsFollowYaml() throws Exception {
+        LyricsFile.Result result = LyricsFile.parse(
+                "lines: [{text: '001', start_ms: 10.9}, {text: 'yes', start_ms: '20'}]\nplain: >-\n  a\n  b\n", 0);
+        assertArrayEquals(new String[]{"001", "yes"}, result.lines);
+        assertArrayEquals(new long[]{10, 20}, result.times);
+        assertEquals("a b", result.plain);
     }
 
     private static void assertRefused(LyricsFile.Failure reason, String file, long durationMs) {

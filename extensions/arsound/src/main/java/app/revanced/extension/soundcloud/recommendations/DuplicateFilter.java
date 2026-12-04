@@ -78,16 +78,15 @@ public final class DuplicateFilter {
     /**
      * Autoplay: recommendations appended after the current track. A track that stays in the play queue
      * ({@link AutoplayQueue#stayingUrns}: played, playing, or the user's own and waiting) is never queued again, with
-     * the filters on or off: SoundCloud asks for the same seed again and again, and its answer would bring back the
-     * recommendations already played. With the duplicate filter, their re-uploads are not queued either. The queue
-     * itself is the memory, so recommendations that were waiting and make way for new ones may come back.
+     * the filters on or off. With the duplicate filter, their re-uploads are skipped too. If the batch runs out of
+     * fresh tracks, {@link AutoplayQueue#retryEmptyRelated} can ask SoundCloud for a different seed.
      *
      * @param apiTracks {@code Iterable<ApiTrack>}.
      * @param seedUrn   The track the recommendations are for.
      */
     public static Iterator<?> filterAutoplay(Iterable<?> apiTracks, Object seedUrn) {
         // While "My Wave" plays, SoundCloud's own recommendations would queue up in front of the wave's next batch.
-        if (MyWave.isActive()) return new ArrayList<>().iterator();
+        if (MyWave.isActive()) return java.util.Collections.emptyIterator();
         boolean duplicates = Settings.isDuplicateFilterEnabled();
         boolean merge = Settings.isMergeEditedVersions();
         try {
@@ -110,11 +109,7 @@ public final class DuplicateFilter {
         }
     }
 
-    /**
-     * Filters SoundCloud's autoplay response. When every returned track is already in {@code stayingUrns} (SoundCloud
-     * keeps asking for the same seed and returning the same 24 tracks), recycles non-disliked tracks except the
-     * currently playing one so autoplay does not run dry and stall at the end of the last track.
-     */
+    /** Keeps at most one copy of each track and skips tracks already played in this queue. */
     static List<Object> filterAutoplayTracks(
             Iterable<?> apiTracks,
             String seedUrn,
@@ -126,39 +121,24 @@ public final class DuplicateFilter {
             Function<String, SongRef> knownTracks,
             Function<Object, Object> urnOf,
             Function<Object, SongFingerprint> fingerprintOf) {
-        List<Object> incoming = new ArrayList<>();
-        for (Object track : apiTracks) incoming.add(track);
-
         List<Object> result = new ArrayList<>();
         DuplicatePass pass = new DuplicatePass(isDisliked);
-        SongRef seed = duplicates && seedUrn != null ? knownTracks.apply(seedUrn) : null;
-        if (seed != null) pass.keep(seed.fingerprint(merge));
-        for (String urn : stayingUrns) {
+        List<String> excluded = new ArrayList<>(stayingUrns);
+        if (seedUrn != null) excluded.add(seedUrn);
+        if (playingUrn != null) excluded.add(playingUrn);
+        for (String urn : excluded) {
             pass.keepTrack(urn);
             SongRef queued = duplicates ? knownTracks.apply(urn) : null;
             if (queued != null) pass.keep(queued.fingerprint(merge));
         }
 
-        for (Object track : incoming) {
+        for (Object track : apiTracks) {
             Object urn = urnOf.apply(track);
-            if (pass.hasTrack(urn) || pass.dislikes(urn)) continue;
+            if (urn == null || pass.hasTrack(urn) || pass.dislikes(urn)) continue;
             SongFingerprint song = duplicates ? fingerprintOf.apply(track) : null;
-            if (pass.keeps(song)) result.add(track);
-        }
-
-        if (result.isEmpty() && !incoming.isEmpty()) {
-            DuplicatePass fallback = new DuplicatePass(isDisliked);
-            if (playingUrn != null) {
-                fallback.keepTrack(playingUrn);
-                SongRef playingSong = duplicates ? knownTracks.apply(playingUrn) : null;
-                if (playingSong != null) fallback.keep(playingSong.fingerprint(merge));
-            }
-            for (Object track : incoming) {
-                Object urn = urnOf.apply(track);
-                if (fallback.hasTrack(urn) || fallback.dislikes(urn)) continue;
-                SongFingerprint song = duplicates ? fingerprintOf.apply(track) : null;
-                if (fallback.keeps(song)) result.add(track);
-            }
+            if (!pass.keeps(song)) continue;
+            pass.keepTrack(TrackUrn.normalize(urn));
+            result.add(track);
         }
         return result;
     }

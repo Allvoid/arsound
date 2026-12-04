@@ -32,12 +32,12 @@ final class AudioDecoder {
      * @param maxMs The decoding stops after this much sound.
      * @throws IOException If the file has no audio or the phone cannot decode it.
      */
-    static Samples decode(File file, long maxMs, ResumableDownload.Cancel cancel, int expected) throws IOException {
-        return decode(file, maxMs, cancel, new MonoTarget(expected));
+    static Samples decode(File file, ResumableDownload.Cancel cancel, int expected) throws IOException {
+        return decode(file, cancel, new MonoTarget(expected));
     }
 
     /** The same into another target. */
-    static Samples decode(File file, long maxMs, ResumableDownload.Cancel cancel, PcmTarget target) throws IOException {
+    static Samples decode(File file, ResumableDownload.Cancel cancel, PcmTarget target) throws IOException {
         MediaExtractor extractor = new MediaExtractor();
         MediaCodec codec = null;
         try {
@@ -57,7 +57,7 @@ final class AudioDecoder {
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME));
             codec.configure(format, null, null, 0);
             codec.start();
-            return run(extractor, codec, format, maxMs, target, cancel);
+            return run(extractor, codec, format, target, cancel);
         } catch (IllegalStateException | IllegalArgumentException | SecurityException ex) {
             throw new IOException("The phone cannot decode this audio: " + ex.getMessage(), ex);
         } finally {
@@ -73,7 +73,7 @@ final class AudioDecoder {
         }
     }
 
-    private static Samples run(MediaExtractor extractor, MediaCodec codec, MediaFormat inputFormat, long maxMs,
+    private static Samples run(MediaExtractor extractor, MediaCodec codec, MediaFormat inputFormat,
                                PcmTarget target, ResumableDownload.Cancel cancel) throws IOException {
         int idleAfterEnd = 0;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -84,10 +84,9 @@ final class AudioDecoder {
         boolean inputDone = false;
         boolean outputDone = false;
         long frames = 0;
-        long maxFrames = Long.MAX_VALUE;
         short[] shorts = new short[0];
         float[] floats = new float[0];
-        while (!outputDone && frames < maxFrames) {
+        while (!outputDone) {
             if (cancel.isCancelled()) throw new ResumableDownload.Cancelled();
             if (!inputDone) {
                 int index = codec.dequeueInputBuffer(TIMEOUT_US);
@@ -122,14 +121,12 @@ final class AudioDecoder {
                     floatPcm = out.containsKey(MediaFormat.KEY_PCM_ENCODING)
                             && out.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;
                     target.start(rate, channels);
-                    maxFrames = maxMs * rate / 1000;
                 }
             } else if (index >= 0) {
                 if (rate == 0) {
                     // A decoder that never announced its format: the input format is what there is.
                     rate = intOf(inputFormat, MediaFormat.KEY_SAMPLE_RATE, 44_100);
                     target.start(rate, channels);
-                    maxFrames = maxMs * rate / 1000;
                 }
                 ByteBuffer buffer = codec.getOutputBuffer(index);
                 if (buffer != null && info.size > 0) {
@@ -137,7 +134,7 @@ final class AudioDecoder {
                     buffer.limit(info.offset + info.size);
                     buffer.order(ByteOrder.nativeOrder());
                     int samples = floatPcm ? info.size / 4 : info.size / 2;
-                    int count = (int) Math.min(samples / channels, maxFrames - frames);
+                    int count = samples / channels;
                     if (floats.length < samples) floats = new float[samples];
                     if (floatPcm) {
                         buffer.asFloatBuffer().get(floats, 0, samples);

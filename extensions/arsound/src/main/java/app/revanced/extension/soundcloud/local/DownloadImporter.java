@@ -127,7 +127,11 @@ final class DownloadImporter {
                 continue;
             }
             failures = 0;
-            if (answer == TrackAnswer.DELETED && importDownload(id) != null) {
+            if (answer == TrackAnswer.DELETED) {
+                if (importDownload(id) == null) {
+                    complete = false;
+                    continue;
+                }
                 found++;
                 Logger.printInfo(() -> "Downloaded track " + id + " was deleted on SoundCloud, imported");
             }

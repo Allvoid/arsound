@@ -49,14 +49,12 @@ public final class RemovedTracks {
     private static final int MAX_CHECKS = 30;
     /** How long a playlist is left alone after the API itself failed (an expired token, an outage, a rate limit). */
     private static final long RETRY_DELAY_MS = 15L * 60 * 1000;
-    /** An answer that is neither "exists" nor "deleted" is asked again this many times, then the track is forgotten. */
-    private static final int MAX_FAILED_CHECKS = 3;
 
     private static final Set<String> checking = Collections.newSetFromMap(new ConcurrentHashMap<>());
     /** Playlist to the time before which its removed tracks are not checked again. */
     private static final Map<String, Long> retryAt = new ConcurrentHashMap<>();
+    private static final Map<String, String> lastChecked = new ConcurrentHashMap<>();
     /** Track urn to the number of checks that got an unclear answer. */
-    private static final Map<String, Integer> failedChecks = new ConcurrentHashMap<>();
     private static volatile Set<String> deletedCache;
     private static final PositionStore POSITIONS = new PositionStore(PREFERENCES_NAME);
 
@@ -118,12 +116,15 @@ public final class RemovedTracks {
         String value = String.join("\n", snapshot);
         if (!value.equals(stored)) preferences.edit().putString(SNAPSHOT_PREFIX + playlist, value).apply();
 
-        if (missing.isEmpty() || isPostponed(playlist) || !checking.add(playlist)) return;
+        if (missing.isEmpty()) {
+            lastChecked.remove(playlist);
+            return;
+        }
+        if (isPostponed(playlist) || !checking.add(playlist)) return;
         Logger.printInfo(() -> "Tracks gone from " + playlist + ": " + missing);
         Utils.runOnBackgroundThread(() -> {
             try {
-                check(playlist, missing.subList(0, Math.min(missing.size(), MAX_CHECKS)),
-                        positions.subList(0, Math.min(positions.size(), MAX_CHECKS)));
+                check(playlist, missing, positions);
             } finally {
                 checking.remove(playlist);
             }
@@ -132,7 +133,9 @@ public final class RemovedTracks {
 
     private static void check(String playlist, List<String> missing, List<Integer> positions) {
         boolean changed = false;
-        for (int i = 0; i < missing.size(); i++) {
+        int start = (missing.indexOf(lastChecked.get(playlist)) + 1) % missing.size();
+        for (int checked = 0; checked < Math.min(missing.size(), MAX_CHECKS); checked++) {
+            int i = (start + checked) % missing.size();
             String urn = missing.get(i);
             String id = urn.substring(TRACK_PREFIX.length());
             TrackAnswer answer;
@@ -143,6 +146,7 @@ public final class RemovedTracks {
                 Logger.printInfo(() -> "Could not check the removed track " + urn + ": " + ex);
                 break;
             }
+            if (answer != TrackAnswer.API_FAILED) lastChecked.put(playlist, urn);
             if (answer == TrackAnswer.DELETED) {
                 keepDeleted(playlist, urn, positions.get(i));
                 changed = true;
@@ -154,13 +158,10 @@ public final class RemovedTracks {
                 Logger.printInfo(() -> "The API failed while checking " + playlist + ", the check is postponed");
                 retryAt.put(playlist, System.currentTimeMillis() + RETRY_DELAY_MS);
                 break;
-            } else if (failedChecks.merge(urn, 1, Integer::sum) < MAX_FAILED_CHECKS) {
-                continue;
             } else {
-                // The same unclear answer again and again: it is not going to change, the track is forgotten.
-                Logger.printInfo(() -> "Gave up checking the removed track " + urn);
+                Logger.printInfo(() -> "The track " + urn + " could not be checked; its place is kept");
+                continue;
             }
-            failedChecks.remove(urn);
             removeFromSnapshot(playlist, urn);
         }
         if (changed) PlaylistChanges.playlistChanged(playlist);

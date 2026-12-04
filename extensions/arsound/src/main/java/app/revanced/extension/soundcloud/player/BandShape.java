@@ -8,10 +8,8 @@ import app.revanced.extension.soundcloud.player.dsp.EffectParams;
  * the "advanced" mode on top of it, and the plain mode is the classic octaves at one octave wide with no shelf.
  * <p>
  * The stored form is text, so an old or hand-edited setting never breaks the sound: {@code "31.25:1;62.5:1;..."}
- * (frequency in hertz and width in octaves, one pair per band, lowest first) and {@code "110:0"} for the shelf (its
- * corner in hertz and its gain in millibels). Anything unreadable falls back to the classic band or to no shelf; every
- * value is kept within the range the sound can take, and the bands are kept in order so the curve of the settings screen
- * still goes from left to right. Pure arithmetic, so it runs in the JVM tests.
+ * (frequency in hertz and width in octaves, one pair per band) and {@code "110:0"} for the shelf (its
+ * corner in hertz and its gain in millibels). Each band keeps its identity and its own frequency within the DSP range.
  */
 final class BandShape {
     /** The narrowest and the widest a band may be, in octaves: narrower than a third of an octave is a whistle. */
@@ -22,10 +20,8 @@ final class BandShape {
     static final double SHELF_MIN_HZ = 40, SHELF_MAX_HZ = 400;
     /** How much quieter or louder the shelf may make the lows, in millibels. */
     static final int SHELF_MIN_MB = -1200, SHELF_MAX_MB = 1200;
-    /** The two neighbours keep at least this share of the frequency scale between them. */
-    private static final double MIN_GAP = 1.05;
 
-    /** The frequency of each band in hertz, lowest first, ascending. */
+    /** The frequency in hertz by band index. */
     final double[] hz;
     /** The width of each band in octaves. */
     final double[] width;
@@ -57,28 +53,14 @@ final class BandShape {
         return new BandShape(hz.clone(), width.clone(), clampShelfHz(cornerHz), clampShelfMb(millibels));
     }
 
-    /**
-     * One band moved on the scale, or made wider or narrower. The moved band is kept between its neighbours (the order
-     * always holds; the first band cannot go under {@link #MIN_HZ}, the last one over {@link #MAX_HZ}); the neighbours
-     * themselves stay where they are, and a move that would cross one stops at it.
-     */
+    /** Changes a single band, preserving the controls and settings of the other bands. */
     BandShape withBand(int index, double frequencyHz, double widthOctaves) {
         if (index < 0 || index >= hz.length) return this;
         double[] nextHz = hz.clone();
         double[] nextWidth = width.clone();
-        nextHz[index] = clamp(clampHz(frequencyHz), boundLow(index, nextHz), boundHigh(index, nextHz));
+        nextHz[index] = clampHz(frequencyHz);
         nextWidth[index] = roundWidth(clamp(widthOctaves, MIN_WIDTH, MAX_WIDTH));
         return new BandShape(nextHz, nextWidth, shelfHz, shelfMb);
-    }
-
-    /** The lowest frequency this band may take without crossing the one before it. */
-    private double boundLow(int index, double[] next) {
-        return index == 0 ? MIN_HZ : Math.max(MIN_HZ, next[index - 1] * MIN_GAP);
-    }
-
-    /** The highest frequency this band may take without crossing the one after it. */
-    private double boundHigh(int index, double[] next) {
-        return index == next.length - 1 ? MAX_HZ : Math.min(MAX_HZ, next[index + 1] / MIN_GAP);
     }
 
     /** The frequencies as whole hertz, for the curve of the settings screen. */
@@ -130,11 +112,6 @@ final class BandShape {
                 widths[i] = roundWidth(clamp(read(parts[1], widths[i]), MIN_WIDTH, MAX_WIDTH));
             }
         }
-        // Restore the entire grid before enforcing spacing. A valid saved grid must not be constrained by the
-        // classic position of a neighbour that has not been read yet.
-        for (int i = 1; i < hz.length; i++) hz[i] = Math.max(hz[i], hz[i - 1] * MIN_GAP);
-        hz[hz.length - 1] = Math.min(MAX_HZ, hz[hz.length - 1]);
-        for (int i = hz.length - 2; i >= 0; i--) hz[i] = Math.min(hz[i], hz[i + 1] / MIN_GAP);
         shape = new BandShape(hz, widths, shape.shelfHz, shape.shelfMb);
         if (shelf != null && !shelf.trim().isEmpty()) {
             String[] parts = shelf.split(":");

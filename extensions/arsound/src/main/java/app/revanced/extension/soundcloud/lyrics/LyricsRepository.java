@@ -165,7 +165,7 @@ public final class LyricsRepository {
         TrackQuery query = info.query();
         LyricsResult stored = cache().read(info.urn, query.signature);
         if (stored != null) return orRecognised(info, stored);
-        if (query.durationMs > LyricsFinder.MAX_TRACK_MS || query.variants.isEmpty()) {
+        if (query.variants.isEmpty()) {
             return orRecognised(info, LyricsResult.missing());
         }
         if (!isOnline()) return orRecognised(info, LyricsResult.offline());
@@ -222,6 +222,7 @@ public final class LyricsRepository {
         try {
             Logger.printInfo(() -> "Lyrics: asking LRCLIB again for " + info.urn);
             result = new LyricsFinder(new LrclibClient(http), request).find(query);
+            lrclibFailed.set(false);
             return result;
         } catch (IOException ex) {
             if (request.isCancelled()) throw ex;

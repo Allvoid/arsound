@@ -358,20 +358,24 @@ final class WallpaperRows {
         Toast.makeText(activity, text("Ставлю фон…", "Setting the background…"), Toast.LENGTH_SHORT).show();
         Context context = activity.getApplicationContext();
         Utils.runOnBackgroundThread(() -> {
-            File copy = new File(context.getCacheDir(), "arsound-own-wallpaper.tmp");
-            // A file the system says is too big is refused before a byte of it is copied.
+            File copy = null;
+            long usable = OwnPicture.usableOf(context.getCacheDir());
             long reported = reportedSize(context, picture);
             boolean tooBig = reported > WallpaperStore.MAX_OWN_BYTES;
-            // The copy needs room of its own: a full storage is told as that, not as an odd file.
-            boolean noRoom = !tooBig && !OwnPicture.hasRoom(reported, OwnPicture.usableOf(context.getCacheDir()));
+            boolean noRoom = !OwnPicture.hasRoom(reported, usable);
             boolean read = false;
             if (!tooBig && !noRoom) {
-                try (InputStream input = context.getContentResolver().openInputStream(picture);
-                     OutputStream output = new FileOutputStream(copy)) {
-                    if (input != null) {
-                        // The copy stops at the limit: a bigger file is not written to the end before it is refused.
-                        tooBig = BoundedCopy.copy(input, output, WallpaperStore.MAX_OWN_BYTES) < 0;
-                        read = !tooBig;
+                try {
+                    copy = File.createTempFile("arsound-own-wallpaper-", ".tmp", context.getCacheDir());
+                    try (InputStream input = context.getContentResolver().openInputStream(picture);
+                         OutputStream output = new FileOutputStream(copy)) {
+                        if (input != null) {
+                            long storageBudget = OwnPicture.copyBudget(usable);
+                            long limit = Math.min(storageBudget, WallpaperStore.MAX_OWN_BYTES);
+                            read = BoundedCopy.copy(input, output, limit) >= 0;
+                            tooBig = !read && limit == WallpaperStore.MAX_OWN_BYTES;
+                            noRoom = !read && !tooBig;
+                        }
                     }
                 } catch (Exception ex) {
                     noRoom = OwnPicture.isNoSpace(ex);
@@ -379,17 +383,17 @@ final class WallpaperRows {
                 }
             }
             boolean full = noRoom;
-            WallpaperStore.Result result = tooBig ? WallpaperStore.Result.TOO_BIG
-                    : read ? WallpaperStore.installOwnMedia(context, copy) : WallpaperStore.Result.FAILED;
+            WallpaperStore.Result result = read ? WallpaperStore.installOwnMedia(context, copy)
+                    : tooBig ? WallpaperStore.Result.TOO_BIG : WallpaperStore.Result.FAILED;
             boolean installed = result == WallpaperStore.Result.KEPT;
-            copy.delete();
+            if (copy != null) copy.delete();
             Utils.runOnMainThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (!installed) {
                     boolean russian = app.revanced.extension.soundcloud.shared.Lang.russian();
-                    Toast.makeText(activity, result == WallpaperStore.Result.TOO_BIG ? OwnPicture.tooBigText(russian)
-                                    : full ? OwnPicture.noRoomText(russian)
-                                    : text("Не получилось открыть этот файл: нужна картинка, GIF или видео, которые умеет открыть Android",
+                    Toast.makeText(activity, result == WallpaperStore.Result.TOO_BIG
+                                    ? text("Файл обоев больше 400 МиБ", "Wallpaper file is larger than 400 MiB")
+                                    : full ? OwnPicture.noRoomText(russian) : text("Не получилось открыть этот файл: нужна картинка, GIF или видео, которые умеет открыть Android",
                                     "Could not open this file: a picture, a GIF or a video that Android can open is needed"),
                             Toast.LENGTH_LONG).show();
                     return;

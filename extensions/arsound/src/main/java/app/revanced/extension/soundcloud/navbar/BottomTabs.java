@@ -4,6 +4,10 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 
+import com.soundcloud.android.foundation.navigation.NavigationModel;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -24,9 +28,7 @@ import app.revanced.extension.soundcloud.upsell.HidePaywallPatch;
  */
 @SuppressWarnings("unused")
 public final class BottomTabs {
-    /** Whether the button of each place of the list arranged last is shown; empty before any list. */
-    private static volatile List<Boolean> shown = Collections.emptyList();
-    /** The key ({@link #keyOf}) of the tab at each place of the list arranged last, null for a tab with none. */
+    /** The key ({@link #keyOf}) of the tab at each place of the last built menu, null for an action button. */
     private static volatile List<String> keys = Collections.emptyList();
     /**
      * The intent of the launch the start tab was opened for (weakly held). Back closes the activity and the process stays
@@ -56,26 +58,11 @@ public final class BottomTabs {
         try {
             List<?> all = TabOrder.reorder(withWave(tabs), BottomTabs::keyOf, TabChoice.order());
             TabOrder.Arranged<Object> arranged = TabOrder.arrange(all, BottomTabs::placementOf);
-            // The keys and marks describe the list handed back, place by place. With nothing hidden that is the list as
-            // it came, which can differ from the arranged order (the Upgrade tab may sit elsewhere in it).
-            boolean nothingHidden = arranged.hiddenCount() == 0;
-            List<?> result = nothingHidden ? all : arranged.tabs;
-            List<Boolean> marks = new java.util.ArrayList<>();
-            List<String> arrangedKeys = new java.util.ArrayList<>();
-            for (int i = 0; i < result.size(); i++) {
-                arrangedKeys.add(keyOf(result.get(i)));
-                marks.add(nothingHidden || arranged.shown.get(i));
-            }
-            shown = marks;
-            keys = arrangedKeys;
-            if (nothingHidden) return all;
+            if (arranged.hiddenCount() == 0) return all;
             Logger.printInfo(() -> "Bottom bar: " + arranged.hiddenCount() + " of " + tabs.size() + " tabs hidden");
             return arranged.tabs;
         } catch (Throwable ex) {
             Logger.printException(() -> "Could not arrange the tabs of the bottom bar", ex);
-            // The list goes back as it came, so the marks of a list arranged before do not fit it: no button is hidden.
-            shown = java.util.Collections.emptyList();
-            keys = java.util.Collections.emptyList();
             return tabs;
         }
     }
@@ -102,25 +89,33 @@ public final class BottomTabs {
         return null;
     }
 
+    /** Zero-based position of the Search tab in the last arranged bottom bar, or -1 if unknown. */
+    static int searchIndex() {
+        return keys.indexOf(TabChoice.SEARCH);
+    }
+
     private static TabOrder.Placement placementOf(Object tab) {
         if (HidePaywallPatch.isUpgradeTab(tab)) return TabOrder.Placement.LAST;
         TabKind kind = TabKind.of(tab);
         return kind != null && kind.isHidden() ? TabOrder.Placement.HIDDEN : TabOrder.Placement.STAYS;
     }
 
-    /**
-     * Injection point: the end of {@code MainNavigationView.setupMenuItems}. Hides the buttons of the tabs that
-     * {@link #arrange} marked hidden; the buttons of the others are left as SoundCloud made them.
-     */
-    public static void hideButtons(View navigationBar) {
+    /** Injection point after SoundCloud builds the menu from this exact navigation model. */
+    public static void hideButtons(View navigationBar, NavigationModel model) {
+        if (model == null) return;
         try {
-            List<Boolean> places = shown;
+            List<NavigationModel.Target> tabs = model.getItems();
             Menu menu = (Menu) navigationBar.getClass().getMethod("getMenu").invoke(navigationBar);
-            for (int i = 0; i < menu.size() && i < places.size(); i++) {
-                if (!places.get(i)) menu.getItem(i).setVisible(false);
+            List<String> placed = new ArrayList<>(tabs.size());
+            for (int i = 0; i < tabs.size(); i++) {
+                NavigationModel.Target tab = tabs.get(i);
+                placed.add(keyOf(tab));
+                MenuItem button = menu.findItem(i);
+                if (button != null && placementOf(tab) == TabOrder.Placement.HIDDEN) button.setVisible(false);
             }
+            keys = placed;
             restoreSelection(navigationBar, menu);
-            openStartTab(navigationBar, menu, places);
+            openStartTab(navigationBar, menu, placed);
         } catch (Throwable ex) {
             Logger.printException(() -> "Could not hide the buttons of the bottom bar", ex);
         }
@@ -135,30 +130,48 @@ public final class BottomTabs {
      * the same as a launch from here. The hook cannot see the saved instance state, so the start tab replaces that screen
      * once, 400 ms after the bar is built.
      */
-    private static void openStartTab(View navigationBar, Menu menu, List<Boolean> places) throws Exception {
+    private static void openStartTab(View navigationBar, Menu menu, List<String> placed) {
         android.app.Activity screen = activityOf(navigationBar);
         Object intent = screen == null ? null : screen.getIntent();
         if (!isNewLaunch(appliedFor.get(), intent)) return;
-        appliedFor = new java.lang.ref.WeakReference<>(intent);
         String wanted = TabChoice.start();
         if (wanted.isEmpty() || !launchedFromLauncher(navigationBar)) return;
-        List<String> placed = keys;
-        for (int i = 0; i < menu.size() && i < placed.size() && i < places.size(); i++) {
-            if (!wanted.equals(placed.get(i)) || !places.get(i)) continue;
-            int id = menu.getItem(i).getItemId();
-            int selected = (Integer) navigationBar.getClass().getMethod("getSelectedItemId").invoke(navigationBar);
-            if (selected == id) return;
-            // After the bar has its listeners: the tap must reach the navigation.
-            navigationBar.postDelayed(() -> {
-                try {
-                    navigationBar.getClass().getMethod("setSelectedItemId", int.class).invoke(navigationBar, id);
-                    Logger.printInfo(() -> "Bottom bar: started on the tab \"" + wanted + "\"");
-                } catch (Throwable ex) {
-                    Logger.printException(() -> "Could not open the start tab", ex);
+        int id = placed.indexOf(wanted);
+        MenuItem start = id < 0 ? null : menu.findItem(id);
+        if (start == null || !start.isVisible()) return;
+
+        CharSequence title = start.getTitle();
+        // The server can rebuild the menu while the activity is starting. Resolve the saved tab against the live
+        // menu after the listeners are installed so a shifted item ID cannot invoke the Create action.
+        navigationBar.postDelayed(() -> {
+            Object launch = screen.getIntent();
+            if (!navigationBar.isAttachedToWindow() || !isNewLaunch(appliedFor.get(), launch)
+                    || !launchedFromLauncher(navigationBar)) return;
+            try {
+                Menu currentMenu = (Menu) navigationBar.getClass().getMethod("getMenu").invoke(navigationBar);
+                MenuItem target = visibleButtonWithTitle(currentMenu, title);
+                if (target == null) return;
+                int currentId = target.getItemId();
+                Method selected = navigationBar.getClass().getMethod("getSelectedItemId");
+                if ((Integer) selected.invoke(navigationBar) != currentId) {
+                    navigationBar.getClass().getMethod("setSelectedItemId", int.class).invoke(navigationBar, currentId);
                 }
-            }, 400);
-            return;
+                if ((Integer) selected.invoke(navigationBar) == currentId) {
+                    appliedFor = new java.lang.ref.WeakReference<>(launch);
+                    Logger.printInfo(() -> "Bottom bar: started on the tab \"" + wanted + "\"");
+                }
+            } catch (Throwable ex) {
+                Logger.printException(() -> "Could not open the start tab", ex);
+            }
+        }, 650);
+    }
+
+    private static MenuItem visibleButtonWithTitle(Menu menu, CharSequence title) {
+        for (int i = 0; i < menu.size(); i++) {
+            MenuItem item = menu.getItem(i);
+            if (item.isVisible() && title.equals(item.getTitle())) return item;
         }
+        return null;
     }
 
     private static android.app.Activity activityOf(View view) {

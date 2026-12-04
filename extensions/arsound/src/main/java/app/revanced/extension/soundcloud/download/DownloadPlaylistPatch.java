@@ -349,6 +349,13 @@ public final class DownloadPlaylistPatch {
         check(context, null, DownloadPlaylistPatch::likedTrackIds, new int[]{0});
     }
 
+    /** Checks a user-selected batch of track ids (from multi-select) and offers to download the available ones. */
+    public static void downloadSelectedTracks(Context context, List<String> trackIds) {
+        if (context == null || trackIds == null || trackIds.isEmpty()) return;
+        List<String> copy = new ArrayList<>(trackIds);
+        check(context, null, () -> copy, new int[]{0});
+    }
+
     private interface TrackIds {
         /** @return The track ids, or null if the server did not answer. */
         List<String> get() throws Exception;
@@ -382,13 +389,14 @@ public final class DownloadPlaylistPatch {
 
     private static void checkNow(Context context, String playlistId, TrackIds trackIds, int[] imported) {
         try {
-            List<String> ids = trackIds.get();
-            if (ids == null) {
+            List<String> rawIds = trackIds.get();
+            if (rawIds == null) {
                 ProgressPill.onCheckFinished();
                 DownloadTrackPatch.showToast(context, text("Не удалось получить треки, ошибка " + lastError,
                         "Could not load the tracks, error " + lastError));
                 return;
             }
+            List<String> ids = new ArrayList<>(new java.util.LinkedHashSet<>(rawIds));
 
             // The playlist only contains the ids of most tracks, so the track details are requested separately.
 
@@ -652,7 +660,10 @@ public final class DownloadPlaylistPatch {
                 .setPositiveButton(text("Скачать " + toStart, "Download " + toStart),
                         (d, which) -> {
                             // The counter covers the protected tracks too: "0 of 15", not of the 12 that are files.
-                            if (!drmIds.isEmpty()) ProgressPill.onNativeQueued(drmIds);
+                            if (!drmIds.isEmpty()) {
+                                ProgressPill.onNativeQueued(drmIds);
+                                if (playlistId != null) setPlaylistDownloaded(playlistId, true);
+                            }
                             if (!downloadable.isEmpty()) downloadAll(context, playlistId, downloadable);
                             // DRM tracks go to SoundCloud's own offline download, queued as one batch so the native
                             // service starts once instead of spamming a notification per track.

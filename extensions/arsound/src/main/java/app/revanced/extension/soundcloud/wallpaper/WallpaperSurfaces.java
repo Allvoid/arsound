@@ -90,7 +90,9 @@ public final class WallpaperSurfaces {
      * the screen so that the wallpaper shows through.
      */
     public static void onFragmentViewCreated(View root) {
-        if (!active || root == null) return;
+        if (root == null) return;
+        app.revanced.extension.soundcloud.local.UniversalMultiSelect.attach(root);
+        if (!active) return;
         try {
             MainScreen screen = MainScreen.of(root.getContext());
             if (screen == null || !screen.hasWallpaper()) return;
@@ -177,6 +179,7 @@ public final class WallpaperSurfaces {
      */
     public static float profileTopBarAlpha(float alpha, Composer composer) {
         pendingProfileAlpha = -1f;
+        pendingStyle = null;
         if (!active) return alpha;
         View view = wallpaperView(composer);
         if (view == null) return alpha;
@@ -311,6 +314,7 @@ public final class WallpaperSurfaces {
     public static long topBarColour(Composer composer) {
         long surface = Colors.j(composer);
         pendingStyle = null;
+        pendingProfileAlpha = -1f;
         if (!active) return surface;
         View view = wallpaperView(composer);
         if (view == null) return surface;
@@ -375,7 +379,7 @@ public final class WallpaperSurfaces {
      */
     private static boolean onHeaderScreen(Composer composer) {
         try {
-            Object host = composer.D(AndroidCompositionLocals_androidKt.getLocalView());
+            Object host = composer.E(AndroidCompositionLocals_androidKt.getLocalView());
             if (!(host instanceof View)) return false;
             View view = (View) host;
             MainScreen screen = MainScreen.of(view.getContext());
@@ -395,7 +399,7 @@ public final class WallpaperSurfaces {
     /** The view of the Compose content if it belongs to a main screen that shows the wallpaper, else null. */
     private static View wallpaperView(Composer composer) {
         try {
-            Object host = composer.D(AndroidCompositionLocals_androidKt.getLocalView());
+            Object host = composer.E(AndroidCompositionLocals_androidKt.getLocalView());
             if (!(host instanceof View)) return null;
             View view = (View) host;
             MainScreen screen = MainScreen.of(view.getContext());

@@ -28,8 +28,8 @@ public final class WaveformColours {
             // The original look keeps SoundCloud's own orange.
             if (colours == null) return;
             int accent = colours[1];
-            paint(waveform, "w").setColor(accent);
-            paint(waveform, "x").setColor(Colors.blend(accent, 0xFFFFFFFF, 0.55f));
+            paint(waveform, "x").setColor(accent);
+            paint(waveform, "y").setColor(Colors.blend(accent, 0xFFFFFFFF, 0.55f));
         } catch (Throwable ex) {
             Logger.printException(() -> "Could not recolour the waveform", ex);
         }

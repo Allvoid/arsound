@@ -42,10 +42,10 @@ set "SIGN_JDK=C:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot"
 if exist "%SIGN_JDK%\bin\java.exe" set "JAVA_HOME=%SIGN_JDK%"
 if not defined JAVA_HOME set "JAVA_HOME=%SIGN_JDK%"
 if not defined ANDROID_HOME set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
-set "APK_IN=local\apk\soundcloud-2026.10.14-merged.apk"
-set "APK_OUT=local\out\arsound-2026.10.14"
+set "APK_IN=local\apk\soundcloud-2026.12.03-merged.apk"
+set "APK_OUT=local\out\arsound-2026.12.03"
 if "%ABI%"=="arm64" (
-  set "APK_IN=local\apk\soundcloud-2026.10.14-arm64-merged.apk"
+  set "APK_IN=local\apk\soundcloud-2026.12.03-arm64-merged.apk"
   set "APK_OUT=%APK_OUT%-arm64"
 )
 set "PACKAGE_ARGS="

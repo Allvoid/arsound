@@ -24,7 +24,7 @@ final class NeteaseFinder {
 
     /** @return Found, instrumental or missing. A failed request throws: it says nothing about the track. */
     LyricsResult find(TrackQuery query) throws IOException {
-        if (query.durationMs > LyricsFinder.MAX_TRACK_MS || query.variants.isEmpty()) return LyricsResult.missing();
+        if (query.variants.isEmpty()) return LyricsResult.missing();
         TrackQuery.Variant first = query.variants.get(0);
         stopIfCancelled();
         List<LyricsRecord> songs = client.search((first.artist + " " + first.track).trim());

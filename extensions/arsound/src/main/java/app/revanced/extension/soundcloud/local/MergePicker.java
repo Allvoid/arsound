@@ -378,13 +378,13 @@ final class MergePicker {
         // The tracks of a playlist on SoundCloud count against the limit; the ones of imported files do not,
         // so this is an upper estimate.
         int total = Math.max(target.serverCount, 0) + sum;
-        boolean over = total > PlaylistMerge.MAX_TRACKS;
-        summary.setTextColor(over ? error : secondary);
-        summary.setText(over
-                ? text("Выбрано: " + ticked + " · всего до " + total + " треков, а в плейлисте их не больше " + PlaylistMerge.MAX_TRACKS
-                        + ": лишние не поместятся",
-                "Ticked: " + ticked + " · up to " + total + " tracks, a playlist holds " + PlaylistMerge.MAX_TRACKS
-                        + " at most: the rest will not fit")
+        int over = total - PlaylistMerge.MAX_TRACKS;
+        summary.setTextColor(over > 0 ? accent : secondary);
+        summary.setText(over > 0
+                ? text("Выбрано: " + ticked + " · всего до " + total + " треков: SoundCloud хранит до " + PlaylistMerge.MAX_TRACKS
+                        + ", остальные (до " + over + ") добавятся только на этом телефоне",
+                "Ticked: " + ticked + " · up to " + total + " tracks: SoundCloud keeps " + PlaylistMerge.MAX_TRACKS
+                        + " at most, the rest (up to " + over + ") will be added on this phone only")
                 : text("Выбрано: " + ticked + " · в плейлисте будет до " + total + " из " + PlaylistMerge.MAX_TRACKS,
                 "Ticked: " + ticked + " · up to " + total + " of " + PlaylistMerge.MAX_TRACKS + " tracks in the playlist"));
     }

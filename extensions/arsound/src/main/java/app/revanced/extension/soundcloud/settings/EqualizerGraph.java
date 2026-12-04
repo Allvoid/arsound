@@ -52,6 +52,7 @@ final class EqualizerGraph extends View {
     private int dragging = -1;
     private int selected = -1;
     private float dragGrow;
+    private float dragOffsetY;
     private Listener listener;
     private IntConsumer selectListener;
 
@@ -265,17 +266,15 @@ final class EqualizerGraph extends View {
     public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                int nearest = 0;
-                for (int i = 1; i < shown.length; i++) {
-                    if (Math.abs(xOf(i) - event.getX()) < Math.abs(xOf(nearest) - event.getX())) nearest = i;
-                }
-                if (Math.abs(xOf(nearest) - event.getX()) > 40 * density) return false;
+                int nearest = handleAt(event.getX(), event.getY());
+                if (nearest < 0) return false;
                 if (morph != null) morph.cancel();
                 // A handle let go of a moment ago is still shrinking: it must not end this drag when it finishes.
                 // Cancelling keeps the current dragGrow, the new grow goes on from it.
                 if (shrink != null) shrink.cancel();
                 if (grow != null) grow.cancel();
                 dragging = nearest;
+                dragOffsetY = yOf(shown[nearest]) - event.getY();
                 if (selectListener != null) selectListener.accept(nearest);
                 getParent().requestDisallowInterceptTouchEvent(true);
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -286,12 +285,11 @@ final class EqualizerGraph extends View {
                     invalidate();
                 });
                 grow.start();
-                move(event.getY());
                 return true;
             }
             case MotionEvent.ACTION_MOVE:
                 if (dragging < 0) return false;
-                move(event.getY());
+                move(event.getY() + dragOffsetY);
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
@@ -310,6 +308,23 @@ final class EqualizerGraph extends View {
             default:
                 return false;
         }
+    }
+
+    /** Starts a drag only on a handle, leaving the rest of the graph available for scrolling the page. */
+    private int handleAt(float x, float y) {
+        float radius = 24 * density;
+        float best = radius * radius;
+        int nearest = -1;
+        for (int i = 0; i < shown.length; i++) {
+            float dx = xOf(i) - x;
+            float dy = yOf(shown[i]) - y;
+            float distance = dx * dx + dy * dy;
+            if (distance < best) {
+                best = distance;
+                nearest = i;
+            }
+        }
+        return nearest;
     }
 
     private void move(float y) {

@@ -11,9 +11,8 @@ import app.revanced.patcher.returnType
 
 internal const val TRACK_PAGE_PRESENTER = "Lcom/soundcloud/android/playback/ui/TrackPagePresenter;"
 
-/** Starts a playback item: {@code BaseExoPlayer.f(PlaybackItem)}. */
+/** Starts a playback item: {@code BaseExoPlayer.<play>(PlaybackItem)}. */
 internal val BytecodePatchContext.playerPlayMethod by gettingFirstMethodDeclaratively {
-    name("f")
     definingClass("Lcom/soundcloud/android/exoplayer/BaseExoPlayer;")
     returnType("V")
     parameterTypes("Lcom/soundcloud/android/playback/core/PlaybackItem;")

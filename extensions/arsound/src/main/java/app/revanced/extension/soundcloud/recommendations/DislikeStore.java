@@ -46,8 +46,9 @@ final class DislikeStore {
     private static Map<String, String> loadTitles() {
         Map<String, String> result = new ConcurrentHashMap<>();
         SharedPreferences preferences = preferences(PREFERENCES_NAME);
-        if (preferences != null) {
-            for (Map.Entry<String, ?> entry : preferences.getAll().entrySet()) result.put(entry.getKey(), String.valueOf(entry.getValue()));
+        if (preferences == null) return result;
+        for (Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
+            result.put(entry.getKey(), String.valueOf(entry.getValue()));
         }
         titles = result;
         return result;

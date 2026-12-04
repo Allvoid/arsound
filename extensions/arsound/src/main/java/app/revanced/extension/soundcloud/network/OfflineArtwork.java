@@ -6,12 +6,17 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.AtomicFiles;
+import app.revanced.extension.soundcloud.shared.Reflect;
 
 /**
  * Covers for when there is no network.
@@ -167,29 +172,60 @@ public final class OfflineArtwork {
         return bytes;
     }
 
-    /** A fresh {@code okhttp3.Response} with the picture. OkHttp is not obfuscated: found by name. */
+    /** A fresh {@code okhttp3.Response} with the picture, resolved by type/signature so R8 obfuscation cannot break it. */
+    @SuppressWarnings("unchecked")
     private static Object response(Object request, byte[] bytes, String type, String cacheControl) throws Throwable {
         ClassLoader loader = request.getClass().getClassLoader();
         Class<?> requestClass = Class.forName("okhttp3.Request", false, loader);
+        Class<?> responseClass = Class.forName("okhttp3.Response", false, loader);
         Class<?> builderClass = Class.forName("okhttp3.Response$Builder", false, loader);
         Class<?> protocolClass = Class.forName("okhttp3.Protocol", false, loader);
         Class<?> bodyClass = Class.forName("okhttp3.ResponseBody", false, loader);
         Class<?> mediaTypeClass = Class.forName("okhttp3.MediaType", false, loader);
-        Object mediaType = mediaTypeClass.getMethod("parse", String.class).invoke(null, type);
-        Object body;
-        try {
-            body = bodyClass.getMethod("create", byte[].class, mediaTypeClass).invoke(null, bytes, mediaType);
-        } catch (NoSuchMethodException ex) {
-            body = bodyClass.getMethod("create", mediaTypeClass, byte[].class).invoke(null, mediaType, bytes);
+        Class<?> mediaTypeCompanion = Class.forName("okhttp3.MediaType$Companion", false, loader);
+        Class<?> headersBuilderClass = Class.forName("okhttp3.Headers$Builder", false, loader);
+        Class<?> bufferClass = Class.forName("okio.Buffer", false, loader);
+        Class<?> asBodyClass = Class.forName("okhttp3.ResponseBody$Companion$asResponseBody$1", false, loader);
+
+        Method parseMediaType = Reflect.method(mediaTypeCompanion,
+                m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == String.class && m.getReturnType() == mediaTypeClass);
+        Object mediaType = parseMediaType != null ? parseMediaType.invoke(null, type) : null;
+
+        Object buf = bufferClass.getConstructor().newInstance();
+        Method bufWrite = Reflect.method(bufferClass, m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == byte[].class);
+        bufWrite.invoke(buf, (Object) bytes);
+        Object body = asBodyClass.getConstructor(mediaTypeClass, long.class, bufferClass)
+                .newInstance(mediaType, (long) bytes.length, buf);
+
+        Object http11 = null;
+        for (Object constant : protocolClass.getEnumConstants()) {
+            if ("http/1.1".equals(String.valueOf(constant))) {
+                http11 = constant;
+                break;
+            }
         }
         Object builder = builderClass.getConstructor().newInstance();
-        builderClass.getMethod("request", requestClass).invoke(builder, request);
-        builderClass.getMethod("protocol", protocolClass).invoke(builder, protocolClass.getField("HTTP_1_1").get(null));
-        builderClass.getMethod("code", int.class).invoke(builder, 200);
-        builderClass.getMethod("message", String.class).invoke(builder, "OK");
-        builderClass.getMethod("header", String.class, String.class).invoke(builder, "Cache-Control", cacheControl);
-        builderClass.getMethod("body", bodyClass).invoke(builder, body);
-        return builderClass.getMethod("build").invoke(builder);
+        Reflect.field(builderClass, f -> f.getType() == requestClass && !Modifier.isStatic(f.getModifiers())).set(builder, request);
+        Reflect.field(builderClass, f -> f.getType() == protocolClass && !Modifier.isStatic(f.getModifiers())).set(builder, http11);
+        Reflect.field(builderClass, f -> f.getType() == int.class && !Modifier.isStatic(f.getModifiers())).setInt(builder, 200);
+        Reflect.field(builderClass, f -> f.getType() == String.class && !Modifier.isStatic(f.getModifiers())).set(builder, "OK");
+        Reflect.field(builderClass, f -> f.getType() == bodyClass && !Modifier.isStatic(f.getModifiers())).set(builder, body);
+        Field hbField = Reflect.field(builderClass, f -> f.getType() == headersBuilderClass && !Modifier.isStatic(f.getModifiers()));
+        if (hbField != null) {
+            Object hb = hbField.get(builder);
+            if (hb != null) {
+                Field listField = Reflect.field(headersBuilderClass, f -> List.class.isAssignableFrom(f.getType()) && !Modifier.isStatic(f.getModifiers()));
+                if (listField != null) {
+                    List<String> namesAndValues = (List<String>) listField.get(hb);
+                    if (namesAndValues != null) {
+                        namesAndValues.add("Cache-Control");
+                        namesAndValues.add(cacheControl);
+                    }
+                }
+            }
+        }
+        Method buildMethod = Reflect.method(builderClass, m -> m.getParameterTypes().length == 0 && m.getReturnType() == responseClass);
+        return buildMethod.invoke(builder);
     }
 
     /** Marks a cover as used now, so the trim keeps it. */

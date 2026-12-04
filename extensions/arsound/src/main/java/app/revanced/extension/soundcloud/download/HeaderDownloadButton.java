@@ -9,6 +9,7 @@ import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.shared.Urns;
 import app.revanced.extension.soundcloud.update.UpdateChecker;
+import app.revanced.extension.soundcloud.shared.KotlinUnit;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 
@@ -24,7 +25,7 @@ public final class HeaderDownloadButton {
     private static final Function0<Unit> LIKES_TAP = () -> {
         Activity activity = UpdateChecker.resumedActivity();
         if (activity != null) DownloadPlaylistPatch.checkLikes(activity);
-        return Unit.INSTANCE;
+        return KotlinUnit.INSTANCE;
     };
 
     private HeaderDownloadButton() {

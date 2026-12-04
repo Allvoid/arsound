@@ -19,7 +19,6 @@ import java.util.Set;
  */
 final class LyricsFinder {
     /** Longer than this is a mix or a set: no lyrics, no request. */
-    static final long MAX_TRACK_MS = 15 * 60 * 1000L;
 
     private static final int MAX_CALLS = 4;
     /** A record this good, found by an exact request or a search, ends the lookup. */
@@ -35,7 +34,7 @@ final class LyricsFinder {
 
     /** @return Found, instrumental or missing. A failed request throws: it says nothing about the track. */
     LyricsResult find(TrackQuery query) throws IOException {
-        if (query.durationMs > MAX_TRACK_MS || query.variants.isEmpty()) return LyricsResult.missing();
+        if (query.variants.isEmpty()) return LyricsResult.missing();
 
         List<RecordScorer.Score> pool = new ArrayList<>();
         Set<Long> seen = new HashSet<>();

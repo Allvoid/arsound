@@ -4,23 +4,23 @@ import java.nio.ByteBuffer;
 
 /**
  * Media3's {@code AudioProcessor} as SoundCloud's build has it after shrinking: the methods have short names. The real
- * names of this build: a = isEnded, b = queueInput, c = queueEndOfStream, d = getOutput, f = configure.
+ * names of this build (2026.12.03): b = isEnded, c = queueInput, d = queueEndOfStream, e = getOutput, g = configure.
  */
 public interface AudioProcessor {
     /** isEnded. */
-    boolean a();
+    boolean b();
 
     /** queueInput. */
-    void b(ByteBuffer input);
+    void c(ByteBuffer input);
 
     /** queueEndOfStream. */
-    void c();
+    void d();
 
     /** getOutput. */
-    ByteBuffer d();
+    ByteBuffer e();
 
     /** configure. */
-    AudioFormat f(AudioFormat inputFormat) throws Exception;
+    AudioFormat g(AudioFormat inputFormat) throws Exception;
 
     /** The real one throws unless an implementation overrides it. */
     default void flush() {

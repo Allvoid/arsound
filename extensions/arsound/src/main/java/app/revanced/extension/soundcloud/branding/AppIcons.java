@@ -47,6 +47,11 @@ public final class AppIcons {
         return LauncherAlias.apply(context, id);
     }
 
+    /** Re-enables {@code LauncherActivity} if an older SoundCloud switcher disabled it. */
+    public static void healIfNeeded(Context context) {
+        LauncherAlias.healIfNeeded(context);
+    }
+
     /** The adaptive icon of a variant, drawn in the launcher's own shape. */
     public static Drawable drawable(Context context, String id) {
         return IconArt.drawable(context, id);

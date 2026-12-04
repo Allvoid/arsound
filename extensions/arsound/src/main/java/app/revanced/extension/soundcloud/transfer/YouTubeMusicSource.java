@@ -29,7 +29,13 @@ final class YouTubeMusicSource extends TransferSource {
     private static final String CLIENT_VERSION = "1.20260121.03.00";
     private static final String USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
     private static final int MAX_PAGES = 200;
+
+    private static void checkPageBudget(int pagesRead) throws java.io.IOException {
+        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Reading YouTube Music stopped");
+        if (pagesRead >= MAX_PAGES) throw new TransferSource.IncompleteReadException("YouTube Music playlist or library exceeds the request budget; reading is incomplete");
+    }
 
     private YouTubeMusicSource() {
     }
@@ -90,12 +96,15 @@ final class YouTubeMusicSource extends TransferSource {
         if (!page.hasList) throw new NotAvailableException("No list in the answer for " + browseId);
         List<SourceTrack> tracks = new ArrayList<>(page.tracks);
         String next = page.continuation;
-        for (int pages = 1; next != null && pages < MAX_PAGES; pages++) {
+        java.util.Set<String> cursors = new java.util.HashSet<>();
+        while (next != null) {
+            checkPageBudget(cursors.size() + 1);
+            if (!cursors.add(next)) throw new TransferSource.IncompleteReadException("YouTube Music repeated a playlist page cursor");
             YouTubeMusicParser.TrackPage more = YouTubeMusicParser.nextPage(
                     browse(new JSONObject().put("continuation", next), cookies));
+            if (!more.hasList) throw new IncompleteReadException("YouTube Music did not return the next playlist page");
             tracks.addAll(more.tracks);
-            // The same token again would read the same page forever.
-            next = next.equals(more.continuation) ? null : more.continuation;
+            next = more.continuation;
         }
         String title = page.title.isEmpty() ? text("Плейлист из YouTube Music", "YouTube Music playlist") : page.title;
         return new SourceCollection(title, tracks);
@@ -192,9 +201,9 @@ final class YouTubeMusicSource extends TransferSource {
                 SourceList.UNKNOWN_COUNT, true));
         try {
             JSONObject answer = browse(new JSONObject().put("browseId", "FEmusic_liked_playlists"), cookies);
-            String asked = null;
             java.util.Set<String> seen = new java.util.HashSet<>();
-            for (int pages = 0; answer != null && pages < MAX_PAGES; pages++) {
+            java.util.Set<String> cursors = new java.util.HashSet<>();
+            while (answer != null) {
                 YouTubeMusicParser.PlaylistPage page = YouTubeMusicParser.playlists(answer);
                 for (String[] playlist : page.playlists) {
                     // A page given twice must not list its playlists twice.
@@ -204,10 +213,10 @@ final class YouTubeMusicSource extends TransferSource {
                             : Integer.parseInt(playlist[2]);
                     lists.add(new SourceList(YouTubeMusicLink.playlist(playlist[0]), playlist[1], count, false));
                 }
-                // The same token again is the same page again, as in read(): up to MAX_PAGES requests for nothing.
-                if (page.continuation == null || page.continuation.equals(asked)) break;
-                asked = page.continuation;
-                answer = browse(new JSONObject().put("continuation", asked), cookies);
+                if (page.continuation == null) break;
+                checkPageBudget(cursors.size() + 1);
+                if (!cursors.add(page.continuation)) throw new TransferSource.IncompleteReadException("YouTube Music repeated a library page cursor");
+                answer = browse(new JSONObject().put("continuation", page.continuation), cookies);
             }
         } catch (SignInExpiredException ex) {
             // The search's sign-in is the same: it is left to the search to forget, the user is told to sign in again.

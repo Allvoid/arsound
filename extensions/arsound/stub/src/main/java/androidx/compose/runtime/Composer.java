@@ -8,5 +8,5 @@ public interface Composer {
     void o();
 
     /** consume: the value of a composition local at this place. */
-    Object D(CompositionLocal<?> local);
+    Object E(CompositionLocal<?> local);
 }

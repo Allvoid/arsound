@@ -31,8 +31,9 @@ import app.revanced.extension.shared.Logger;
  * {@code OnItemTouchListener.a(MotionEvent)} onInterceptTouchEvent, {@code ItemTouchHelper.h} attach,
  * {@code ItemTouchHelper.r} startDrag, {@code Adapter.m(II)} notifyItemMoved (as called by {@code AdapterListUpdateCallback.e}, onMoved), {@code UniflowAdapter.h} items.
  */
-public final class DragReorder {
+public final class DragReorder implements SelectionController {
     private static final int TAG_WIGGLE = 0x7f_ad_50_01;
+    static final int TAG_MULTISELECT_INSTALLED = 0x7f_ad_50_21;
     /** The shrunk names of this app version, see the class comment. */
     private static final String ITEMS_FIELD = "h";
     private static final String NOTIFY_MOVED_METHOD = "m";
@@ -61,18 +62,22 @@ public final class DragReorder {
     private Object touchHelper;
     private boolean active;
     private boolean dragging;
+    private boolean reportedAdapterError;
     private View draggedView;
     private Drawable draggedOriginalBg;
     private float downX;
     private float downY;
     private View downChild;
+    private Object downItem;
+    private boolean suppressGesture;
     private boolean scrolled;
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
     private ViewTreeObserver.OnPreDrawListener dragCleanupListener;
     private final List<ObjectAnimator> wiggles = new ArrayList<>();
     private final GestureDetector gestures;
-    /** {@code UniflowAdapter.h}, found at the first use. */
+    /** {@code UniflowAdapter.h}, resolved before a touch listener is installed. */
     private Field itemsField;
+    private Method notifyMoved;
 
     /**
      * @param recycler The RecyclerView of a {@code UniflowAdapter} list.
@@ -88,10 +93,12 @@ public final class DragReorder {
         this.gestures = new GestureDetector(recycler.getContext(), new GestureDetector.SimpleOnGestureListener() {
             @Override
             public void onLongPress(MotionEvent event) {
-                if (dragging || event.getPointerCount() > 1) return;
-                View child = childUnder(event.getX(), event.getY());
-                if (child == null || !isMovable(child)) return;
-                Object item = itemAt(position(child));
+                View child = downChild;
+                if (dragging || scrolled || child == null || !recycler.isShown()) return;
+                Object item = itemForView(child);
+                if (item != downItem || item == null) return;
+                suppressGesture = true;
+                UniversalMultiSelect.cancelChildTouch(recycler, child, event);
                 if (!active) start(child, item);
                 startDrag(child);
             }
@@ -109,14 +116,21 @@ public final class DragReorder {
     }
 
     /** Exits rearrange / multi-select mode cleanly. */
-    void exitMode() {
+    @Override
+    public void exitMode() {
         finishDrag();
         stop();
     }
 
     /** Returns the adapter item currently bound to {@code child}, or null. */
-    Object itemForView(View child) {
-        return itemAt(position(child));
+    @Override
+    public Object itemForView(View child) {
+        return child == null || child.getParent() != recycler ? null : itemAt(position(child));
+    }
+
+    @Override
+    public List<Object> selectableItems() {
+        return movableItems();
     }
 
     /** Snapshot of all movable adapter items in current order. */
@@ -126,12 +140,19 @@ public final class DragReorder {
             for (Object item : items()) {
                 if (item != null && movable.test(item)) result.add(item);
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            reportAdapterError(ex);
         }
         return result;
     }
 
     public void install() throws Exception {
+        Object previous = recycler.getTag(TAG_MULTISELECT_INSTALLED);
+        if (previous instanceof DragReorder) return;
+        Class<?> adapterType = Class.forName("com.soundcloud.android.uniflow.android.UniflowAdapter", false, loader);
+        itemsField = adapterType.getDeclaredField(ITEMS_FIELD);
+        itemsField.setAccessible(true);
+        notifyMoved = adapterType.getMethod(NOTIFY_MOVED_METHOD, int.class, int.class);
         Class<?> hostType = Class.forName(
                 "com.soundcloud.android.libs.recyclerviewutils.touchhelpers.ItemDragCallback$DragHost", false, loader);
         // The host's three methods have obfuscated names that change between versions; their signatures tell
@@ -175,20 +196,29 @@ public final class DragReorder {
             if (method.getName().equals("a") && args != null && args.length == 1 && args[0] instanceof MotionEvent) {
                 return intercept((MotionEvent) args[0]);
             }
-            if (method.getName().equals("onTouchEvent")) return null;
+            if (method.getName().equals("onTouchEvent")) {
+                MotionEvent event = (MotionEvent) args[0];
+                if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    clearGesture();
+                }
+                return null;
+            }
+            if (method.getName().equals("d") && Boolean.TRUE.equals(args[0])) scrolled = true;
             return defaultValue(method);
         });
-        Field listeners = recyclerType.getDeclaredField("c0");
+        Field listeners = recyclerType.getDeclaredField("o0");
         listeners.setAccessible(true);
         //noinspection unchecked
         ((List<Object>) listeners.get(recycler)).add(0, listener);
+        if (previous instanceof UniversalMultiSelect) ((UniversalMultiSelect) previous).exitMode();
+        recycler.setTag(TAG_MULTISELECT_INSTALLED, this);
 
         // The observer of an attached view belongs to the whole window and keeps its listeners until the
         // window is gone, so this one is taken off when the list detaches (and put back if it returns).
         layoutListener = () -> {
             if (active) {
-                wiggleChildren();
-                if (modeHost != null) modeHost.onLayoutUpdated();
+                if (modeHost == null) wiggleChildren();
+                else modeHost.onLayoutUpdated();
             }
         };
         // Strip the opaque surface background & elevation SoundCloud's ItemDragCallback puts on dragged rows so the
@@ -220,6 +250,7 @@ public final class DragReorder {
             public void onViewDetachedFromWindow(View view) {
                 finishDrag();
                 stop();
+                clearGesture();
                 ViewTreeObserver observer = view.getViewTreeObserver();
                 if (observer.isAlive()) {
                     observer.removeOnGlobalLayoutListener(layoutListener);
@@ -246,50 +277,52 @@ public final class DragReorder {
      */
     private boolean intercept(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            // If the previous long-press ended without moving the row, ItemTouchHelper consumed ACTION_UP and
-            // never called onDrop(), leaving dragging=true. A fresh ACTION_DOWN always starts a new gesture.
-            if (dragging) finishDrag();
-            downX = event.getX();
-            downY = event.getY();
-            downChild = childUnder(downX, downY);
-            scrolled = false;
-        } else if (action == MotionEvent.ACTION_MOVE && !scrolled) {
-            float dy = Math.abs(event.getY() - downY);
-            float slop = active ? touchSlop * 1.5f : touchSlop;
-            if (dy > slop) scrolled = true;
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                if (dragging) finishDrag();
+                clearGesture();
+                downX = event.getX();
+                downY = event.getY();
+                downChild = childUnder(downX, downY);
+                Object item = itemForView(downChild);
+                if (item != null && movable.test(item)) downItem = item;
+                scrolled = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_UP:
+                if (Math.hypot(event.getX() - downX, event.getY() - downY) > touchSlop) scrolled = true;
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+                scrolled = true;
+                break;
         }
-        if (!dragging) {
-            gestures.onTouchEvent(event);
-        }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            View pressed = downChild;
-            downChild = null;
-            if (dragging) {
-                finishDrag();
-                return false;
-            }
-            if (active && action == MotionEvent.ACTION_UP) {
-                if (modeHost != null) {
-                    if (!scrolled) {
-                        View child = childUnder(event.getX(), event.getY());
-                        if (child == null) child = pressed;
-                        if (child != null && isMovable(child)) {
-                            Object item = itemAt(position(child));
-                            modeHost.onRowTapped(child, item);
-                        }
-                    }
-                    // Always consume ACTION_UP in multi-select mode so a tap (even with slight horizontal drift)
-                    // can never leak into ComposeView's Modifier.clickable and start playing a track.
-                    return true;
+        if (!dragging) gestures.onTouchEvent(event);
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return suppressGesture && !dragging;
+
+        boolean consumed = suppressGesture && !dragging;
+        if (dragging) {
+            finishDrag();
+        } else if (active && !consumed && action == MotionEvent.ACTION_UP) {
+            if (modeHost != null && downItem != null) {
+                if (!scrolled && downChild == childUnder(event.getX(), event.getY()) && downItem == itemForView(downChild)) {
+                    modeHost.onRowTapped(downChild, downItem);
                 }
-                if (!scrolled && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout()) {
-                    stop();
-                    return true;
-                }
+                consumed = true;
+            } else if (modeHost == null && !scrolled
+                    && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout()) {
+                stop();
+                consumed = true;
             }
         }
-        return false;
+        clearGesture();
+        return consumed;
+    }
+
+    private void clearGesture() {
+        downChild = null;
+        downItem = null;
+        suppressGesture = false;
     }
 
     private Object itemAt(int position) {
@@ -297,6 +330,7 @@ public final class DragReorder {
             List<Object> items = items();
             return position >= 0 && position < items.size() ? items.get(position) : null;
         } catch (Exception ex) {
+            reportAdapterError(ex);
             return null;
         }
     }
@@ -324,6 +358,7 @@ public final class DragReorder {
             Object holder = viewHolder(child);
             return (Integer) holder.getClass().getMethod("getBindingAdapterPosition").invoke(holder);
         } catch (Exception ex) {
+            reportAdapterError(ex);
             return -1;
         }
     }
@@ -334,12 +369,6 @@ public final class DragReorder {
 
     private List<Object> items() throws Exception {
         Object adapter = adapter();
-        if (itemsField == null) {
-            Class<?> type = Class.forName("com.soundcloud.android.uniflow.android.UniflowAdapter", false, loader);
-            Field field = type.getDeclaredField(ITEMS_FIELD);
-            field.setAccessible(true);
-            itemsField = field;
-        }
         //noinspection unchecked
         return (List<Object>) itemsField.get(adapter);
     }
@@ -349,8 +378,15 @@ public final class DragReorder {
             List<Object> items = items();
             return position >= 0 && position < items.size() && movable.test(items.get(position));
         } catch (Exception ex) {
+            reportAdapterError(ex);
             return false;
         }
+    }
+
+    private void reportAdapterError(Exception error) {
+        if (reportedAdapterError) return;
+        reportedAdapterError = true;
+        Logger.printException(() -> "Playlist reorder could not read the current row", error);
     }
 
     private boolean isMovable(View child) {
@@ -358,7 +394,44 @@ public final class DragReorder {
     }
 
     private boolean canMove(int from, int to) {
-        return isMovableAt(from) && isMovableAt(to);
+        try {
+            List<Object> rows = items();
+            if (from < 0 || from >= rows.size() || to < 0 || to >= rows.size()) return false;
+            Object picked = rows.get(from);
+            Object target = rows.get(to);
+            if (!movable.test(picked) || !movable.test(target)) return false;
+            allowedMoves.put(moveKey(from, to), new PendingMove(picked, target));
+            return true;
+        } catch (Exception ex) {
+            reportAdapterError(ex);
+            return false;
+        }
+    }
+
+    // The adapter may replace the list between the check and the move. Match the row objects by
+    // identity so that two occurrences of the same track cannot be mistaken for each other.
+    private final java.util.Map<Long, PendingMove> allowedMoves = new java.util.HashMap<>();
+
+    private static long moveKey(int from, int to) {
+        return ((long) from << 32) | (to & 0xFFFFFFFFL);
+    }
+
+    private static final class PendingMove {
+        final Object picked;
+        final Object target;
+
+        PendingMove(Object picked, Object target) {
+            this.picked = picked;
+            this.target = target;
+        }
+    }
+
+    private static int rowIndex(List<Object> rows, Object item, int hint) {
+        if (hint >= 0 && hint < rows.size() && rows.get(hint) == item) return hint;
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i) == item) return i;
+        }
+        return -1;
     }
 
     /**
@@ -369,10 +442,20 @@ public final class DragReorder {
     private void move(int from, int to) {
         try {
             List<Object> items = items();
-            if (from < 0 || to < 0 || from >= items.size() || to >= items.size()) return;
-            items.add(to, items.remove(from));
-            Object adapter = adapter();
-            adapter.getClass().getMethod(NOTIFY_MOVED_METHOD, int.class, int.class).invoke(adapter, from, to);
+            PendingMove move = allowedMoves.get(moveKey(from, to));
+            allowedMoves.clear();
+            if (move == null) return;
+            int currentFrom = rowIndex(items, move.picked, from);
+            int currentTo = rowIndex(items, move.target, to);
+            if (currentFrom < 0 || currentTo < 0 || currentFrom == currentTo) return;
+            items.add(currentTo, items.remove(currentFrom));
+            try {
+                notifyMoved.invoke(adapter(), currentFrom, currentTo);
+            } catch (Exception ex) {
+                items.add(currentFrom, items.remove(currentTo));
+                reportAdapterError(ex);
+                return;
+            }
             // SoundCloud may deliver a fresh list at any moment (like counts, sync) and diffs it against
             // the adapter. Saving at every step keeps that list in the order on screen, otherwise the
             // diff moves rows back under the finger and RecyclerView becomes inconsistent.
@@ -419,6 +502,7 @@ public final class DragReorder {
     }
 
     private void finishDrag() {
+        allowedMoves.clear();
         dragging = false;
         if (draggedView != null) {
             draggedView.setBackground(draggedOriginalBg);
@@ -437,13 +521,13 @@ public final class DragReorder {
                 child.setScaleY(1f);
             }
         }
-        if (active) wiggleChildren();
+        if (active && modeHost == null) wiggleChildren();
     }
 
     private void start(View initialChild, Object initialItem) {
         active = true;
-        wiggleChildren();
-        if (modeHost != null) modeHost.onModeStarted(initialChild, initialItem);
+        if (modeHost == null) wiggleChildren();
+        else modeHost.onModeStarted(initialChild, initialItem);
     }
 
     private void stop() {
@@ -453,9 +537,10 @@ public final class DragReorder {
         wiggles.clear();
         for (int i = 0; i < recycler.getChildCount(); i++) {
             View child = recycler.getChildAt(i);
-            child.animate().rotation(0f).scaleX(1f).scaleY(1f).setDuration(140).start();
-            child.setElevation(0f);
-            child.setTag(TAG_WIGGLE, null);
+            if (child.getTag(TAG_WIGGLE) != null) {
+                child.setRotation(0f);
+                child.setTag(TAG_WIGGLE, null);
+            }
         }
         if (modeHost != null) modeHost.onModeStopped();
     }

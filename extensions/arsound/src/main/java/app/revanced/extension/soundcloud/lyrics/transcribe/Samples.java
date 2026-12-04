@@ -17,7 +17,7 @@ final class Samples {
     /** How many samples a song of this length takes at {@link Chunker#RATE}, with a little room. */
     static int expectedFor(long durationMs) {
         if (durationMs <= 0) return Chunker.RATE * 60;
-        long samples = durationMs * Chunker.RATE / 1000;
+        long samples = Math.min(durationMs, Integer.MAX_VALUE) * Chunker.RATE / 1000;
         return (int) Math.min(Integer.MAX_VALUE - 8, samples + samples / 50 + Chunker.RATE);
     }
 }

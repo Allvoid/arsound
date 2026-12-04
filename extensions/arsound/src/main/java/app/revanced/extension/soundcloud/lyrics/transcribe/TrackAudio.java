@@ -125,14 +125,15 @@ final class TrackAudio {
         File temp = tempFile(context);
         boolean ok = false;
         try {
+            long budget = Math.min(MAX_DOWNLOAD_BYTES, temp.getParentFile().getUsableSpace());
             if (stream.hls) {
                 try {
-                    HlsFetch.download(stream.url, temp, MAX_DOWNLOAD_BYTES, HttpBytes.small(cancel), cancel);
+                    HlsFetch.download(stream.url, temp, budget, HttpBytes.small(cancel), cancel);
                 } catch (HlsPlaylist.Unsupported ex) {
                     throw new Unavailable(ex.getMessage());
                 }
             } else {
-                HttpBytes.copyTo(stream.url, temp, MAX_DOWNLOAD_BYTES, cancel);
+                HttpBytes.copyTo(stream.url, temp, budget, cancel);
             }
             ok = true;
             return new Prepared(temp, true);

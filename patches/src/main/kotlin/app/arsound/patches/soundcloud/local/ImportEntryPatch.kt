@@ -91,14 +91,16 @@ internal val importEntryPatch = bytecodePatch {
         val rowLambda = importPlatformListMethod.run {
             val chunkedIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_STATIC && methodReference?.let {
-                    it.definingClass == "Lkotlin/collections/CollectionsKt;" && it.name == "chunked"
+                    it.definingClass == "Lkotlin/collections/CollectionsKt;" &&
+                        (it.returnType == "Ljava/util/List;" || it.returnType == "Ljava/util/ArrayList;") &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Iterable;", "I")
                 } == true
             }
             val chunked = getInstruction<FiveRegisterInstruction>(chunkedIndex)
             replaceInstruction(
                 chunkedIndex,
                 "invoke-static { v${chunked.registerC}, v${chunked.registerD} }, " +
-                    "$TRANSFER_TILES->rows(Ljava/lang/Iterable;I)Ljava/util/List;",
+                    "$TRANSFER_TILES->rows(Ljava/lang/Iterable;I)Ljava/util/ArrayList;",
             )
             // Each row is drawn by a lambda made right after the cut.
             getInstruction(indexOfFirstInstructionOrThrow(chunkedIndex) { opcode == Opcode.NEW_INSTANCE }).typeReference!!.type
@@ -108,7 +110,7 @@ internal val importEntryPatch = bytecodePatch {
         firstClassDef(rowLambda).methods.first { it.name == "invoke" && it.parameterTypes.size == 3 }.apply {
             val logosIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.SGET_OBJECT && fieldReference?.let {
-                    it.definingClass.endsWith("/ImportPlatformsScreenKt\$WhenMappings;") && it.name == "\$EnumSwitchMapping\$0"
+                    it.definingClass.endsWith("/ImportPlatformsScreenKt\$WhenMappings;") && it.type == "[I"
                 } == true
             }
             val castIndex = indexOfFirstInstructionReversedOrThrow(logosIndex) {

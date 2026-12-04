@@ -80,7 +80,14 @@ public final class WidgetImages {
     /** What SoundCloud's own finder gives for the address, or null. */
     private static File soundCloudsFile(Object finder, Context context, String url) {
         try {
-            return (File) finder.getClass().getMethod("b", Context.class, String.class).invoke(finder, context, url);
+            java.lang.reflect.Method lookup = app.revanced.extension.soundcloud.shared.Reflect.method(
+                    finder.getClass(),
+                    m -> m.getReturnType() == File.class
+                            && m.getParameterTypes().length == 2
+                            && m.getParameterTypes()[0] == Context.class
+                            && m.getParameterTypes()[1] == String.class);
+            if (lookup == null) return null;
+            return (File) lookup.invoke(finder, context, url);
         } catch (Throwable ex) {
             Logger.printException(() -> "Widget: SoundCloud's cover lookup failed for " + url, ex);
             return null;

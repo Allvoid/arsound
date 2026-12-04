@@ -9,6 +9,7 @@ import app.arsound.util.ResourceGroup
 import app.arsound.util.copyResources
 import app.arsound.util.getNode
 import app.arsound.util.indexOfFirstInstructionOrThrow
+import app.arsound.util.indexOfFirstInstructionReversedOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
@@ -63,7 +64,6 @@ private val BytecodePatchContext.setupMenuItemsMethod by gettingFirstMethodDecla
 /** Makes the navigation controller: the fragment holder gets one stack of screens per tab, a fixed number of them. */
 private val BytecodePatchContext.initNavControllerMethod by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/listeners/navigation/MainNavController;")
-    name("j")
     returnType("V")
     parameterTypes("Lcom/soundcloud/android/ui/main/MainActivity;", "Landroid/os/Bundle;")
 }
@@ -122,8 +122,11 @@ val bottomTabsPatch = bytecodePatch {
         // continuation, but at the comparison the register holds the new list: the method puts the answer there
         // ("move-result-object p3", "check-cast p3, Ljava/util/List;") right before "areEqual(p3, p2)".
         val compare = applyTargetsMethod.indexOfFirstInstructionOrThrow {
-            opcode == Opcode.INVOKE_STATIC && methodReference?.toString() ==
-                "Lkotlin/jvm/internal/Intrinsics;->areEqual(Ljava/lang/Object;Ljava/lang/Object;)Z"
+            opcode == Opcode.INVOKE_STATIC && methodReference?.let {
+                it.definingClass == "Lkotlin/jvm/internal/Intrinsics;" &&
+                    it.returnType == "Z" &&
+                    it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/Object;", "Ljava/lang/Object;")
+            } == true
         }
         applyTargetsMethod.addInstructions(
             compare,
@@ -136,7 +139,7 @@ val bottomTabsPatch = bytecodePatch {
         // bar is not rebuilt for nothing. A rebuild puts the highlight back on Home while another tab is open.
         // The two inserted instructions are the call and its move-result: areEqual moved down by two.
         val areEqualIndex = compare + 2
-        check(applyTargetsMethod.getInstruction(areEqualIndex).methodReference?.name == "areEqual") {
+        check(applyTargetsMethod.getInstruction(areEqualIndex).methodReference?.definingClass == "Lkotlin/jvm/internal/Intrinsics;") {
             "The comparison of the tab lists is not where it was expected"
         }
         applyTargetsMethod.replaceInstruction(
@@ -150,9 +153,15 @@ val bottomTabsPatch = bytecodePatch {
             "invoke-static { p1 }, $BOTTOM_TABS->rememberSelection(Landroid/view/View;)V",
         )
 
-        setupMenuItemsMethod.insertBeforeLastReturnVoid(
-            "invoke-static { p1 }, $BOTTOM_TABS->hideButtons(Landroid/view/View;)V",
-        )
+        setupMenuItemsMethod.apply {
+            addInstructions(
+                indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
+                """
+                    iget-object v0, p0, Lcom/soundcloud/android/ui/main/MainNavigationView;->navigationModel:Lcom/soundcloud/android/foundation/navigation/NavigationModel;
+                    invoke-static { p1, v0 }, $BOTTOM_TABS->hideButtons(Landroid/view/View;Lcom/soundcloud/android/foundation/navigation/NavigationModel;)V
+                """,
+            )
+        }
 
         // One stack of screens per tab: "My Wave" is a sixth tab next to the stock five, and a tap on the Upgrade tab
         // (index 5) ended in IndexOutOfBoundsException "Can't switch to a tab that hasn't been initialized".

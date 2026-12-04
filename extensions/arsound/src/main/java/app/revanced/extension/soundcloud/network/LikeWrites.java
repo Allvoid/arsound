@@ -1,11 +1,14 @@
 package app.revanced.extension.soundcloud.network;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicLong;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.Lang;
+import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.shared.Toasts;
 
 /**
@@ -75,9 +78,9 @@ final class LikeWrites {
      */
     static void watch(String host, String path, Object request, Object response) {
         try {
-            String method = (String) request.getClass().getMethod("method").invoke(request);
+            String method = requestMethod(request);
             if (!isLikeWrite(host, path, method)) return;
-            int code = (Integer) response.getClass().getMethod("code").invoke(response);
+            int code = responseCode(response);
             String body = isRefusal(code) ? peek(response) : null;
             Logger.printInfo(() -> logLine(path, code, body));
             // 429 and 403 are the limit of likes (or a closed account): a notice of its own says it, not a toast.
@@ -91,19 +94,37 @@ final class LikeWrites {
     /** A like written to the server that got no answer at all (no network, a cut connection): the log says so. */
     static void failed(String host, String path, Object request, Exception error) {
         try {
-            String method = (String) request.getClass().getMethod("method").invoke(request);
+            String method = requestMethod(request);
             if (isLikeWrite(host, path, method)) Logger.printInfo(() -> "Like request " + path + " got no answer: " + error);
         } catch (Exception | LinkageError ex) {
             Logger.printException(() -> "Could not log the failure of a like", ex);
         }
     }
 
+    private static String requestMethod(Object request) throws Exception {
+        Field f = Reflect.field(request.getClass(), field -> field.getType() == String.class && !Modifier.isStatic(field.getModifiers()));
+        return f != null ? (String) f.get(request) : null;
+    }
+
+    private static int responseCode(Object response) throws Exception {
+        Field f = Reflect.field(response.getClass(), field -> field.getType() == int.class && !Modifier.isStatic(field.getModifiers()));
+        if (f == null) throw new NoSuchFieldException("Response.code");
+        return f.getInt(response);
+    }
+
     /** The first bytes of the body without taking them from the app ({@code Response.peekBody}). */
     private static String peek(Object response) {
         try {
-            Method peekBody = response.getClass().getMethod("peekBody", long.class);
+            Method peekBody = Reflect.method(response.getClass(), m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return p.length == 1 && p[0] == long.class;
+            });
+            if (peekBody == null) return null;
             Object body = peekBody.invoke(response, 2048L);
-            return (String) body.getClass().getMethod("string").invoke(body);
+            if (body == null) return null;
+            Method stringMethod = Reflect.method(body.getClass(),
+                    m -> m.getParameterTypes().length == 0 && m.getReturnType() == String.class && !"toString".equals(m.getName()));
+            return stringMethod != null ? (String) stringMethod.invoke(body) : null;
         } catch (Exception ex) {
             return null;
         }

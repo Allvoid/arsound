@@ -10,6 +10,7 @@ import java.util.Set;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.local.LocalAdditions;
 import app.revanced.extension.soundcloud.shared.CallSlot;
 import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.shared.Urns;
@@ -134,6 +135,13 @@ public final class DownloadsScreen {
                 urn.substring(Urns.TRACK_PREFIX.length())) == DownloadTrackPatch.DownloadState.DOWNLOADED;
     }
 
+    private static boolean isPlayableOffline(String urn) {
+        if (isDownloadedByArsound(urn)) return true;
+        if (LocalAdditions.importedFileOf(urn) != null) return true;
+        return urn.startsWith(Urns.TRACK_PREFIX)
+                && PrefetchedTracks.playable(urn.substring(Urns.TRACK_PREFIX.length())) != null;
+    }
+
     /** The urn whose state is being asked: its register gets the state, so it is kept before the call. */
     private static final CallSlot<Object> askedUrn = new CallSlot<>();
 
@@ -148,9 +156,19 @@ public final class DownloadsScreen {
      * @return DOWNLOADED for a track or playlist downloaded by Arsound, otherwise the state SoundCloud gave.
      */
     public static Object stateOnScreen(Object state) {
-        Object urn = askedUrn.take();
+        return toDownloadedIf(state, isDownloadedByArsound(String.valueOf(askedUrn.take())));
+    }
+
+    /**
+     * Injection point: the offline state used by queue skip checks (downloads, imported files, and prefetched cache).
+     */
+    public static Object playableOfflineState(Object state) {
+        return toDownloadedIf(state, isPlayableOffline(String.valueOf(askedUrn.take())));
+    }
+
+    private static Object toDownloadedIf(Object state, boolean downloadedByUs) {
+        if (!downloadedByUs) return state;
         try {
-            if (!isDownloadedByArsound(String.valueOf(urn))) return state;
             Class<?> stateClass = state.getClass().isEnum() ? state.getClass() : state.getClass().getSuperclass();
             @SuppressWarnings({"unchecked", "rawtypes"})
             Object downloaded = Enum.valueOf((Class<Enum>) stateClass, "DOWNLOADED");

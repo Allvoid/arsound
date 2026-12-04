@@ -236,6 +236,10 @@ public final class TransferJob {
             // The list is closed or gone: going on with it would fail the same way each time the screen offers it.
             forgetUnlessMade(link);
             fail(from, link.source().notAvailable(link));
+        } catch (TransferSource.IncompleteReadException ex) {
+            Logger.printInfo(() -> "Transfer: " + ex.getMessage());
+            fail(from, text("Источник отдал неполный список. Перенос остановлен.",
+                    "The source gave an incomplete list. The transfer stopped."));
         } catch (SoundCloudSide.NotReadyException ex) {
             fail(from, text("SoundCloud ещё не готов: откройте библиотеку и попробуйте снова",
                     "SoundCloud is not ready yet: open the library and try again"));

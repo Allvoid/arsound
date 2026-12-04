@@ -27,6 +27,7 @@ final class WallpaperBitmap {
     private final AtomicBoolean loading = new AtomicBoolean();
     /** When the last read of the baked copy failed, so a damaged file is not read again on every frame. */
     private volatile long failedAt;
+    private volatile long version;
 
     /**
      * @param file     The baked copy, null where the app has no folder yet.
@@ -56,11 +57,13 @@ final class WallpaperBitmap {
 
     /** The file changed on disk: the bitmap is read again, and a failed read may be tried at once. */
     void markChanged() {
+        version++;
         stale = true;
         failedAt = 0;
     }
 
     private void load() {
+        long seq = version;
         try {
             // A change while the file is read marks the bitmap stale again, and it is read once more.
             stale = false;
@@ -71,14 +74,14 @@ final class WallpaperBitmap {
                 }
                 // Looked for again after the usual wait, not on every frame; a file put there is announced
                 // (markChanged) and read at once.
-                failedAt = System.currentTimeMillis();
+                if (seq == version) failedAt = System.currentTimeMillis();
                 return;
             }
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap bitmap = BitmapFactory.decodeFile(baked.getPath(), options);
             if (bitmap == null) {
-                failedAt = System.currentTimeMillis();
+                if (seq == version) failedAt = System.currentTimeMillis();
                 return;
             }
             synchronized (lock) {
@@ -86,7 +89,7 @@ final class WallpaperBitmap {
             }
             Utils.runOnMainThread(onLoaded);
         } catch (Exception | OutOfMemoryError ex) {
-            failedAt = System.currentTimeMillis();
+            if (seq == version) failedAt = System.currentTimeMillis();
             Logger.printException(() -> "Wallpaper: could not read the picture", ex);
         } finally {
             loading.set(false);

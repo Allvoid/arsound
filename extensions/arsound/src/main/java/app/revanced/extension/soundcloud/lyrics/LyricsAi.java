@@ -165,6 +165,25 @@ final class LyricsAi implements TranscriptionManager.Listener {
             }
 
             @Override
+            public void confirmDifferentRecording(LyricsFile.Result preview, Runnable save) {
+                if (!stillOn(track) || !panel.isAttachedToWindow()) {
+                    refused(LyricsFile.Failure.OTHER_VERSION);
+                    return;
+                }
+                String excerpt = preview.plain.codePoints().limit(240)
+                        .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+                if (excerpt.length() < preview.plain.length()) excerpt += "…";
+                new ArsoundDialog(panel.getContext())
+                        .setTitle(text("Импорт текста от другой записи", "Import lyrics for a different recording"))
+                        .setMessage(importFailure(LyricsFile.Failure.OTHER_VERSION) + "\n\n" + excerpt)
+                        .setPositiveButton(text("Импортировать", "Import"), (dialog, which) -> {
+                            if (stillOn(track)) save.run();
+                        })
+                        .setNegativeButton(text("Отмена", "Cancel"), null)
+                        .show();
+            }
+
+            @Override
             public void cancelled() {
                 // The picker was closed with nothing picked: the page stays as it was.
             }
@@ -177,13 +196,11 @@ final class LyricsAi implements TranscriptionManager.Listener {
             case EMPTY:
                 return text("Файл пустой", "The file is empty");
             case TOO_LARGE:
-                return text("Файл больше 512 КБ: столько слов у песни не бывает",
-                        "The file is bigger than 512 KB: no song has so many words");
+                return text("Файл Lyricsfile больше 512 КБ",
+                        "The Lyricsfile is larger than 512 KB");
             case UNSUPPORTED_VERSION:
                 return text("Файл нового формата: эта версия его не читает. Обновите Arsound.",
                         "The file is of a newer format: this version does not read it. Update Arsound.");
-            case TOO_MANY_LINES:
-                return text("В файле больше 2000 строк", "The file has more than 2,000 lines");
             case NO_LINES:
                 return text("В файле нет строк песни", "The file has no lines of words");
             case BAD_TIMES:
@@ -355,12 +372,6 @@ final class LyricsAi implements TranscriptionManager.Listener {
             } else {
                 Utils.showToastShort(text("Текст пустой: ничего не сохранено", "The text is empty: nothing was kept"));
             }
-            return;
-        }
-        if (PastedLyrics.tooLong(pasted)) {
-            Utils.showToastLong(text("Текст слишком длинный: не больше 20 000 знаков",
-                    "The text is too long: at most 20,000 characters"));
-            if (stillOn(track)) showPasteDialog(panel.getContext(), track, pasted, editing);
             return;
         }
         Utils.runOnBackgroundThread(() -> {

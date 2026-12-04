@@ -28,7 +28,6 @@ import app.revanced.extension.soundcloud.update.UpdateChecker;
 final class WallpaperHttp {
     private static final int MAX_REDIRECTS = 4;
     private static final long GATE_WAIT_SECONDS = 60;
-    private static final int MAX_DOWNLOAD_BYTES = 80 * 1024 * 1024;
 
     private WallpaperHttp() {
     }
@@ -169,6 +168,20 @@ final class WallpaperHttp {
      *
      * @param cancelled Set by the screen when the user gives up; the download then stops and the file is removed.
      */
+    private static final long MAX_DOWNLOAD_BYTES = 80L * 1024 * 1024;
+
+    static final class TooLarge extends IOException {
+        TooLarge() {
+            super("Wallpaper download exceeds 80 MiB");
+        }
+    }
+
+    static final class NoSpace extends IOException {
+        NoSpace() {
+            super("Not enough storage for the wallpaper");
+        }
+    }
+
     static void download(WallpaperSource source, String address, File target, Progress progress, AtomicBoolean cancelled)
             throws IOException {
         if (!source.ownsHost(address)) throw new IOException("Not an address of " + source.name());
@@ -181,8 +194,11 @@ final class WallpaperHttp {
             HttpURLConnection connection = openFollowing(address, 15_000, 30_000, source::ownsHost);
             try {
                 if (connection.getResponseCode() != 200) throw new IOException("HTTP " + connection.getResponseCode());
-                long total = connection.getContentLength();
-                if (total > MAX_DOWNLOAD_BYTES) throw new IOException("The picture is too big");
+                long total = connection.getContentLengthLong();
+                File folder = target.getAbsoluteFile().getParentFile();
+                long remaining = folder != null && folder.exists() ? folder.getUsableSpace() : Long.MAX_VALUE;
+                if (total > MAX_DOWNLOAD_BYTES) throw new TooLarge();
+                if (total > remaining) throw new NoSpace();
                 byte[] buffer = new byte[32 * 1024];
                 long received = 0;
                 try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(target)) {
@@ -190,7 +206,8 @@ final class WallpaperHttp {
                     while ((count = input.read(buffer)) > 0) {
                         if (cancelled.get()) throw new IOException("Cancelled");
                         received += count;
-                        if (received > MAX_DOWNLOAD_BYTES) throw new IOException("The picture is too big");
+                        if (received > MAX_DOWNLOAD_BYTES) throw new TooLarge();
+                        if (received > remaining) throw new NoSpace();
                         output.write(buffer, 0, count);
                         if (progress != null) progress.onProgress(received, total);
                     }

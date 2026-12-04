@@ -101,14 +101,20 @@ public final class WaveDownloads {
                 finished++;
             }
         }
-        // The downloads run on their own; here they are watched, so the button shows the progress and the result is told.
+        // Native offline requests run asynchronously; wait briefly for transitions out of NOT_DOWNLOADED before polling.
+        long settledAt = SystemClock.elapsedRealtime() + 2_500;
         long until = SystemClock.elapsedRealtime() + WATCH_LIMIT_MS;
         List<String> waiting = new ArrayList<>(watched);
         int done = 0;
         while (!waiting.isEmpty() && SystemClock.elapsedRealtime() < until) {
+            boolean grace = SystemClock.elapsedRealtime() < settledAt;
             for (int i = waiting.size() - 1; i >= 0; i--) {
-                DownloadTrackPatch.DownloadState state = DownloadTrackPatch.getDownloadState(context, waiting.get(i));
-                if (state == DownloadTrackPatch.DownloadState.IN_PROGRESS) continue;
+                String id = waiting.get(i);
+                DownloadTrackPatch.DownloadState state = DownloadTrackPatch.getDownloadState(context, id);
+                if (state == DownloadTrackPatch.DownloadState.IN_PROGRESS
+                        || (grace && app.revanced.extension.soundcloud.offline.NativeOffline.isJustRequested(id))) {
+                    continue;
+                }
                 if (state == DownloadTrackPatch.DownloadState.DOWNLOADED) done++;
                 else failed++;
                 waiting.remove(i);

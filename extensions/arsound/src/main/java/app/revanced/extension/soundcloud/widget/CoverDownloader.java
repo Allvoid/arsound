@@ -4,12 +4,16 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.soundcloud.shared.Reflect;
 
 /**
  * Downloads a cover of the widget with SoundCloud's own OkHttp. It is reached by reflection: the library is in the
@@ -46,16 +50,11 @@ final class CoverDownloader {
         if (known != null) return known;
         synchronized (CoverDownloader.class) {
             if (client == null) {
-                Object builder = Class.forName("okhttp3.OkHttpClient$Builder", true, CoverDownloader.class.getClassLoader())
-                        .getConstructor().newInstance();
-                try {
-                    builder.getClass().getMethod("callTimeout", long.class, TimeUnit.class)
-                            .invoke(builder, CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                } catch (NoSuchMethodException ex) {
-                    // An OkHttp without a call timeout: its own timeouts for connecting and reading stay.
-                    Logger.printInfo(() -> "Widget: no call timeout in this OkHttp");
-                }
-                client = builder.getClass().getMethod("build").invoke(builder);
+                ClassLoader loader = CoverDownloader.class.getClassLoader();
+                Class<?> builderClass = Class.forName("okhttp3.OkHttpClient$Builder", true, loader);
+                Class<?> clientClass = Class.forName("okhttp3.OkHttpClient", true, loader);
+                Object builder = builderClass.getConstructor().newInstance();
+                client = clientClass.getConstructor(builderClass).newInstance(builder);
             }
             return client;
         }
@@ -78,7 +77,8 @@ final class CoverDownloader {
             File folder = target.getParentFile();
             if (folder != null && !folder.isDirectory() && !folder.mkdirs()) return false;
             response = execute(url);
-            int code = (int) response.getClass().getMethod("code").invoke(response);
+            Field codeField = Reflect.field(response.getClass(), f -> f.getType() == int.class && !Modifier.isStatic(f.getModifiers()));
+            int code = codeField != null ? codeField.getInt(response) : -1;
             if (code != 200) {
                 Logger.printInfo(() -> "Widget: cover answered " + code + ": " + url);
                 if (code >= 400 && code < 500 && code != 408 && code != 429) CoverFiles.markMiss(miss);
@@ -86,12 +86,12 @@ final class CoverDownloader {
                 return false;
             }
             if (!copyBody(response, part)) {
-                CoverFiles.markMiss(miss);
+                failedAt.put(url, System.currentTimeMillis());
                 return false;
             }
             if (!CoverFiles.isPicture(part)) {
                 Logger.printInfo(() -> "Widget: the download is not a picture: " + CoverFiles.describe(part.getPath()));
-                CoverFiles.markMiss(miss);
+                failedAt.put(url, System.currentTimeMillis());
                 return false;
             }
             if (!part.renameTo(target)) return false;
@@ -125,18 +125,33 @@ final class CoverDownloader {
     private static Closeable execute(String url) throws Exception {
         ClassLoader loader = CoverDownloader.class.getClassLoader();
         Class<?> requestClass = Class.forName("okhttp3.Request", true, loader);
-        Object requestBuilder = Class.forName("okhttp3.Request$Builder", true, loader).getConstructor().newInstance();
-        requestBuilder.getClass().getMethod("url", String.class).invoke(requestBuilder, url);
-        Object request = requestBuilder.getClass().getMethod("build").invoke(requestBuilder);
+        Class<?> requestBuilderClass = Class.forName("okhttp3.Request$Builder", true, loader);
+        Class<?> responseClass = Class.forName("okhttp3.Response", true, loader);
+        Class<?> callClass = Class.forName("okhttp3.Call", true, loader);
+        Object requestBuilder = requestBuilderClass.getConstructor().newInstance();
+        Method setUrl = Reflect.method(requestBuilderClass,
+                m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == String.class);
+        setUrl.invoke(requestBuilder, url);
+        Object request = requestClass.getConstructor(requestBuilderClass).newInstance(requestBuilder);
         Object http = client();
-        Object call = http.getClass().getMethod("newCall", requestClass).invoke(http, request);
-        return (Closeable) Class.forName("okhttp3.Call", true, loader).getMethod("execute").invoke(call);
+        Method newCall = Reflect.method(http.getClass(),
+                m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == requestClass
+                        && callClass.isAssignableFrom(m.getReturnType()));
+        Object call = newCall.invoke(http, request);
+        Method executeMethod = Reflect.method(callClass,
+                m -> m.getParameterTypes().length == 0 && m.getReturnType() == responseClass);
+        return (Closeable) executeMethod.invoke(call);
     }
 
     /** Writes the body of the answer to the file; false when it is bigger than any cover. */
     private static boolean copyBody(Closeable response, File part) throws Exception {
-        Object body = response.getClass().getMethod("body").invoke(response);
-        try (InputStream input = (InputStream) body.getClass().getMethod("byteStream").invoke(body);
+        Class<?> bodyClass = Class.forName("okhttp3.ResponseBody", true, response.getClass().getClassLoader());
+        Field bodyField = Reflect.field(response.getClass(), f -> f.getType() == bodyClass && !Modifier.isStatic(f.getModifiers()));
+        Object body = bodyField != null ? bodyField.get(response) : null;
+        if (body == null) return false;
+        Method streamMethod = Reflect.method(bodyClass,
+                m -> m.getParameterTypes().length == 0 && m.getReturnType() == InputStream.class);
+        try (InputStream input = (InputStream) streamMethod.invoke(body);
              FileOutputStream output = new FileOutputStream(part)) {
             byte[] buffer = new byte[16 * 1024];
             int total = 0;

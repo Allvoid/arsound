@@ -57,17 +57,12 @@ private val reflectedMethods = listOf(
     ReflectedMethod(PLAY_QUEUE, "indexOfPlayQueueItem", listOf("Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem;")),
     ReflectedMethod(PLAY_QUEUE, "addAllPlayQueueItems", listOf("Ljava/util/List;", "Ljava/lang/String;")),
     ReflectedMethod("Lcom/soundcloud/android/foundation/playqueue/PlayQueue\$Shuffled;", "getOriginalQueue"),
-    ReflectedMethod(PLAYBACK_STATE, "getCustomActions"),
-    ReflectedMethod(PLAYBACK_STATE, "getState"),
-    // The id of a custom action: the button and repeated actions are told apart by it.
-    ReflectedMethod("Landroid/support/v4/media/session/PlaybackStateCompat\$CustomAction;", "getAction"),
     ReflectedMethod("Landroid/support/v4/media/session/PlaybackStateCompat\$Builder;", "<init>", listOf(PLAYBACK_STATE)),
     ReflectedMethod(
-        "Landroid/support/v4/media/session/PlaybackStateCompat\$Builder;",
-        "addCustomAction",
-        listOf("Ljava/lang/String;", "Ljava/lang/String;", "I"),
+        "Landroid/support/v4/media/session/PlaybackStateCompat\$CustomAction;",
+        "<init>",
+        listOf("Ljava/lang/String;", "Ljava/lang/CharSequence;", "I", "Landroid/os/Bundle;"),
     ),
-    ReflectedMethod("Landroid/support/v4/media/session/PlaybackStateCompat\$Builder;", "build"),
     ReflectedMethod(
         "Landroidx/core/app/NotificationCompat\$Action;",
         "<init>",
@@ -228,7 +223,11 @@ val playModePatch = bytecodePatch {
         // is handed to the session, after SoundCloud added its like: the like keeps its place, the button comes after.
         mediaServicePlaybackStateMethod.apply {
             val setIndex = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.name == "setPlaybackState"
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.let {
+                    it.definingClass == "Landroid/support/v4/media/session/MediaSessionCompat;" &&
+                        it.returnType == "V" &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf(PLAYBACK_STATE)
+                } == true
             }
             val call = getInstruction<FiveRegisterInstruction>(setIndex)
             // Replaced, not preceded: both branches of the like jump to this call.

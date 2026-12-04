@@ -12,6 +12,7 @@ import androidx.compose.ui.res.PainterResources_androidKt;
 import androidx.compose.ui.res.PrimitiveResources_androidKt;
 import androidx.compose.ui.res.StringResources_androidKt;
 import com.soundcloud.android.ui.components.compose.actionlists.ActionListItemKt;
+import app.revanced.extension.soundcloud.shared.KotlinUnit;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 import kotlin.jvm.functions.Function4;
@@ -34,6 +35,57 @@ public final class SettingsEntry {
     /** For the Arsound row: the content after the title (bit 0x80) is passed. */
     private static final int ENTRY_PARAMETERS_MASK = 1980 & ~0x80;
 
+    /** Opens Arsound's app icon picker from anywhere in the app (including SoundCloud's own "App icon" row). */
+    public static void openAppIcons() {
+        try {
+            Context context = Utils.getContext();
+            Intent intent = new Intent(context, ReVancedSettingsActivity.class)
+                    .putExtra(ReVancedSettingsActivity.EXTRA_SCREEN, AppIconScreen.ID);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception ex) {
+            Logger.printException(() -> "Failed to open Arsound app icon picker", ex);
+        }
+    }
+
+    /** Opens the available download settings when SoundCloud would show a hidden subscription offer. */
+    public static boolean openStorageIfOffersHidden() {
+        if (!Settings.isHideSubscriptionOffersEnabled()) return false;
+        try {
+            Context context = Utils.getContext();
+            Intent intent = new Intent(context, ReVancedSettingsActivity.class)
+                    .putExtra(ReVancedSettingsActivity.EXTRA_SCREEN, StorageScreen.ID)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Exception ex) {
+            Logger.printException(() -> "Failed to open Arsound download settings", ex);
+            return false;
+        }
+    }
+
+    /** Redirects SoundCloud's {@code IconChangeFragment} (e.g. launcher shortcut) to Arsound's app icon picker. */
+    public static android.view.View openAppIconsFromFragment(Object fragment) {
+        openAppIcons();
+        try {
+            if (fragment != null) {
+                Object activityObj = fragment.getClass().getMethod("getActivity").invoke(fragment);
+                if (activityObj instanceof android.app.Activity) {
+                    android.app.Activity activity = (android.app.Activity) activityObj;
+                    Utils.runOnMainThread(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) activity.onBackPressed();
+                    });
+                    return new android.view.View(activity);
+                }
+            }
+            Context context = Utils.getContext();
+            return context == null ? null : new android.view.View(context);
+        } catch (Exception ex) {
+            Logger.printException(() -> "Failed to close SoundCloud icon fragment", ex);
+            return null;
+        }
+    }
+
     private static final Function0<Unit> OPEN_SETTINGS = () -> {
         try {
             Context context = Utils.getContext();
@@ -43,7 +95,7 @@ public final class SettingsEntry {
         } catch (Exception ex) {
             Logger.printException(() -> "Failed to open ReVanced settings", ex);
         }
-        return Unit.INSTANCE;
+        return KotlinUnit.INSTANCE;
     };
 
     /**
@@ -57,7 +109,7 @@ public final class SettingsEntry {
 
     private static final Function0<Unit> IMPORT_FILES = () -> {
         app.revanced.extension.soundcloud.local.ImportActivity.start(Utils.getContext(), null);
-        return Unit.INSTANCE;
+        return KotlinUnit.INSTANCE;
     };
 
     /** Opens the transfer from Yandex Music, VK and YouTube Music of the Arsound settings. */
@@ -81,7 +133,7 @@ public final class SettingsEntry {
             } catch (Exception ex) {
                 Logger.printException(() -> "Failed to open the transfer from other services", ex);
             }
-            return Unit.INSTANCE;
+            return KotlinUnit.INSTANCE;
         };
     }
 
@@ -171,7 +223,7 @@ public final class SettingsEntry {
     private static final Function0<Unit> OPEN_ACCOUNTS = () -> {
         android.app.Activity activity = app.revanced.extension.soundcloud.update.UpdateChecker.resumedActivity();
         if (activity != null) app.revanced.extension.soundcloud.login.AccountSheet.show(activity);
-        return Unit.INSTANCE;
+        return KotlinUnit.INSTANCE;
     };
 
     private static Function4<Object, Object, Composer, Integer, Unit> letterAfterTitle;
@@ -204,7 +256,7 @@ public final class SettingsEntry {
                 IconKt.a(PainterResources_androidKt.painterResource(letter, composer, 0),
                         StringResources_androidKt.stringResource(appName, composer, 0),
                         null, unspecified, composer, Painter.$stable, 4);
-                return Unit.INSTANCE;
+                return KotlinUnit.INSTANCE;
             };
         } catch (Exception ex) {
             Logger.printException(() -> "Arsound row: the letter after the title is not available", ex);

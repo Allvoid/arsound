@@ -72,9 +72,12 @@ final class UpdatesScreen extends SectionScreen {
                 text("Список изменений последнего выпуска на GitHub", "The changes of the latest release on GitHub"),
                 v -> UpdateChecker.openUrl(activity, UpdateChecker.REPOSITORY_URL + "/releases/latest")
         ).icon("link").chevron().keywords(text("новое изменения список выпуск релиз", "new changes changelog release notes")));
+        long lastCheck = UpdateChecker.lastSuccessfulCheck();
+        String checkSummary = lastCheck == 0 ? text("Проверка ещё не завершилась успешно", "No successful check yet")
+                : text("Последняя проверка: ", "Last checked: ") + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(lastCheck));
         list.addView(ui.createActionRow(
                 text("Проверить обновления", "Check for updates"),
-                text("Версия " + UpdateChecker.VERSION, "Version " + UpdateChecker.VERSION),
+                checkSummary,
                 v -> UpdateChecker.check((release, failed) -> {
                     if (activity.isFinishing()) return;
                     if (release != null) {

@@ -125,7 +125,7 @@ public class HlsFetchTest {
             HlsFetch.download(BASE, temporary.newFile(), 100, serving(files), NEVER);
             fail("expected a refusal");
         } catch (IOException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("too big"));
+            assertTrue(expected.getMessage(), DiskErrors.isNoSpace(expected));
         }
     }
 

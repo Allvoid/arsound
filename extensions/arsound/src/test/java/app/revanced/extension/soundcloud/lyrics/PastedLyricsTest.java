@@ -78,15 +78,6 @@ public class PastedLyricsTest {
     }
 
     @Test
-    public void aTextOverTheLimitIsRefusedAndOneAtTheLimitIsNot() {
-        String atLimit = new String(new char[PastedLyrics.MAX_CHARS]).replace('\0', 'a');
-        String overLimit = atLimit + "a";
-        assertFalse(PastedLyrics.tooLong(atLimit));
-        assertTrue(PastedLyrics.tooLong(overLimit));
-        assertFalse(PastedLyrics.tooLong(null));
-    }
-
-    @Test
     public void anImportedFileKeepsItsOwnTimesInsteadOfGuessedOnes() throws Exception {
         File folder = temp.newFolder("imported");
         TrackInfo track = new TrackInfo("soundcloud:tracks:7", "Song", "Artist", 90_000);
@@ -103,13 +94,12 @@ public class PastedLyricsTest {
     }
 
     @Test
-    public void anImportedTextTooLongForTheBoxKeepsItsLines() throws Exception {
+    public void anImportedTextKeepsItsLongRawText() throws Exception {
         File folder = temp.newFolder("long-import");
         TrackInfo track = new TrackInfo("soundcloud:tracks:8", "Song", "Artist", 90_000);
         Lyrics lyrics = new Lyrics(new String[]{"one", "two"}, new long[]{0, 1000}, Lyrics.Source.PASTED);
-        String tooLong = new String(new char[PastedLyrics.MAX_CHARS + 1]).replace('\0', 'x');
-        assertTrue(PastedLyrics.tooLong(tooLong));
+        String tooLong = new String(new char[20_001]).replace('\0', 'x');
         assertNotNull(PastedLyrics.saveImported(folder, track, tooLong, lyrics));
-        assertEquals("one\ntwo", PastedLyrics.readRaw(folder, "soundcloud:tracks:8"));
+        assertEquals(tooLong, PastedLyrics.readRaw(folder, "soundcloud:tracks:8"));
     }
 }

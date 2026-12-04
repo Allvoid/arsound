@@ -12,6 +12,7 @@ import android.provider.DocumentsContract;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -44,7 +45,6 @@ public final class WatchFolder {
     private static final long CHECK_INTERVAL_MS = 60_000;
     /** How long a file must stay untouched before it is imported. */
     private static final long SETTLE_MS = 15_000;
-    private static final int MAX_DEPTH = 4;
     private static final String[] AUDIO_EXTENSIONS = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".wma"};
 
     private static volatile long lastCheck;
@@ -55,10 +55,8 @@ public final class WatchFolder {
     private WatchFolder() {
     }
 
-    /** The failed copies of each file, by document id: {"id": count}. */
+    /** The failed copies of each file, by document id. Older versions stored attempt counts. */
     private static final String FAILURES = "watch_folder_failures";
-    private static final int MAX_FAILURES = 3;
-    /** Below this much free space the folder is not copied from at all. */
     private static final long MIN_FREE_BYTES = 100L * 1024 * 1024;
 
     private static org.json.JSONObject readFailures(SharedPreferences preferences) {
@@ -103,7 +101,7 @@ public final class WatchFolder {
     static void setFolder(Context context, Uri folder) {
         SharedPreferences preferences = preferences();
         if (preferences == null) return;
-        preferences.edit().putString(FOLDER, folder.toString()).remove(SEEN).putBoolean(ENABLED, true).apply();
+        preferences.edit().putString(FOLDER, folder.toString()).remove(SEEN).remove(FAILURES).putBoolean(ENABLED, true).apply();
         PENDING_SIZES.clear();
         Logger.printInfo(() -> "Watch folder set: " + folder);
         check(context, true);
@@ -135,8 +133,11 @@ public final class WatchFolder {
                 // they are tracks already, and would be copied a second time as new files.
                 Set<String> downloads = new HashSet<>(DownloadIndex.downloadedDocumentIds());
                 downloads.addAll(DownloadIndex.downloadFolderDocumentIds());
+                org.json.JSONObject failures = readFailures(preferences);
+                // Older versions marked failed copies as seen. Give those files another chance after the upgrade.
+                for (java.util.Iterator<String> ids = failures.keys(); ids.hasNext();) seen.remove(ids.next());
                 Scan scan = new Scan(context.getContentResolver(), folder, seen, imported, downloads);
-                scan.collect(DocumentsContract.getTreeDocumentId(folder), 0);
+                scan.collect(DocumentsContract.getTreeDocumentId(folder));
                 List<Uri> found = scan.found;
                 List<String> foundIds = scan.foundIds;
 
@@ -144,12 +145,8 @@ public final class WatchFolder {
                 List<File> files = new ArrayList<>();
                 Set<String> failed = new HashSet<>();
                 Set<String> skipped = new HashSet<>();
-                org.json.JSONObject failures = readFailures(preferences);
                 for (Uri uri : found) {
                     String id = DocumentsContract.getDocumentId(uri);
-                    // A nearly full phone, or a file that would make it so: nothing is copied, and nothing counts as a
-                    // failure of the file. Without the size of the file a big one filled the phone to the last byte
-                    // before the copy failed, and after three such failures the file was given up on.
                     Long size = scan.sizes.get(id);
                     if (context.getFilesDir().getUsableSpace() - (size == null ? 0 : size) < MIN_FREE_BYTES) {
                         skipped.add(id);
@@ -157,11 +154,8 @@ public final class WatchFolder {
                     }
                     List<File> copied = LocalMusic.importFileList(context, Collections.singletonList(uri));
                     if (copied.isEmpty()) {
-                        int count = failures.optInt(id) + 1;
-                        // A file that fails again and again is given up on: it was copied at every check.
-                        if (count < MAX_FAILURES) failed.add(id);
-                        else Logger.printInfo(() -> "Watch folder: gave up on " + id + " after " + count + " failures");
-                        failures.put(id, count);
+                        failed.add(id);
+                        failures.put(id, true);
                     } else {
                         failures.remove(id);
                     }
@@ -175,13 +169,16 @@ public final class WatchFolder {
                 Logger.printInfo(() -> "Watch folder: " + found.size() + " new, imported " + files.size());
                 if (files.isEmpty() && !report) return;
 
-                LocalMusic.onFileAdded();
+                if (!files.isEmpty()) LocalMusic.onFileAdded();
                 String saved = SavedPlaylist.getUrn();
                 Utils.runOnMainThread(() -> {
                     if (saved != null) PlaylistChanges.playlistChanged(saved);
-                    Toast.makeText(context, files.isEmpty()
+                    String summary = found.isEmpty()
                             ? text("В папке нет новых треков", "No new tracks in the folder")
-                            : text("Импортировано из папки: ", "Imported from the folder: ") + files.size(), Toast.LENGTH_SHORT).show();
+                            : text("Импортировано из папки: ", "Imported from the folder: ") + files.size();
+                    if (!failed.isEmpty()) summary += text("\nНе удалось скопировать: ", "\nCould not copy: ") + failed.size();
+                    if (!skipped.isEmpty()) summary += text("\nМало места для: ", "\nNot enough space for: ") + skipped.size();
+                    Toast.makeText(context, summary, Toast.LENGTH_LONG).show();
                 });
             } catch (SecurityException ex) {
                 // The folder was removed or its access was taken back.
@@ -190,6 +187,7 @@ public final class WatchFolder {
                         text("Нет доступа к папке — выберите её заново", "No access to the folder, pick it again"));
             } catch (Exception ex) {
                 Logger.printException(() -> "Watch folder check failure", ex);
+                if (report) Toasts.showLongOnMainThread(context, text("Не удалось проверить папку", "Could not scan the folder"));
             } finally {
                 CHECKING.set(false);
             }
@@ -221,8 +219,17 @@ public final class WatchFolder {
             this.downloads = downloads;
         }
 
-        void collect(String parentId, int depth) {
-            if (depth > MAX_DEPTH) return;
+        void collect(String rootId) {
+            ArrayDeque<String> pending = new ArrayDeque<>();
+            Set<String> visited = new HashSet<>();
+            pending.add(rootId);
+            while (!pending.isEmpty()) {
+                String parentId = pending.removeFirst();
+                if (visited.add(parentId)) collectChildren(parentId, pending);
+            }
+        }
+
+        private void collectChildren(String parentId, ArrayDeque<String> pending) {
             Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId);
             try (Cursor cursor = resolver.query(children, new String[]{
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -236,7 +243,7 @@ public final class WatchFolder {
                     String name = cursor.getString(1);
                     String mime = cursor.getString(2);
                     if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                        if (!downloads.contains(id)) collect(id, depth + 1);
+                        if (!downloads.contains(id)) pending.addLast(id);
                     } else if (!seen.contains(id) && !downloads.contains(id) && isAudio(name, mime)) {
                         long modified = cursor.isNull(4) ? 0 : cursor.getLong(4);
                         long size = cursor.isNull(3) ? -1 : cursor.getLong(3);

@@ -13,7 +13,7 @@ import app.revanced.extension.soundcloud.shared.StrictJson;
  * importing. Coming back, the covers of the file replace those of the same playlists; covers of other playlists stay.
  * <p>
  * Pure, so a hand-edited or hostile file is refused here and not at the disk: the urn must look like one, the picture
- * must be base64, one picture and the whole value are bounded.
+ * must have a well-formed identifier. The file reader limits the size of the enclosing backup.
  */
 final class PlaylistCoversMerge implements TransferPlan.Merge {
     /** The one key of the file {@code arsound_local_covers} that travels. */
@@ -21,9 +21,6 @@ final class PlaylistCoversMerge implements TransferPlan.Merge {
 
     private static final Pattern URN = Pattern.compile("[A-Za-z0-9_:.@~+-]{1,200}");
     private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/=\\r\\n]+");
-    private static final int MAX_COVERS = 400;
-    private static final int MAX_PICTURE_CHARS = 400_000;
-    private static final int MAX_TOTAL_CHARS = 3_000_000;
 
     @Override
     public Object outgoing(Object here) {
@@ -48,15 +45,11 @@ final class PlaylistCoversMerge implements TransferPlan.Merge {
         }
         if (!(root instanceof Map)) return null;
         Map<String, String> covers = new LinkedHashMap<>();
-        long total = 0;
         for (Map.Entry<?, ?> entry : ((Map<?, ?>) root).entrySet()) {
-            if (covers.size() >= MAX_COVERS) break;
             if (!(entry.getKey() instanceof String) || !(entry.getValue() instanceof String)) continue;
             String urn = (String) entry.getKey();
             String picture = (String) entry.getValue();
-            if (!URN.matcher(urn).matches() || picture.isEmpty() || picture.length() > MAX_PICTURE_CHARS
-                    || !BASE64.matcher(picture).matches() || total + picture.length() > MAX_TOTAL_CHARS) continue;
-            total += picture.length();
+            if (!URN.matcher(urn).matches() || picture.isEmpty() || !BASE64.matcher(picture).matches()) continue;
             covers.put(urn, picture);
         }
         return covers;

@@ -20,6 +20,7 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.recommendations.DislikeAction;
+import app.revanced.extension.soundcloud.shared.Reflect;
 
 /**
  * The play mode button of the media notification: in order, repeat the queue, repeat the track, shuffled, shuffled on
@@ -91,7 +92,15 @@ public final class PlayModeButton {
     public static void setPlaybackState(Object session, Object state) throws Exception {
         Method method = sessionSetState;
         if (method == null) {
-            method = session.getClass().getMethod("setPlaybackState", Class.forName(STATE));
+            Class<?> stateClass = Class.forName(STATE);
+            for (Method candidate : session.getClass().getMethods()) {
+                Class<?>[] params = candidate.getParameterTypes();
+                if (params.length == 1 && params[0] == stateClass && candidate.getReturnType() == void.class) {
+                    method = candidate;
+                    break;
+                }
+            }
+            if (method == null) throw new NoSuchMethodException("MediaSessionCompat.setPlaybackState(PlaybackStateCompat)");
             sessionSetState = method;
         }
         Object shown = withAction(state);
@@ -108,11 +117,12 @@ public final class PlayModeButton {
     private static void updateNotificationOnChange(Object state) {
         if (android.os.Build.VERSION.SDK_INT >= 33 || state == null) return;
         try {
-            String actions = String.valueOf(state.getClass().getMethod("getCustomActions").invoke(state));
+            StateApi api = stateApi();
+            String actions = String.valueOf(api.customActions(state));
             String previous = lastActions;
             lastActions = actions;
             if (previous == null || previous.equals(actions)) return;
-            int playback = (int) state.getClass().getMethod("getState").invoke(state);
+            int playback = api.playbackState(state);
             // Paused, playing or buffering: the notification is on screen. A stopped one must not come back.
             if (playback != STATE_PAUSED && playback != STATE_PLAYING && playback != STATE_BUFFERING) return;
             Object manager = notificationManager.get();
@@ -134,18 +144,53 @@ public final class PlayModeButton {
         /** {@code PlaybackStateCompat.Builder(PlaybackStateCompat)}: copies the state with its custom actions. */
         final Constructor<?> copy;
         final Method build;
-        final Method addCustomAction;
-        final Method getCustomActions;
-        final Method actionId;
+        final Constructor<?> newCustomAction;
+        final java.lang.reflect.Field builderActionsField;
+        final java.lang.reflect.Field stateActionsField;
+        final java.lang.reflect.Field stateIntField;
+        final java.lang.reflect.Field customActionIdField;
 
         StateApi() throws Exception {
             Class<?> stateClass = Class.forName(STATE);
             Class<?> builderClass = Class.forName(STATE_BUILDER);
+            Class<?> actionClass = Class.forName(CUSTOM_ACTION);
             copy = builderClass.getConstructor(stateClass);
-            build = builderClass.getMethod("build");
-            addCustomAction = builderClass.getMethod("addCustomAction", String.class, String.class, int.class);
-            getCustomActions = stateClass.getMethod("getCustomActions");
-            actionId = Class.forName(CUSTOM_ACTION).getMethod("getAction");
+            Method foundBuild = null;
+            for (Method candidate : builderClass.getMethods()) {
+                if (candidate.getParameterTypes().length == 0 && candidate.getReturnType() == stateClass) {
+                    foundBuild = candidate;
+                    break;
+                }
+            }
+            if (foundBuild == null) throw new NoSuchMethodException("PlaybackStateCompat.Builder.build()");
+            build = foundBuild;
+            newCustomAction = actionClass.getConstructor(String.class, CharSequence.class, int.class, android.os.Bundle.class);
+            builderActionsField = Reflect.field(builderClass, f -> List.class.isAssignableFrom(f.getType()));
+            stateActionsField = Reflect.field(stateClass, f -> List.class.isAssignableFrom(f.getType()));
+            stateIntField = Reflect.field(stateClass, f -> f.getType() == int.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers()));
+            customActionIdField = Reflect.field(actionClass, f -> f.getType() == String.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers()));
+            if (builderActionsField == null || stateActionsField == null || stateIntField == null || customActionIdField == null) {
+                throw new NoSuchFieldException("PlaybackStateCompat fields missing");
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Object> customActions(Object state) throws Exception {
+            return (List<Object>) stateActionsField.get(state);
+        }
+
+        int playbackState(Object state) throws Exception {
+            return stateIntField.getInt(state);
+        }
+
+        String actionId(Object customAction) throws Exception {
+            return (String) customActionIdField.get(customAction);
+        }
+
+        @SuppressWarnings("unchecked")
+        void addCustomAction(Object builder, String action, String name, int icon) throws Exception {
+            List<Object> list = (List<Object>) builderActionsField.get(builder);
+            if (list != null) list.add(newCustomAction.newInstance(action, name, icon, null));
         }
     }
 
@@ -178,11 +223,11 @@ public final class PlayModeButton {
             // A copy, never the state itself: SoundCloud edits the list of the state it is given in place, and the
             // session keeps that object. The list of a freshly built state is its own.
             Object clean = api.build.invoke(api.copy.newInstance(state));
-            List<Object> actions = (List<Object>) api.getCustomActions.invoke(clean);
+            List<Object> actions = api.customActions(clean);
             Set<String> seen = new HashSet<>();
             int dropped = 0;
             for (Iterator<Object> it = actions.iterator(); it.hasNext(); ) {
-                String id = (String) api.actionId.invoke(it.next());
+                String id = api.actionId(it.next());
                 // Ours is added again below; a repeat of any other action (the like, the end of casting) is stale.
                 if (ACTION.equals(id) || DISLIKE_ACTION.equals(id) || !seen.add(id)) {
                     it.remove();
@@ -198,9 +243,9 @@ public final class PlayModeButton {
             // No queue: no button, and no stale one either.
             if (icon == 0) return clean;
             Object builder = api.copy.newInstance(clean);
-            api.addCustomAction.invoke(builder, ACTION, mode.title(), icon);
+            api.addCustomAction(builder, ACTION, mode.title(), icon);
             int dislike = DislikeAction.isAvailable() ? Utils.getResourceIdentifier(ResourceType.DRAWABLE, "arsound_dislike") : 0;
-            if (dislike != 0) api.addCustomAction.invoke(builder, DISLIKE_ACTION, text("Не нравится", "Not for me"), dislike);
+            if (dislike != 0) api.addCustomAction(builder, DISLIKE_ACTION, text("Не нравится", "Not for me"), dislike);
             return api.build.invoke(builder);
         } catch (Throwable ex) {
             Logger.printException(() -> "Play mode: could not add the button to the session", ex);

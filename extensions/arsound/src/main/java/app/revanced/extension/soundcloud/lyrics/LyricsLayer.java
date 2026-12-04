@@ -117,6 +117,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     private Boolean buttonOn;
     private boolean looping;
     private boolean predrawing;
+    private boolean hidQuickComments;
     /** Whether the lyrics should be doing something now; worked out by {@link #refresh}, read by the frame loop. */
     private boolean active;
     /** How far the messages are raised above the middle of the page, as a part of its height. */
@@ -630,9 +631,16 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         // know, hiding the bar would leave neither the comments nor play/pause.
         if (quickComments != null && playBar != null) {
             float commentsAlpha = 1f - alpha;
-            quickComments.setAlpha(commentsAlpha);
-            int commentsVis = alpha > 0.98f ? INVISIBLE : VISIBLE;
-            if (quickComments.getVisibility() != commentsVis) quickComments.setVisibility(commentsVis);
+            if (alpha > 0.98f) {
+                if (quickComments.getVisibility() == VISIBLE) {
+                    quickComments.setVisibility(INVISIBLE);
+                    hidQuickComments = true;
+                }
+            } else if (hidQuickComments) {
+                quickComments.setVisibility(VISIBLE);
+                hidQuickComments = false;
+            }
+            if (quickComments.getVisibility() == VISIBLE || hidQuickComments) quickComments.setAlpha(commentsAlpha);
         }
         float radius = visible ? dp(BLUR_DP) * (float) Math.ceil(alpha * BLUR_STEPS) / BLUR_STEPS : 0f;
         if (radius != blur) {
@@ -946,9 +954,10 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             CoverBlur.set(artwork, 0f);
         }
         if (playBar != null) playBar.setReveal(0f);
-        if (quickComments != null) {
+        if (quickComments != null && hidQuickComments) {
             quickComments.setAlpha(1f);
             quickComments.setVisibility(VISIBLE);
+            hidQuickComments = false;
         }
     }
 

@@ -1,14 +1,23 @@
 package app.revanced.extension.soundcloud.network;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.List;
+
+import okhttp3.Dns;
+import okhttp3.Interceptor;
+import okhttp3.Response;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.power.PowerSavingPatch;
 import app.revanced.extension.soundcloud.settings.Settings;
+import app.revanced.extension.soundcloud.shared.Reflect;
 
 /**
  * Entry point injected into {@code OkHttpClient.Builder.build()}, so it reaches every OkHttp client
@@ -33,20 +42,62 @@ public final class NetworkPatch {
      */
     private static void installDns(Object builder, ClassLoader loader) throws Exception {
         Class<?> dnsClass = Class.forName("okhttp3.Dns", false, loader);
-        Object original = builder.getClass().getMethod("getDns$okhttp").invoke(builder);
-        if (ReflectiveProxy.isNamed(original, DNS_NAME)) return;
-        Object fallback = original != null ? original : dnsClass.getField("SYSTEM").get(null);
+        Field dnsField = Reflect.field(builder.getClass(), f -> f.getType() == dnsClass && !Modifier.isStatic(f.getModifiers()));
+        if (dnsField == null) throw new NoSuchFieldException("OkHttpClient.Builder.dns");
+        Object original = dnsField.get(builder);
+        if (original instanceof CustomDnsAdapter) return;
+        Field systemField = Reflect.field(dnsClass, f -> f.getType() == dnsClass && Modifier.isStatic(f.getModifiers()));
+        Dns fallback = (Dns) (original != null ? original : (systemField != null ? systemField.get(null) : null));
+        dnsField.set(builder, new CustomDnsAdapter(fallback));
+    }
 
-        Object dns = ReflectiveProxy.create(loader, dnsClass, DNS_NAME, (method, args) -> {
-            List<InetAddress> custom = CustomDns.lookup((String) args[0]);
+    private static final class CustomDnsAdapter implements Dns {
+        private final Dns fallback;
+
+        CustomDnsAdapter(Dns fallback) {
+            this.fallback = fallback;
+        }
+
+        @Override
+        public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+            List<InetAddress> custom = CustomDns.lookup(hostname);
             if (custom != null) return custom;
+            if (fallback != null) return fallback.lookup(hostname);
+            throw new UnknownHostException(hostname);
+        }
+
+        @Override
+        public String toString() {
+            return DNS_NAME;
+        }
+    }
+
+    private static final class GateInterceptor implements Interceptor {
+        private final RequestGate gate;
+
+        GateInterceptor(RequestGate gate) {
+            this.gate = gate;
+        }
+
+        @Override
+        public Response intercept(Chain chain) throws IOException {
             try {
-                return method.invoke(fallback, args);
-            } catch (InvocationTargetException ex) {
-                throw ex.getCause();
+                return (Response) gate.intercept(chain);
+            } catch (IOException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                throw ex;
+            } catch (Error err) {
+                throw err;
+            } catch (Throwable ex) {
+                throw new IOException(ex);
             }
-        });
-        builder.getClass().getMethod("dns", dnsClass).invoke(builder, dns);
+        }
+
+        @Override
+        public String toString() {
+            return INTERCEPTOR_NAME;
+        }
     }
 
     /** The exception an OkHttp interceptor may throw: IOException and unchecked ones as they are, others wrapped. */
@@ -56,20 +107,25 @@ public final class NetworkPatch {
         return new IOException(ex);
     }
 
+    @SuppressWarnings("unchecked")
     public static void onBuild(Object builder) {
         try {
             ClassLoader loader = builder.getClass().getClassLoader();
-            Class<?> interceptorClass = Class.forName("okhttp3.Interceptor", false, loader);
+
+            // OkHttpClient.Builder's first List/ArrayList field is interceptors (the second is networkInterceptors).
+            Field interceptorsField = Reflect.field(builder.getClass(),
+                    f -> List.class.isAssignableFrom(f.getType()) && !Modifier.isStatic(f.getModifiers()));
+            if (interceptorsField == null) throw new NoSuchFieldException("OkHttpClient.Builder.interceptors");
+            List<Object> interceptors = (List<Object>) interceptorsField.get(builder);
+            if (interceptors == null) return;
 
             // Builders copied with newBuilder() already carry the interceptor; do not stack delays.
-            for (Object existing : (List<?>) builder.getClass().getMethod("interceptors").invoke(builder)) {
-                if (ReflectiveProxy.isNamed(existing, INTERCEPTOR_NAME)) return;
+            for (Object existing : interceptors) {
+                if (existing instanceof GateInterceptor) return;
             }
 
             RequestGate gate = new RequestGate(loader);
-            Object interceptor = ReflectiveProxy.create(loader, interceptorClass, INTERCEPTOR_NAME,
-                    (method, args) -> gate.intercept(args[0]));
-            builder.getClass().getMethod("addInterceptor", interceptorClass).invoke(builder, interceptor);
+            interceptors.add(new GateInterceptor(gate));
             installDns(builder, loader);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not configure OkHttp client", ex);
@@ -85,19 +141,22 @@ public final class NetworkPatch {
         // Looked up once per client: the interceptor runs for every request, reflection lookups there cost battery.
         private final Method requestMethod;
         private final Method proceedMethod;
-        private final Method urlMethod;
-        private final Method hostMethod;
-        private final Method pathMethod;
+        private final Field urlField;
 
         RequestGate(ClassLoader loader) throws Exception {
             Class<?> chainClass = Class.forName("okhttp3.Interceptor$Chain", false, loader);
             Class<?> requestClass = Class.forName("okhttp3.Request", false, loader);
-            requestMethod = chainClass.getMethod("request");
-            proceedMethod = chainClass.getMethod("proceed", requestClass);
-            urlMethod = requestClass.getMethod("url");
-            Class<?> urlClass = urlMethod.getReturnType();
-            hostMethod = urlClass.getMethod("host");
-            pathMethod = urlClass.getMethod("encodedPath");
+            Class<?> responseClass = Class.forName("okhttp3.Response", false, loader);
+            Class<?> httpUrlClass = Class.forName("okhttp3.HttpUrl", false, loader);
+            requestMethod = Reflect.method(chainClass, m -> m.getParameterTypes().length == 0 && m.getReturnType() == requestClass);
+            proceedMethod = Reflect.method(chainClass, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return p.length == 1 && p[0] == requestClass && m.getReturnType() == responseClass;
+            });
+            urlField = Reflect.field(requestClass, f -> f.getType() == httpUrlClass && !Modifier.isStatic(f.getModifiers()));
+            if (requestMethod == null || proceedMethod == null || urlField == null) {
+                throw new NoSuchMethodException("OkHttp Interceptor.Chain/Request API missing");
+            }
         }
 
         /** @param chain The {@code okhttp3.Interceptor.Chain}. @return The {@code okhttp3.Response}. */
@@ -109,9 +168,10 @@ public final class NetworkPatch {
                 Object request = requestMethod.invoke(chain);
                 IOException simulated = simulateFault(request);
 
-                Object url = urlMethod.invoke(request);
-                String host = (String) hostMethod.invoke(url);
-                String path = (String) pathMethod.invoke(url);
+                Object url = urlField.get(request);
+                URI uri = URI.create(String.valueOf(url));
+                String host = uri.getHost() != null ? uri.getHost() : "";
+                String path = uri.getRawPath() != null ? uri.getRawPath() : "";
                 SharedArtwork.Call call = () -> {
                     // The simulated outage ends the request where the real one would: after the guards, where the
                     // network is used, so a kept cover and a queued like behave as they do without a network.
@@ -128,6 +188,7 @@ public final class NetworkPatch {
                         RegionGuard.throwIfBlocked(host);
                         return SharedArtwork.load(url.toString(), path, request, call);
                     } catch (IOException ex) {
+                        if (ex instanceof java.io.InterruptedIOException || Thread.currentThread().isInterrupted()) throw ex;
                         // No network, or SoundCloud switched off: a cover kept from an earlier download.
                         Object kept = OfflineArtwork.answer(path, request);
                         if (kept != null) return kept;

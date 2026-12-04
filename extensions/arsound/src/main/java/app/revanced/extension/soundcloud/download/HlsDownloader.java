@@ -172,24 +172,17 @@ public final class HlsDownloader {
         }
     }
 
+    /** Downloads and decrypts the segments and packs them into one file. */
     static Packed assemble(String trackId, String playlistUrl, String mimeType, Parts parts, BooleanSupplier cancelled)
             throws Exception {
         return assemble(trackId, playlistUrl, mimeType, parts, cancelled, 0);
     }
 
-    /**
-     * Downloads and decrypts the segments of a track and packs them into one file a player reads to the end.
-     *
-     * @param maxSegments A track of more segments is not assembled; 0 for any length.
-     * @return The packed file, or null if the playlist has no audio segments or too many.
-     * @throws CancelledException If {@code cancelled} turned true between segments.
-     * @throws NoSpaceException   If there is no room for the packed copies next to the stream.
-     */
     static Packed assemble(String trackId, String playlistUrl, String mimeType, Parts parts, BooleanSupplier cancelled,
                            int maxSegments) throws Exception {
         List<Segment> segments = parsePlaylist(playlistUrl);
         if (maxSegments > 0 && segments.size() > maxSegments) {
-            Logger.printInfo(() -> "HLS track " + trackId + " is too long to assemble ahead: " + segments.size() + " segments");
+            Logger.printInfo(() -> "HLS track exceeds the prefetch budget: " + trackId);
             return null;
         }
         boolean hasAudio = false;
@@ -518,7 +511,7 @@ public final class HlsDownloader {
                 if (cancelled.getAsBoolean()) throw new CancelledException();
                 while (next < segments.size() && pending.size() < SEGMENTS_AHEAD) {
                     Segment segment = segments.get(next++);
-                    pending.add(pool.submit(() -> decrypt(segment, keys)));
+                    pending.add(pool.submit(() -> decrypt(segment, keys, cancelled)));
                 }
                 byte[] data = pending.poll().get();
                 output.write(data);
@@ -535,9 +528,9 @@ public final class HlsDownloader {
         }
     }
 
-    private static byte[] decrypt(Segment segment, Map<String, byte[]> keys) throws Exception {
+    private static byte[] decrypt(Segment segment, Map<String, byte[]> keys, BooleanSupplier cancelled) throws Exception {
         // Only the download is repeated; a failure of the key or the cipher below would come out the same again.
-        byte[] data = DownloadHttp.withRetry(() -> DownloadHttp.readBytes(segment.url));
+        byte[] data = DownloadHttp.withRetry(() -> DownloadHttp.readBytes(segment.url), cancelled);
         Key key = segment.key;
         if ("NONE".equals(key.method)) return data;
         // The headers of a fragmented MP4 come in the clear, and decrypting them would destroy them.

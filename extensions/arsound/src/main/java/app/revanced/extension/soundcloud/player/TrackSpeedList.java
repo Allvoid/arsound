@@ -2,19 +2,15 @@ package app.revanced.extension.soundcloud.player;
 
 import org.json.JSONArray;
 
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * The tracks that have a speed of their own, as they are kept: track urn to the key of a {@link VersionSpeed}, the one
- * set longest ago first. At most {@link #MAX_TRACKS}; one more pushes the oldest out. Stored as one text, a JSON array
+ * set longest ago first. Stored as one text, a JSON array
  * of pairs, so the order is kept. No Android here, so tests can run it.
  */
 final class TrackSpeedList {
-    /** Far more than anyone sets by hand, and still a short text in the settings (and in their backup). */
-    static final int MAX_TRACKS = 500;
-
     private final LinkedHashMap<String, String> speeds = new LinkedHashMap<>();
 
     /** Reads the stored text; a text that cannot be read is an empty list. */
@@ -33,7 +29,6 @@ final class TrackSpeedList {
         } catch (Exception ex) {
             list.speeds.clear();
         }
-        list.trim();
         return list;
     }
 
@@ -54,19 +49,10 @@ final class TrackSpeedList {
         if (urn == null || urn.isEmpty()) return;
         speeds.remove(urn);
         if (speed != null) speeds.put(urn, speed.key);
-        trim();
     }
 
     int size() {
         return speeds.size();
-    }
-
-    private void trim() {
-        Iterator<Map.Entry<String, String>> oldest = speeds.entrySet().iterator();
-        while (speeds.size() > MAX_TRACKS && oldest.hasNext()) {
-            oldest.next();
-            oldest.remove();
-        }
     }
 
     /** The text to store. */

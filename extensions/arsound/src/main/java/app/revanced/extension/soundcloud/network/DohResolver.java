@@ -56,9 +56,11 @@ final class DohResolver extends DnsResolver {
                 connection.setRequestProperty("Accept", "application/dns-message");
                 connection.setConnectTimeout(TIMEOUT_MS);
                 connection.setReadTimeout(TIMEOUT_MS);
-                if (connection.getResponseCode() != 200) {
-                    // The server answered, but not with an address; the second query would get the same.
-                    Logger.printInfo(() -> "DoH server answered with an error for " + host);
+                int code = connection.getResponseCode();
+                if (code != 200) {
+                    // The server answered, but not with an address; mark unreachable on 403/5xx so backoff kicks in.
+                    Logger.printInfo(() -> "DoH server answered with " + code + " for " + host);
+                    if (code == 403 || code >= 500) timedOut = true;
                     break;
                 }
                 if (connection.getContentLength() > MAX_BYTES) throw new IOException("DoH answer is too big");
@@ -67,9 +69,9 @@ final class DohResolver extends DnsResolver {
                 }
                 complete = true;
             } catch (IOException ex) {
-                // A timeout or a refused connection: the second query would wait for the same.
+                // A timeout, refused connection, or network failure: skip briefly.
                 Logger.printInfo(() -> "DoH lookup failed for " + host + ": " + ex);
-                timedOut = ex instanceof SocketTimeoutException;
+                timedOut = true;
                 break;
             } catch (Exception ex) {
                 Logger.printInfo(() -> "DoH lookup failed for " + host + ": " + ex);

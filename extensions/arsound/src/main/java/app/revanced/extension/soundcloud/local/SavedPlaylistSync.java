@@ -43,13 +43,13 @@ final class SavedPlaylistSync {
      * Makes sure the playlist exists on this phone; runs on a background thread. An older version kept it as an empty playlist on
      * SoundCloud: what it held moves to the local one, and the empty playlist leaves the account.
      */
-    static void ensureExists() throws Exception {
+    static boolean ensureExists() throws Exception {
         SharedPreferences preferences = SavedPlaylist.preferences();
         Logger.printInfo(() -> "Checking saved playlist, enabled: " + Settings.isSavedPlaylistEnabled()
                 + ", stored: " + (preferences == null ? null : preferences.getString(SavedPlaylist.PLAYLIST_URN, null)));
-        if (!Settings.isSavedPlaylistEnabled() || preferences == null) return;
+        if (!Settings.isSavedPlaylistEnabled() || preferences == null) return true;
         String urn = LocalPlaylists.IMPORTED;
-        if (!LocalPlaylists.ensure(urn, SavedPlaylist.title())) return;
+        if (!LocalPlaylists.ensure(urn, SavedPlaylist.title())) return false;
         String stored = preferences.getString(SavedPlaylist.PLAYLIST_URN, null);
         if (!urn.equals(stored)) {
             if (stored != null) {
@@ -61,6 +61,7 @@ final class SavedPlaylistSync {
         hideOtherCopies(preferences, urn);
         deleteEmptyCopies(preferences, urn);
         forgetDeletedCopies();
+        return true;
     }
 
     /** Hides copies made by older versions next to the playlist in use. Checked once. */
@@ -79,7 +80,7 @@ final class SavedPlaylistSync {
      * the user's own playlist with the same title, and it is only hidden in the app.
      */
     private static void deleteEmptyCopies(SharedPreferences preferences, String urn) {
-        if (preferences.getBoolean(COPIES_DELETED, false)) return;
+        if (preferences.getBoolean(COPIES_DELETED, false) || !DownloadTrackPatch.hasAuthorization()) return;
         try {
             String[] me = DownloadTrackPatch.apiGet(API + "me");
             if (me[1] == null) {

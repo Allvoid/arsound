@@ -17,6 +17,7 @@ import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 
@@ -77,7 +78,13 @@ private fun MutableMethod.startFollowStatusUnknown(startWithItemName: String) {
     }
     val resultIndex = statusMapperIndex + 2
     val statusRegister = getInstruction<OneRegisterInstruction>(resultIndex).registerA
-    val freeRegister = getInstruction<OneRegisterInstruction>(statusMapperIndex).registerA
+    val mapperRegister = getInstruction<OneRegisterInstruction>(statusMapperIndex).registerA
+    val freeRegister = if (mapperRegister != statusRegister) {
+        mapperRegister
+    } else {
+        // R8 reused mapperRegister for move-result-object; the invoke-virtual receiver register is now dead.
+        getInstruction<FiveRegisterInstruction>(statusMapperIndex + 1).registerC
+    }
     addInstructionsWithLabels(
         resultIndex + 1,
         """

@@ -67,6 +67,7 @@ public final class SignInStages {
             String refused = error == null ? "" : "; the page said \"" + error + "\""
                     + (description == null ? "" : " (" + clip(description) + ")");
             Logger.printInfo(() -> "Sign-in: the browser came back to " + where + " with " + parameters + refused);
+            if (names.contains("code")) app.revanced.extension.soundcloud.local.SavedPlaylist.onSignedIn();
         } catch (Throwable ex) {
             Logger.printException(() -> "Sign-in: could not read the answer of the browser", ex);
         }
@@ -87,6 +88,7 @@ public final class SignInStages {
             final String stage = stageOf(kind);
             if ("Success".equals(kind)) {
                 Logger.printInfo(() -> "Sign-in: SoundCloud let the account in (the browser's token was taken)");
+                app.revanced.extension.soundcloud.local.SavedPlaylist.onSignedIn();
                 return;
             }
             String reason = "";

@@ -5,9 +5,14 @@ import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.extensions.fieldReference
+import app.revanced.patcher.extensions.replaceInstruction
 import app.revanced.patcher.firstClassDef
 import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.instructions
+import app.revanced.patcher.method
 import app.revanced.patcher.name
+import app.revanced.patcher.parameterTypes
+import app.revanced.patcher.returnType
 import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
@@ -21,11 +26,14 @@ import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 
 private const val EXTENSION_CLASS_DESCRIPTOR =
     "Lapp/revanced/extension/soundcloud/local/TrackCellMarks;"
 
 private const val QUALITY_MARKS = "Lapp/revanced/extension/soundcloud/local/QualityMarks;"
+private const val COMPOSE_MULTI_SELECT = "Lapp/revanced/extension/soundcloud/local/ComposeMultiSelect;"
 
 private const val CELL_ICON_DESCRIPTOR = "Lcom/soundcloud/android/ui/components/compose/listviews/CellIcon;"
 
@@ -49,8 +57,16 @@ private val BytecodePatchContext.playlistTrackCellTapMethod by gettingFirstMetho
 
 /** Builds the line under the title of a track in the lists: plays, length and the like. */
 private val BytecodePatchContext.trackLineMethod by gettingFirstMethodDeclaratively {
-    name("e")
     definingClass("Lcom/soundcloud/android/uievo/statemappers/MetaLabelsKt;")
+    parameterTypes(
+        "Lcom/soundcloud/android/foundation/domain/tracks/TrackItem;",
+        "Z", "Lcom/soundcloud/android/foundation/domain/tracks/TrackAccess;",
+        "Z", "Z", "Z", "Z", "Z", "Lcom/soundcloud/android/image/ImageUrlBuilder;", "I",
+    )
+    returnType("Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;")
+    instructions(
+        method { name == "getOfflineState" && definingClass.endsWith("/TrackItem;") },
+    )
 }
 
 private val importedTrackStringPatch = resourcePatch {
@@ -132,5 +148,74 @@ internal val trackCellMarksPatch = bytecodePatch {
             "invoke-static { p0 }, $EXTENSION_CLASS_DESCRIPTOR->onTap(Ljava/lang/Object;)Z",
             GuardExit.ReturnUnit,
         )
+
+        // Hook CellSmallTrackKt's inner lambda (holds MetaLabel$ViewState and calls clickable-oSLSa3U$default)
+        // so all pure-Compose track lists (Top tracks, Compose Likes, Profile, Downloads, etc.) get multi-select.
+        val cellBodyClass = classDefs.first { cls ->
+            cls.fields.any { it.type == "Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;" } &&
+                cls.methods.any { m ->
+                    m.name == "invoke" &&
+                        m.implementation?.instructions?.any { ins ->
+                            ins.opcode == Opcode.NEW_INSTANCE &&
+                                (ins as? ReferenceInstruction)?.reference.toString() ==
+                                "Lcom/soundcloud/android/ui/components/compose/listviews/track/CellSmallTrackEndContentRowScope;"
+                        } == true &&
+                        m.implementation?.instructions?.any { ins ->
+                            ins.opcode == Opcode.INVOKE_STATIC_RANGE &&
+                                ins.methodReference?.definingClass == "Landroidx/compose/foundation/ClickableKt;" &&
+                                ins.methodReference?.name == "clickable-oSLSa3U\$default"
+                        } == true
+                }
+        }
+        val metaField = cellBodyClass.fields.first {
+            it.type == "Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;"
+        }.name
+        val cellInvoke = firstClassDef(cellBodyClass.type).methods.first { it.name == "invoke" }
+        cellInvoke.apply {
+            val endScopeIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.NEW_INSTANCE && (this as? ReferenceInstruction)?.reference.toString() ==
+                    "Lcom/soundcloud/android/ui/components/compose/listviews/track/CellSmallTrackEndContentRowScope;"
+            }
+            val endCallIndex = indexOfFirstInstructionOrThrow(endScopeIndex) {
+                opcode == Opcode.INVOKE_INTERFACE && methodReference?.let {
+                    it.definingClass == "Lkotlin/jvm/functions/Function3;" && it.name == "invoke"
+                } == true
+            }
+            val endCall = getInstruction<FiveRegisterInstruction>(endCallIndex)
+            replaceInstruction(
+                endCallIndex,
+                "invoke-static { v${endCall.registerC}, v${endCall.registerD}, v${endCall.registerE}, v${endCall.registerF} }, " +
+                    "$COMPOSE_MULTI_SELECT->rowEnd(Lkotlin/jvm/functions/Function3;Ljava/lang/Object;" +
+                    "Landroidx/compose/runtime/Composer;Ljava/lang/Object;)V",
+            )
+
+            val clickIdx = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_STATIC_RANGE &&
+                    methodReference?.definingClass == "Landroidx/compose/foundation/ClickableKt;" &&
+                    methodReference?.name == "clickable-oSLSa3U\$default"
+            }
+            val startReg = getInstruction<RegisterRangeInstruction>(clickIdx).startRegister
+            val onClickReg = startReg + 5
+            val tmpA = startReg + 2
+            val tmpB = startReg + 3
+            val tmpC = startReg + 4
+            require(tmpA <= 15) { "No low scratch register in the track row clickable call" }
+            replaceInstruction(
+                clickIdx,
+                "invoke-static/range { v$startReg .. v$tmpC }, $COMPOSE_MULTI_SELECT->rowModifier(" +
+                    "Landroidx/compose/ui/Modifier;ZLkotlin/jvm/functions/Function0;Ljava/lang/Object;Ljava/lang/Object;)" +
+                    "Landroidx/compose/ui/Modifier;",
+            )
+            addInstructions(
+                clickIdx,
+                """
+                    move-object/from16 v$tmpA, p0
+                    iget-object v$tmpA, v$tmpA, ${cellBodyClass.type}->$metaField:Lcom/soundcloud/android/ui/components/labels/MetaLabel${'$'}ViewState;
+                    move-object/from16 v$tmpB, v$tmpA
+                    move-object/from16 v$tmpA, v$onClickReg
+                    move-object/from16 v$tmpC, p2
+                """,
+            )
+        }
     }
 }

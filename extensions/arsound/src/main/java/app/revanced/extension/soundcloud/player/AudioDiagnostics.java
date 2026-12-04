@@ -108,7 +108,21 @@ final class AudioDiagnostics {
         }
         out.append("; goes to ").append(route(audio));
         out.append("; system's players ").append(players(audio));
+        out.append("; proc ").append(processState());
         return out.toString();
+    }
+
+    /** Process importance (100 foreground, 125 foreground service, 400 cached) and MediaService FGS type mask. */
+    private static String processState() {
+        try {
+            android.app.ActivityManager.RunningAppProcessInfo info =
+                    new android.app.ActivityManager.RunningAppProcessInfo();
+            android.app.ActivityManager.getMyMemoryState(info);
+            int fgs = MediaForegroundGuard.foregroundServiceType();
+            return "imp " + info.importance + (fgs >= 0 ? ", fgsType " + fgs : "");
+        } catch (Throwable ex) {
+            return "n/a";
+        }
     }
 
     private static String playerVolume() {

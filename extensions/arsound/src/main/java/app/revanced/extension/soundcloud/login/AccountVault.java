@@ -35,8 +35,6 @@ final class AccountVault {
     static final long PENDING_HERE_FOR_MS = 15 * 60_000;
     /** The switch under way was started by this run of the app (not left by one that was killed). */
     private static volatile boolean pendingHere;
-    /** More are not kept: the oldest goes. */
-    static final int MAX_ACCOUNTS = 10;
 
     private AccountVault() {
     }
@@ -153,13 +151,7 @@ final class AccountVault {
         String stored = preferences(context).getString(LIST, null);
         if (!mayRewrite(stored, () -> backedUp(context, stored))) return false;
         List<SavedAccount> updated = upsert(list(context), account);
-        // The list is full of other accounts: nothing is dropped to make room, the user removes one first.
-        return updated != null && write(context, updated);
-    }
-
-    /** Whether another account can be added to a list of this size without dropping any. */
-    static boolean canAddAnother(int kept) {
-        return kept < MAX_ACCOUNTS;
+        return write(context, updated);
     }
 
     /**
@@ -168,11 +160,6 @@ final class AccountVault {
      */
     static boolean canLeave(boolean signedIn, SavedAccount copy) {
         return !signedIn || (copy != null && copy.usable());
-    }
-
-    /** Whether the account cannot be kept because ten others are: adding it would drop one of them. */
-    static synchronized boolean isFullFor(Context context, String name) {
-        return upsert(list(context), new SavedAccount(name, "", "", "", null, null, null, 0)) == null;
     }
 
     /** Whether a list may be rewritten: it loses nothing when read, or a backup of it was made first. */
@@ -342,20 +329,14 @@ final class AccountVault {
 
     /**
      * The list with the account at the top in place of its older copy. RULE A: nothing kept is dropped to make room.
-     *
-     * @return The new list; null when the account is a new one and {@link #MAX_ACCOUNTS} others are kept already.
      */
     static List<SavedAccount> upsert(List<SavedAccount> accounts, SavedAccount account) {
         List<SavedAccount> result = new ArrayList<>();
         result.add(account);
-        boolean known = false;
         for (SavedAccount other : accounts) {
-            if (other.name.equals(account.name)) known = true;
-            else result.add(other);
+            if (!other.name.equals(account.name)) result.add(other);
         }
-        // Only a NEW account is refused: a list that is over the limit already (an older build, a restored backup) still
-        // refreshes the copies it has, or every switch would fail.
-        return !known && result.size() > MAX_ACCOUNTS ? null : result;
+        return result;
     }
 
     static List<SavedAccount> parse(String text) {

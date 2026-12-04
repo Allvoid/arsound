@@ -55,15 +55,14 @@ public class TrackSpeedListTest {
     }
 
     @Test
-    public void oneMoreThanTheLimitPushesOutTheOneSetLongestAgo() {
+    public void anOlderTrackKeepsItsSpeedAfterFiveHundredEntries() {
         TrackSpeedList list = new TrackSpeedList();
-        for (int i = 0; i < TrackSpeedList.MAX_TRACKS; i++) list.put("soundcloud:tracks:" + i, VersionSpeed.SLOWED);
-        // Set again: it is the newest now, so the next one out is track 1.
+        for (int i = 0; i < 501; i++) list.put("soundcloud:tracks:" + i, VersionSpeed.SLOWED);
         list.put("soundcloud:tracks:0", VersionSpeed.SPEED_UP);
         list.put("soundcloud:tracks:new", VersionSpeed.SLOWED);
-        assertEquals(TrackSpeedList.MAX_TRACKS, list.size());
+        assertEquals(502, TrackSpeedList.parse(list.format()).size());
         assertEquals(VersionSpeed.SPEED_UP, list.get("soundcloud:tracks:0"));
-        assertNull(list.get("soundcloud:tracks:1"));
+        assertEquals(VersionSpeed.SLOWED, list.get("soundcloud:tracks:1"));
         assertEquals(VersionSpeed.SLOWED, list.get("soundcloud:tracks:new"));
     }
 

@@ -61,6 +61,29 @@ val brandingPatch = resourcePatch {
         showDrawingLetterAtStart(res)
         // After the step above, which would turn the 0 of this style into the time of the letter's drawing.
         addSoundCloudStartTheme()
+        ensureGlanceTopLevelAttr(res)
+    }
+}
+
+/**
+ * SoundCloud 2026.12+ ships Jetpack Glance widget layouts that reference {@code app:glance_isTopLevelLayout},
+ * whose {@code <attr>} declaration is stripped from {@code res/values/attrs.xml} when apktool decodes the APK.
+ * Restoring it lets aapt2 link the patched resources.
+ */
+private fun ResourcePatchContext.ensureGlanceTopLevelAttr(res: File) {
+    if (!File(res, "layout/glance_button.xml").isFile) return
+    val attrsFile = File(res, "values/attrs.xml")
+    if (!attrsFile.isFile) return
+    document("res/values/attrs.xml").use { doc ->
+        val attrs = doc.getElementsByTagName("attr")
+        for (i in 0 until attrs.length) {
+            val el = attrs.item(i) as? Element ?: continue
+            if (el.getAttribute("name") == "glance_isTopLevelLayout") return
+        }
+        val attr = doc.createElement("attr")
+        attr.setAttribute("name", "glance_isTopLevelLayout")
+        attr.setAttribute("format", "boolean")
+        doc.documentElement.appendChild(attr)
     }
 }
 
@@ -193,6 +216,10 @@ private fun ResourcePatchContext.copyAppIcons() = copyResources(
 private fun Document.addLauncherAliases(soundCloudIcons: List<String>) {
     val launcher = getElementsByTagName("activity").asSequence().map { it as Element }
         .first { it.getAttribute("android:name") == "com.soundcloud.android.launcher.LauncherActivity" }
+    // Drop SoundCloud's own icon aliases so no stale SoundCloud alias competes with ArsoundIcon_*.
+    getElementsByTagName("activity-alias").asSequence().map { it as Element }.toList()
+        .filter { it.getAttribute("android:targetActivity") == "com.soundcloud.android.launcher.LauncherActivity" }
+        .forEach { it.parentNode.removeChild(it) }
     launcher.getElementsByTagName("intent-filter").asSequence().map { it as Element }.toList()
         .filter { filter ->
             filter.getElementsByTagName("category").asSequence()

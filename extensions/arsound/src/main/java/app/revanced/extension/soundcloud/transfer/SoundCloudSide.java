@@ -99,7 +99,7 @@ final class SoundCloudSide {
      * @return The urns of the playlists.
      */
     static List<String> createPlaylists(String key, String title, List<String> trackUrns) throws Exception {
-        Object operations = SavedPlaylist.getPlaylistOperations();
+        Object operations = SavedPlaylist.playlistOperations();
         if (operations == null) throw new NotReadyException();
         ClassLoader loader = operations.getClass().getClassLoader();
         Class<?> urnClass = Class.forName("com.soundcloud.android.foundation.domain.Urn", false, loader);

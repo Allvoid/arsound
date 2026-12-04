@@ -12,10 +12,9 @@ public class OwnPictureTest {
     private static final long MB = 1024L * 1024;
 
     @Test
-    public void theMessageNamesTheRealLimit() {
-        assertEquals(400, OwnPicture.limitMegabytes());
-        assertTrue(OwnPicture.tooBigText(false).contains("400 MB"));
-        assertTrue(OwnPicture.tooBigText(true).contains("400 МБ"));
+    public void theCopyBudgetComesFromTheAvailableSpace() {
+        assertEquals(500 * MB, OwnPicture.copyBudget(500 * MB + OwnPicture.RESERVE_BYTES));
+        assertTrue(OwnPicture.hasRoom(500 * MB, 500 * MB + OwnPicture.RESERVE_BYTES));
     }
 
     @Test

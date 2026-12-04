@@ -90,8 +90,15 @@ public final class NotificationArtwork {
             if (themed == null) return;
 
             Class<?> type = builder.getClass();
-            java.lang.reflect.Method putString = type.getMethod("putString", String.class, String.class);
-            java.lang.reflect.Method putBitmap = type.getMethod("putBitmap", String.class, Bitmap.class);
+            java.lang.reflect.Method putString = Reflect.method(type, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return p.length == 2 && p[0] == String.class && p[1] == String.class;
+            });
+            java.lang.reflect.Method putBitmap = Reflect.method(type, m -> {
+                Class<?>[] p = m.getParameterTypes();
+                return p.length == 2 && p[0] == String.class && p[1] == Bitmap.class;
+            });
+            if (putString == null || putBitmap == null) return;
             // The address would win over the bitmap, so it is cleared.
             putString.invoke(builder, ART_URI, null);
             putBitmap.invoke(builder, ART, themed);
@@ -112,15 +119,24 @@ public final class NotificationArtwork {
         if (colors == null) return null;
         int surface = colors[0], accent = colors[1];
         boolean withCover = trackCover != null && !trackCover.isRecycled();
+        Bitmap readableCover = trackCover;
+        if (withCover && android.os.Build.VERSION.SDK_INT >= 26 && trackCover.getConfig() == Bitmap.Config.HARDWARE) {
+            readableCover = trackCover.copy(Bitmap.Config.ARGB_8888, false);
+            if (readableCover == null) withCover = false;
+        }
 
         Bitmap bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG | Paint.FILTER_BITMAP_FLAG);
         if (withCover) {
-            // Centre crop of the cover over the whole picture.
-            int w = trackCover.getWidth(), h = trackCover.getHeight(), side = Math.min(w, h);
-            android.graphics.Rect source = new android.graphics.Rect((w - side) / 2, (h - side) / 2, (w + side) / 2, (h + side) / 2);
-            canvas.drawBitmap(trackCover, source, new android.graphics.Rect(0, 0, SIZE, SIZE), paint);
+            try {
+                // Centre crop of the cover over the whole picture.
+                int w = readableCover.getWidth(), h = readableCover.getHeight(), side = Math.min(w, h);
+                android.graphics.Rect source = new android.graphics.Rect((w - side) / 2, (h - side) / 2, (w + side) / 2, (h + side) / 2);
+                canvas.drawBitmap(readableCover, source, new android.graphics.Rect(0, 0, SIZE, SIZE), paint);
+            } finally {
+                if (readableCover != trackCover) readableCover.recycle();
+            }
             // The theme over it: its background on the left, fading out to the right; an accent veil on everything.
             paint.setShader(new LinearGradient(0, 0, SIZE, 0, withAlpha(surface, 0x99),
                     withAlpha(surface, 0x26), Shader.TileMode.CLAMP));

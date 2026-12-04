@@ -60,7 +60,7 @@ final class HttpBytes {
             while ((count = input.read(buffer)) > 0) {
                 if (cancel.isCancelled()) throw new ResumableDownload.Cancelled();
                 total += count;
-                if (total > maxBytes) throw new IOException("The file is too big");
+                if (total > maxBytes) throw new IOException("No space left for the track audio");
                 output.write(buffer, 0, count);
             }
         } finally {

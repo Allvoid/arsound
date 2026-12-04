@@ -57,10 +57,16 @@ final class CoverFiles {
     static void trim(File folder) {
         File[] files = folder == null ? null : folder.listFiles();
         if (files == null || files.length <= MAX_FILES) return;
-        java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        final long[] mtimes = new long[files.length];
+        Integer[] order = new Integer[files.length];
+        for (int i = 0; i < files.length; i++) {
+            mtimes[i] = files[i].lastModified();
+            order[i] = i;
+        }
+        java.util.Arrays.sort(order, (a, b) -> Long.compare(mtimes[a], mtimes[b]));
         for (int i = 0; i < files.length - MAX_FILES; i++) {
             //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+            files[order[i]].delete();
         }
     }
 

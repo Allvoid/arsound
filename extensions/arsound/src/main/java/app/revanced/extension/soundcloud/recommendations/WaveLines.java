@@ -101,7 +101,12 @@ final class WaveLines extends View {
     void setPlaying(boolean playing) {
         if (this.playing == playing) return;
         this.playing = playing;
-        scheduleNext();
+        if (still) {
+            markProgress = playing ? 1f : 0f;
+            invalidate();
+        } else {
+            scheduleNext();
+        }
     }
 
     /** Lets the lines move (the tab is on screen) or stops them. */

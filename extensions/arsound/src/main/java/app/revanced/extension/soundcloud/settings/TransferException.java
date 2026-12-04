@@ -16,6 +16,7 @@ final class TransferException extends Exception {
         /** A settings file with no value this version can take over. */
         NOTHING_TO_IMPORT,
         /** Larger than any real settings file, see {@link SettingsTransfer#MAX_BYTES}. */
+        COVERS_TOO_BIG,
         TOO_BIG
     }
 

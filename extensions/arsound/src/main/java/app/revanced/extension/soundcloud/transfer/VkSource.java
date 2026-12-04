@@ -72,26 +72,35 @@ final class VkSource extends TransferSource {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("owner_id", vk.owner);
         String title;
+        long total = -1;
         if (VkLink.PLAYLIST.equals(vk.kind)) {
             params.put("playlist_id", vk.id);
             if (vk.accessKey != null) params.put("access_key", vk.accessKey);
-            title = VkParser.playlistTitle(call("audio.getPlaylistById", new LinkedHashMap<>(params)));
+            JSONObject about = call("audio.getPlaylistById", new LinkedHashMap<>(params));
+            title = VkParser.playlistTitle(about);
+            JSONObject playlist = about.optJSONObject("response");
+            if (playlist != null) total = playlist.optLong("count", -1);
             if (title.isEmpty()) title = text("Плейлист из VK", "VK playlist");
         } else {
             title = vk.owner.equals(VkAccount.userId()) ? likesTitle() : text("Музыка из VK", "Music from VK");
         }
         List<SourceTrack> tracks = new ArrayList<>();
-        int total = -1;
-        int offset = 0;
-        for (int page = 0; page < MAX_PAGES; page++) {
+        long offset = 0;
+        java.util.Set<String> seenPages = new java.util.HashSet<>();
+        for (int page = 0;; page++) {
+            checkPageBudget(page);
             Map<String, String> pageParams = new LinkedHashMap<>(params);
             pageParams.put("count", String.valueOf(PAGE));
             pageParams.put("offset", String.valueOf(offset));
-            VkParser.TrackPage read = VkParser.tracks(call("audio.get", pageParams));
+            JSONObject answer = call("audio.get", pageParams);
+            pageItems(answer);
+            VkParser.TrackPage read = VkParser.tracks(answer);
+            if (read.items > 0) requireNewPage(answer, seenPages);
             tracks.addAll(read.tracks);
-            total = read.count;
+            total = Math.max(total, answer.getJSONObject("response").optLong("count", -1));
             offset += read.items;
-            if (read.items == 0 || offset >= read.count) break;
+            if (total >= 0 ? offset >= total : read.items < PAGE) break;
+            if (read.items == 0) throw new TransferSource.IncompleteReadException("VK returned an empty page before the end of the list");
         }
         if (tracks.isEmpty() && total != 0) throw new NotAvailableException("VK gave no tracks of " + link);
         return new SourceCollection(title, tracks);
@@ -200,24 +209,56 @@ final class VkSource extends TransferSource {
             VkParser.TrackPage mine = VkParser.tracks(call("audio.get", count));
             List<SourceList> lists = new ArrayList<>();
             lists.add(new SourceList(VkLink.audios(me), text("Моя музыка", "My music"), mine.count, true));
-            for (int offset = 0, page = 0; page < MAX_PAGES; page++, offset += PLAYLIST_PAGE) {
+            java.util.Set<String> seenPages = new java.util.HashSet<>();
+            long offset = 0;
+            long total = -1;
+            for (int page = 0;; page++) {
+                checkPageBudget(page);
                 Map<String, String> params = new LinkedHashMap<>();
                 params.put("owner_id", me);
                 params.put("count", String.valueOf(PLAYLIST_PAGE));
                 params.put("offset", String.valueOf(offset));
                 JSONObject answer = call("audio.getPlaylists", params);
+                int received = pageItems(answer).length();
+                total = Math.max(total, answer.getJSONObject("response").optLong("count", -1));
+                if (received > 0) requireNewPage(answer, seenPages);
                 List<VkParser.Playlist> playlists = VkParser.playlists(answer);
                 for (VkParser.Playlist playlist : playlists) {
                     lists.add(new SourceList(VkLink.playlist(playlist.owner, playlist.id, playlist.accessKey),
                             playlist.title, playlist.count, false));
                 }
                 // By the items VK gave, not by those kept: one without a title must not end the list early.
-                if (VkParser.itemCount(answer) < PLAYLIST_PAGE) break;
+                offset += received;
+                if (total >= 0 ? offset >= total : received < PLAYLIST_PAGE) break;
+                if (received == 0) throw new TransferSource.IncompleteReadException("VK returned an empty page before the end of the library");
             }
             return lists;
         } catch (SignInExpiredException ex) {
             return null;
         }
+    }
+
+    private static void checkPageBudget(int page) throws java.io.IOException {
+        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Reading VK stopped");
+        if (page >= MAX_PAGES) throw new TransferSource.IncompleteReadException("VK playlist or library exceeds the request budget; reading is incomplete");
+    }
+
+    private static JSONArray pageItems(JSONObject answer) throws IncompleteReadException {
+        try {
+            return answer.getJSONObject("response").getJSONArray("items");
+        } catch (org.json.JSONException ex) {
+            throw new IncompleteReadException("VK did not return a list of items", ex);
+        }
+    }
+
+    private static void requireNewPage(JSONObject answer, java.util.Set<String> seen) throws Exception {
+        JSONArray items = pageItems(answer);
+        StringBuilder ids = new StringBuilder();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null) ids.append(item.optLong("owner_id")).append('/').append(item.optLong("id")).append('\n');
+        }
+        if (!seen.add(ids.toString())) throw new TransferSource.IncompleteReadException("VK repeated a page");
     }
 
     /** The person's name, for the sign-out row; not having it is no failure. */

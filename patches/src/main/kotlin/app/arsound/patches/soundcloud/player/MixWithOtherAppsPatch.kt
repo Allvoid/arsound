@@ -28,7 +28,6 @@ private const val EXTENSION_CLASS_DESCRIPTOR =
  */
 private val BytecodePatchContext.requestAudioFocusMethod by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/playback/players/playback/local/LocalPlayback;")
-    name("n")
     returnType("Z")
     parameterTypes()
     instructions(

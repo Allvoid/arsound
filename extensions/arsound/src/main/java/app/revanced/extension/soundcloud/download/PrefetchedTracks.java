@@ -28,11 +28,7 @@ public final class PrefetchedTracks {
     private static final String FOLDER = "arsound-next";
     private static final String READY = ".ready";
     private static final String USER_AGENT = "Arsound";
-    /** A longer track (a DJ set, a podcast) is streamed as usual: its copy would cost a lot of data and room. */
     private static final long MAX_BYTES = 60L * 1024 * 1024;
-    /** Tracks found too long to fetch ahead, for this run of the app: they are not tried again. */
-    private static final java.util.Set<String> tooLong = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** The same for HLS: segments are about ten seconds, so this is about half an hour. */
     private static final int MAX_SEGMENTS = 180;
 
     private PrefetchedTracks() {
@@ -64,12 +60,11 @@ public final class PrefetchedTracks {
      *
      * @param cancelled Asked while the track arrives: once true, the rest is not fetched.
      * @return True when the copy is ready (also when it was there already); false when the track is not one to
-     * fetch ahead, was cancelled or is too long.
+     * fetch ahead or was cancelled.
      * @throws Exception For a failure of the network or of SoundCloud's answer.
      */
     public static boolean fetch(Context context, String trackId, BooleanSupplier cancelled) throws Exception {
         if (copyOf(context, trackId) != null) return true;
-        if (tooLong.contains(trackId)) return false;
         File folder = folder(context);
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("No folder " + folder);
         HlsDownloader.requireFreeSpace(folder, HlsDownloader.MIN_FREE_BYTES);
@@ -97,20 +92,21 @@ public final class PrefetchedTracks {
             try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(part)) {
                 long length = connection.getContentLengthLong();
                 if (length > MAX_BYTES) {
-                    Logger.printInfo(() -> "Next track " + trackId + " is too long to fetch ahead: " + length + " bytes");
-                    tooLong.add(trackId);
+                    Logger.printInfo(() -> "Next track exceeds the prefetch budget: " + trackId);
                     return false;
                 }
+                long available = Math.max(0, folder.getUsableSpace() - HlsDownloader.MIN_FREE_BYTES);
+                if (length > available) HlsDownloader.requireFreeSpace(folder, length + HlsDownloader.MIN_FREE_BYTES);
                 byte[] buffer = new byte[64 * 1024];
                 long total = 0;
                 for (int read; (read = input.read(buffer)) >= 0; ) {
                     if (cancelled.getAsBoolean()) return false;
-                    if ((total += read) > MAX_BYTES) {
-                        // Without a length up front the size shows only here: remembered, so the track is not fetched
-                        // up to the limit again every few minutes while the one before it plays.
-                        tooLong.add(trackId);
+                    total += read;
+                    if (total > MAX_BYTES) {
+                        Logger.printInfo(() -> "Next track exceeded the prefetch budget while reading: " + trackId);
                         return false;
                     }
+                    if (total > available) throw new IOException("No space left for the next track");
                     output.write(buffer, 0, read);
                 }
                 if (total <= 0 || (length > 0 && total < length)) {
@@ -132,8 +128,7 @@ public final class PrefetchedTracks {
         HlsDownloader.Parts parts = new HlsDownloader.Parts(new File(folder, trackId + ".ts"),
                 new File(folder, trackId + ".m4a"), new File(folder, trackId + ".mp4"));
         try {
-            HlsDownloader.Packed packed = HlsDownloader.assemble(trackId, source.url, source.mimeType, parts, cancelled,
-                    MAX_SEGMENTS);
+            HlsDownloader.Packed packed = HlsDownloader.assemble(trackId, source.url, source.mimeType, parts, cancelled, MAX_SEGMENTS);
             return packed != null && !cancelled.getAsBoolean()
                     && publish(packed.file, new File(folder, trackId + READY + packed.extension));
         } catch (HlsDownloader.CancelledException ex) {

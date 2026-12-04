@@ -39,4 +39,10 @@ final class IconCatalog {
         for (String[] row : rows()) icons.add(new AppIcons.Icon(row));
         return icons;
     }
+
+    static boolean isKnown(String id) {
+        if (id == null) return false;
+        for (String[] row : rows()) if (id.equals(row[0])) return true;
+        return false;
+    }
 }

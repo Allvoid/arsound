@@ -34,6 +34,17 @@ public abstract class TransferSource {
         }
     }
 
+    /** The source did not give enough pages to read the collection safely. */
+    public static final class IncompleteReadException extends IOException {
+        IncompleteReadException(String message) {
+            super(message);
+        }
+
+        IncompleteReadException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     private static List<TransferSource> all;
 
     TransferSource() {

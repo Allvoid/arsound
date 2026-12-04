@@ -55,7 +55,8 @@ val notificationArtworkPatch = bytecodePatch {
         trackMetadataMethod.apply {
             val build = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL && methodReference?.let {
-                    it.definingClass == "Landroid/support/v4/media/MediaMetadataCompat\$Builder;" && it.name == "build"
+                    it.definingClass == "Landroid/support/v4/media/MediaMetadataCompat\$Builder;" &&
+                        it.returnType == "Landroid/support/v4/media/MediaMetadataCompat;"
                 } == true
             }
             val builder = getInstruction<FiveRegisterInstruction>(build).registerC

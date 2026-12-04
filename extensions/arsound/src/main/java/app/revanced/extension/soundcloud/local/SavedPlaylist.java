@@ -38,11 +38,14 @@ public final class SavedPlaylist {
     /** Not the class lock: it is no use to wait for a network scan to remove a file from the playlist. */
     private static final Object EXCLUDED_LOCK = new Object();
     private static final long CHECK_DELAY_MS = 8_000;
+    private static final long SIGN_IN_CHECK_DELAY_MS = 2_500;
     private static final long POSTS_CHECK_DELAY_MS = 12_000;
 
     private static volatile Object playlistOperations;
     private static volatile Object postsStorage;
-    private static volatile boolean checked;
+    private static volatile boolean ensured;
+    private static final java.util.concurrent.atomic.AtomicBoolean checkRunning =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private SavedPlaylist() {
     }
@@ -67,12 +70,7 @@ public final class SavedPlaylist {
         return saved != null && saved.equals(String.valueOf(urn));
     }
 
-    /** SoundCloud's {@code DefaultPlaylistOperations}, or null before the app made it. */
-    public static Object getPlaylistOperations() {
-        return playlistOperations;
-    }
-
-    /** The same, for the code of this package; see also {@link PlaylistOps}. */
+    /** SoundCloud's {@code DefaultPlaylistOperations}, or null before the app made it; see also {@link PlaylistOps}. */
     public static Object playlistOperations() {
         return playlistOperations;
     }
@@ -85,20 +83,32 @@ public final class SavedPlaylist {
     /** Called from the constructor of {@code DefaultPlaylistOperations}. */
     public static void setPlaylistOperations(Object instance) {
         playlistOperations = instance;
-        if (checked) return;
-        checked = true;
         LegacyForYou.cancelJob();
+        scheduleCheck(CHECK_DELAY_MS);
+    }
+
+    /** Retries local playlist creation once sign-in completes if an earlier start ran without OAuth. */
+    public static void onSignedIn() {
+        scheduleCheck(SIGN_IN_CHECK_DELAY_MS);
+    }
+
+    private static void scheduleCheck(long delayMs) {
+        if (ensured || playlistOperations == null || !checkRunning.compareAndSet(false, true)) return;
         // Give the app time to sign in and start; this never blocks the UI.
         Utils.runOnBackgroundThread(() -> {
             try {
-                Thread.sleep(CHECK_DELAY_MS);
-                SavedPlaylistSync.ensureExists();
-                LegacyForYou.removePlaylist();
+                Thread.sleep(delayMs);
+                if (SavedPlaylistSync.ensureExists()) {
+                    ensured = true;
+                    LegacyForYou.removePlaylist();
+                }
             } catch (IOException ex) {
                 // No network or requests blocked by the region guard: tried again on the next start.
                 Logger.printInfo(() -> "Saved tracks playlist not checked: " + ex.getMessage());
             } catch (Exception ex) {
                 Logger.printException(() -> "Could not prepare the saved tracks playlist", ex);
+            } finally {
+                checkRunning.set(false);
             }
         });
     }

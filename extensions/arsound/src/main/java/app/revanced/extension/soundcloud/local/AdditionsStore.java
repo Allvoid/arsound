@@ -76,6 +76,15 @@ final class AdditionsStore {
         return entries == null ? new ArrayList<>() : entries;
     }
 
+    /** Playlist urns that hold the given entry on this phone. */
+    static synchronized List<String> playlistsContaining(String entry) {
+        List<String> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> playlist : readAdditions().entrySet()) {
+            if (playlist.getValue().contains(entry)) result.add(playlist.getKey());
+        }
+        return result;
+    }
+
     /** @return False if the entry was already added. */
     static synchronized boolean add(String playlistUrn, String entry) {
         Map<String, List<String>> additions = readAdditions();

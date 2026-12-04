@@ -62,6 +62,8 @@ public final class WallpaperDownload {
     private boolean started;
     /** Read by {@link #install} on a thread of its own. */
     private volatile boolean finished, saved;
+    private volatile boolean noSpace;
+    private volatile boolean tooLarge;
     private long done, total = -1;
 
     /**
@@ -100,6 +102,8 @@ public final class WallpaperDownload {
                 }, cancelled);
                 ok = true;
             } catch (IOException | RuntimeException ex) {
+                noSpace = ex instanceof WallpaperHttp.NoSpace;
+                tooLarge = ex instanceof WallpaperHttp.TooLarge;
                 // Any failure ends the download: one that slipped past here left it "running" for good, with its
                 // file never swept.
                 if (!cancelled.get()) Logger.printInfo(() -> "Wallpaper: the download failed: " + ex.getClass().getSimpleName());
@@ -126,6 +130,12 @@ public final class WallpaperDownload {
     }
 
     /** True when the download ended without the picture and was not given up: it will not run again, a new one is needed. */
+    public boolean exceedsDownloadLimit() { return tooLarge; }
+
+    public boolean ranOutOfSpace() {
+        return noSpace;
+    }
+
     public boolean isFailed() {
         return finished && !saved && !cancelled.get();
     }

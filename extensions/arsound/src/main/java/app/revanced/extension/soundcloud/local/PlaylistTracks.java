@@ -361,6 +361,10 @@ public final class PlaylistTracks {
     }
 
     private static int withLocalTracks(String urn, int count) {
+        if (LocalPlaylists.isLocal(urn)) {
+            List<String> tracks = lists.get(urn);
+            if (tracks != null) return tracks.size();
+        }
         Integer extra = extras.get(urn);
         Integer server = serverSizes.get(urn);
         if (extra == null || server == null) {

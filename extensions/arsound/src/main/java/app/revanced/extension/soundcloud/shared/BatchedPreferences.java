@@ -249,10 +249,11 @@ public final class BatchedPreferences implements SharedPreferences {
             try {
                 synchronized (BatchedPreferences.this) {
                     Map<String, Object> now = new HashMap<>(pending);
-                    pending.clear();
                     Editor editor = disk.edit();
                     for (Map.Entry<String, Object> change : now.entrySet()) put(editor, change.getKey(), change.getValue());
-                    return editor.commit();
+                    boolean ok = editor.commit();
+                    if (ok) pending.clear();
+                    return ok;
                 }
             } catch (Exception ex) {
                 Logger.printException(() -> "Preferences: could not write", ex);

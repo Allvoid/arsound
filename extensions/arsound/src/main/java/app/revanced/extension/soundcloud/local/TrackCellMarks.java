@@ -15,6 +15,7 @@ import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.Getters;
 import app.revanced.extension.soundcloud.shared.Lang;
+import app.revanced.extension.soundcloud.shared.KotlinUnit;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 
@@ -38,7 +39,7 @@ public final class TrackCellMarks {
         Toast.makeText(Utils.getContext(), Lang.russian()
                 ? "Импортированный трек: играет из файла на этом телефоне"
                 : "Imported track: plays from a file on this phone", Toast.LENGTH_SHORT).show();
-        return Unit.INSTANCE;
+        return KotlinUnit.INSTANCE;
     };
 
     private TrackCellMarks() {

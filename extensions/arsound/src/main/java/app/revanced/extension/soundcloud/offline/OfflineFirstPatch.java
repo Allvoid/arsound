@@ -7,6 +7,10 @@ import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.settings.Settings;
 import app.revanced.extension.soundcloud.shared.Rx;
 import app.revanced.extension.soundcloud.shared.Reflect;
+import app.revanced.extension.soundcloud.shared.Toasts;
+import app.revanced.extension.soundcloud.update.UpdateChecker;
+
+import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 /**
  * Makes playlist and album screens show what is stored on the device immediately.
@@ -21,6 +25,19 @@ import app.revanced.extension.soundcloud.shared.Reflect;
  */
 @SuppressWarnings("unused")
 public final class OfflineFirstPatch {
+    private static long lastStaleNotice = -1;
+
+    static synchronized void reportStale(Throwable error) {
+        Logger.printInfo(() -> "Showing stored data after a failed refresh: " + error);
+        android.app.Activity activity = UpdateChecker.resumedActivity();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (activity == null || lastStaleNotice >= 0 && now - lastStaleNotice < 30_000) return;
+        lastStaleNotice = now;
+        Toasts.showLongOnMainThread(activity.getApplicationContext(), text(
+                "Не удалось обновить список. Показана сохранённая копия.",
+                "Could not refresh the list. Showing the saved copy."));
+    }
+
     private OfflineFirstPatch() {
     }
 
@@ -51,10 +68,9 @@ public final class OfflineFirstPatch {
                         .invoke(repository, playlistUrn, synced);
 
                 // Errors must be consumed, otherwise RxJava passes them to its global handler, which crashes the app.
-                Rx.subscribeIgnoringErrors(observable,
-                        error -> Logger.printInfo(() -> "Background playlist refresh failed: " + error));
+                Rx.subscribeIgnoringErrors(observable, OfflineFirstPatch::reportStale);
             } catch (Exception ex) {
-                Logger.printException(() -> "Could not start background playlist refresh", ex);
+                reportStale(ex);
             }
         });
     }
@@ -68,7 +84,7 @@ public final class OfflineFirstPatch {
     public static boolean detachPlaylistSync(Object sync) {
         if (!isEnabled()) return false;
         Logger.printInfo(() -> "Playlist sync moved to background");
-        Rx.subscribeIgnoringErrors(sync, error -> Logger.printInfo(() -> "Background playlist sync failed: " + error));
+        Rx.subscribeIgnoringErrors(sync, OfflineFirstPatch::reportStale);
         return true;
     }
 
@@ -110,7 +126,7 @@ public final class OfflineFirstPatch {
             Method method = repositoryClass.getMethod(methodName, urnsType, strategyClass);
             Object local = method.invoke(repository, urns, strategyClass.getField("LOCAL_ONLY").get(null));
             // A failing server after the stored data was shown keeps the stored data on screen.
-            return Rx.localUntilRemoteKeepingLocal(local, syncIfMissing);
+            return Rx.localUntilRemoteKeepingLocal(local, syncIfMissing, OfflineFirstPatch::reportStale);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not show stored " + methodName + " first", ex);
             return syncIfMissing;

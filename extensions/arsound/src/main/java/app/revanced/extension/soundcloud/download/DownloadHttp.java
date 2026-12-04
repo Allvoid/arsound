@@ -48,12 +48,18 @@ final class DownloadHttp {
      * server. A single request of a track of hundreds of segments must not throw all the others away.
      */
     static <T> T withRetry(NetworkCall<T> call) throws Exception {
+        return withRetry(call, null);
+    }
+
+    static <T> T withRetry(NetworkCall<T> call, java.util.function.BooleanSupplier cancelled) throws Exception {
         for (int attempt = 0; ; attempt++) {
+            if (cancelled != null && cancelled.getAsBoolean()) throw new java.io.InterruptedIOException("cancelled");
             try {
                 return call.run();
             } catch (IOException ex) {
                 // pool.shutdownNow() interrupts the threads of an assembly that has already failed.
-                if (attempt >= MAX_RETRIES || !isTransient(ex) || Thread.currentThread().isInterrupted()) throw ex;
+                if (attempt >= MAX_RETRIES || !isTransient(ex) || Thread.currentThread().isInterrupted()
+                        || (cancelled != null && cancelled.getAsBoolean())) throw ex;
                 long pause = pauseBeforeRetry(ex, attempt);
                 int retry = attempt + 1;
                 Logger.printInfo(() -> "HLS request failed (" + ex + "), retry " + retry + " of " + MAX_RETRIES
@@ -82,15 +88,24 @@ final class DownloadHttp {
 
     static byte[] readBytes(String url) throws Exception {
         HttpURLConnection connection = open(url);
+        long expected = connection.getContentLengthLong();
         try (InputStream input = connection.getInputStream()) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) > 0) output.write(buffer, 0, read);
-            return output.toByteArray();
+            return readAll(input, expected, url);
         } finally {
             connection.disconnect();
         }
+    }
+
+    static byte[] readAll(InputStream input, long expected, String url) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[64 * 1024];
+        int read;
+        while ((read = input.read(buffer)) > 0) output.write(buffer, 0, read);
+        if (expected >= 0 && output.size() != expected) {
+            throw new IOException("Truncated response for " + url + ": " + output.size() + " of " + expected);
+        }
+        if (output.size() == 0) throw new IOException("Empty response for " + url);
+        return output.toByteArray();
     }
 
     static String readText(String url) throws Exception {

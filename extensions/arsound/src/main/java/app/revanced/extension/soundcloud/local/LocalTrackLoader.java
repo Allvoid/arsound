@@ -221,6 +221,20 @@ final class LocalTrackLoader {
         }
     }
 
+    private static long lastReadNotice = -1;
+
+    private static synchronized void reportReadFailure(String key) {
+        Logger.printInfo(() -> "Local track metadata is still unavailable: " + key);
+        android.app.Activity activity = app.revanced.extension.soundcloud.update.UpdateChecker.resumedActivity();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (activity == null || lastReadNotice >= 0 && now - lastReadNotice < 30_000) return;
+        lastReadNotice = now;
+        app.revanced.extension.soundcloud.shared.Toasts.showLongOnMainThread(activity.getApplicationContext(),
+                app.revanced.extension.soundcloud.shared.Lang.text(
+                        "Не удалось прочитать данные некоторых локальных треков. Обновите список для повтора.",
+                        "Could not read some local track details. Refresh the list to retry."));
+    }
+
     /** Runs on the loader thread. */
     private static void loadQueued(Object repository, Method track, Object urn, Object strategy, String key) {
         try {
@@ -231,6 +245,7 @@ final class LocalTrackLoader {
                     LOADED_SINCE_REFRESH.incrementAndGet();
                 } else {
                     LOAD_FAILED_AT.put(key, System.currentTimeMillis());
+                    reportReadFailure(key);
                 }
             }
         } catch (Throwable ex) {

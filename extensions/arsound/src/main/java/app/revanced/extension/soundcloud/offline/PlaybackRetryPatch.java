@@ -4,6 +4,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
@@ -39,6 +41,7 @@ public final class PlaybackRetryPatch {
     private static int attempts;
     /** A retry is posted and has not run yet; main thread only. */
     private static boolean retryPending;
+    private static Runnable pendingRunnable;
     private static long lastErrorAt;
 
     private PlaybackRetryPatch() {
@@ -54,13 +57,20 @@ public final class PlaybackRetryPatch {
     public static boolean onPlaybackError(Object player, boolean connected) {
         if (!connected || !Settings.isPlaybackRetryEnabled()) return connected;
         try {
-            logError(player);
+            Throwable error = playerError(player);
+            logError(error);
+            if (!isTransientSourceError(error)) return connected;
             Object item = currentItem(player);
             // A missing or damaged file stays that way: waiting would only delay the error.
             if (playsFromFile(player, item)) return connected;
 
             long now = SystemClock.elapsedRealtime();
             if (item != retriedItem || now - lastErrorAt > BUDGET_RESET_MS) {
+                if (pendingRunnable != null) {
+                    handler.removeCallbacks(pendingRunnable);
+                    pendingRunnable = null;
+                }
+                retryPending = false;
                 retriedItem = item;
                 attempts = 0;
             }
@@ -77,10 +87,13 @@ public final class PlaybackRetryPatch {
             int attempt = attempts;
             Logger.printInfo(() -> "Retrying playback, attempt " + attempt);
             retryPending = true;
-            handler.postDelayed(() -> {
+            Runnable task = () -> {
+                pendingRunnable = null;
                 retryPending = false;
                 retry(player, item);
-            }, RETRY_DELAY_MS * attempt);
+            };
+            pendingRunnable = task;
+            handler.postDelayed(task, RETRY_DELAY_MS * attempt);
             return false;
         } catch (Exception ex) {
             Logger.printException(() -> "Could not schedule playback retry", ex);
@@ -90,29 +103,70 @@ public final class PlaybackRetryPatch {
 
     private static Throwable lastLogged;
 
-    /**
-     * Writes what the player failed with (the cause chain, without addresses) into the normal log: until now only
-     * "Retrying playback" was there, and a track that never starts could not be told from a blocked or broken stream.
-     */
-    private static void logError(Object player) {
+    private static Throwable playerError(Object player) {
         try {
             Method exoPlayerGetter = Reflect.method(baseClass(player), method -> method.getParameterTypes().length == 0
                     && method.getReturnType().getName().equals("androidx.media3.exoplayer.ExoPlayer")
                     && !java.lang.reflect.Modifier.isAbstract(method.getModifiers()));
             Object exoPlayer = exoPlayerGetter == null ? null : exoPlayerGetter.invoke(player);
-            if (exoPlayer == null) return;
+            if (exoPlayer == null) return null;
             // getPlayerError(), renamed by R8: the only method without parameters that returns a PlaybackException.
             Class<?> playerInterface = Class.forName("androidx.media3.common.Player", false, exoPlayer.getClass().getClassLoader());
-            Method errorGetter = null;
             for (Method method : playerInterface.getMethods()) {
                 if (method.getParameterTypes().length == 0
                         && method.getReturnType().getName().equals("androidx.media3.common.PlaybackException")) {
-                    errorGetter = method;
-                    break;
+                    return (Throwable) method.invoke(exoPlayer);
                 }
             }
-            if (errorGetter == null) throw new NoSuchMethodException("Player.getPlayerError");
-            Throwable error = (Throwable) errorGetter.invoke(exoPlayer);
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Could not read the player error: " + ex);
+        }
+        return null;
+    }
+
+    /** True only for transient source/network I/O errors (not 4xx HTTP, EOF, renderer or DRM failures). */
+    private static boolean isTransientSourceError(Throwable error) {
+        if (error == null) return true;
+        try {
+            Field typeField;
+            try {
+                typeField = error.getClass().getField("type");
+            } catch (NoSuchFieldException ignored) {
+                typeField = error.getClass().getField("c");
+            }
+            int type = typeField.getType() == byte.class ? typeField.getByte(error) : typeField.getInt(error);
+            if (type != 0) return false; // 0 == ExoPlaybackException.TYPE_SOURCE
+        } catch (Exception ignored) {
+        }
+        boolean sawIo = false;
+        Throwable cause = error.getCause();
+        for (int depth = 0; cause != null && depth < 8; cause = cause.getCause(), depth++) {
+            if (cause instanceof EOFException) return false;
+            String name = cause.getClass().getName();
+            if (name.contains("InvalidResponseCodeException")) {
+                try {
+                    Field codeField;
+                    try {
+                        codeField = cause.getClass().getField("responseCode");
+                    } catch (NoSuchFieldException ignored) {
+                        codeField = cause.getClass().getField("c");
+                    }
+                    int code = codeField.getInt(cause);
+                    if (code >= 400 && code < 500 && code != 408 && code != 429) return false;
+                } catch (Exception ignored) {
+                }
+            }
+            if (cause instanceof IOException) sawIo = true;
+        }
+        return sawIo;
+    }
+
+    /**
+     * Writes what the player failed with (the cause chain, without addresses) into the normal log: until now only
+     * "Retrying playback" was there, and a track that never starts could not be told from a blocked or broken stream.
+     */
+    private static void logError(Throwable error) {
+        try {
             if (error == null || error == lastLogged) return;
             lastLogged = error;
             StringBuilder chain = new StringBuilder();
@@ -145,7 +199,14 @@ public final class PlaybackRetryPatch {
             }
 
             Class<?> playerInterface = Class.forName("androidx.media3.common.Player", false, exoPlayer.getClass().getClassLoader());
-            playerInterface.getMethod("prepare").invoke(exoPlayer);
+            Method prepare;
+            try {
+                prepare = playerInterface.getMethod("prepare");
+            } catch (NoSuchMethodException ignored) {
+                // R8 renamed Player.prepare() to h() in 2026.12.03 (called right after setMediaItem in BaseExoPlayer).
+                prepare = playerInterface.getMethod("h");
+            }
+            prepare.invoke(exoPlayer);
         } catch (Exception ex) {
             Logger.printException(() -> "Playback retry failed", ex);
             giveUp(player);

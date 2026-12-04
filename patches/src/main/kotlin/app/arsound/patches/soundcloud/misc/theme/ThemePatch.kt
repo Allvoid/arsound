@@ -5,6 +5,7 @@ import app.arsound.patches.soundcloud.misc.branding.brandingPatch
 import app.arsound.patches.soundcloud.misc.manifest.addApplicationComponent
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
+import app.revanced.patcher.field
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
@@ -55,12 +56,12 @@ private val BytecodePatchContext.appBarPictureMethod by gettingFirstMethodDeclar
 
 /**
  * The Downloads page of the new design draws its own picture and the dark veil over it with two plain Image calls
- * (ln/e, the lambda of the page header), not with CollapsableAppBarBackground.
+ * (the lambda of the page header), not with CollapsableAppBarBackground.
  */
 private val BytecodePatchContext.downloadsHeaderMethod by gettingFirstMethodDeclaratively {
     name("invoke")
-    definingClass("Lln/e;")
     parameterTypes("Ljava/lang/Object;", "Ljava/lang/Object;")
+    instructions(field { name == "downloads_banner" })
 }
 
 /** Builds the rows of the Library tab ("Your likes", "Playlists", ...), each without a leading icon. */

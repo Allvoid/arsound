@@ -10,10 +10,6 @@ import java.util.Date;
  * list and a {@code PlayItemInfo} for the play queue. Reflection, because the extension does not see the app's classes.
  */
 final class LikeObjects {
-    private static final String LOCAL_URN_SUFFIX = ".LocalTrackUrn";
-
-    private static volatile Method getFile;
-
     private final ClassLoader loader;
     private final Constructor<?> likeConstructor;
     private final Constructor<?> playItemConstructor;
@@ -44,17 +40,15 @@ final class LikeObjects {
 
     /** True for the urn of a file on this phone, as opposed to a SoundCloud track. */
     static boolean isLocal(Object urn) {
-        return urn != null && urn.getClass().getName().endsWith(LOCAL_URN_SUFFIX);
+        return Urns.isLocalFile(urn);
     }
 
     /** The file of a local urn, or null for any other urn. */
     static File fileOf(Object urn) {
-        if (!isLocal(urn)) return null;
+        if (!Urns.isLocalFile(urn)) return null;
         try {
-            Method method = getFile;
-            if (method == null) getFile = method = urn.getClass().getMethod("getFile");
-            return (File) method.invoke(urn);
-        } catch (ReflectiveOperationException | ClassCastException ex) {
+            return Urns.fileOf(urn);
+        } catch (Exception ex) {
             return null;
         }
     }
