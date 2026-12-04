@@ -37,10 +37,8 @@
                 <ImageView android:layout_width="16.0dp" android:layout_height="16.0dp" android:src="@drawable/ic_labels_follower_exclusive" android:importantForAccessibility="no" />
                 <com.soundcloud.android.ui.components.text.ShrinkWrapTextView android:id="@id/track_page_follower_exclusive_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/follower_exclusive_label" android:contentDescription="@string/follower_exclusive_label" android:layout_marginStart="4.0dp" style="@style/PlayerFollowerExclusiveLabel" />
             </LinearLayout>
-            <!-- ShrinkWrapTextView paints its own line boxes and ignores a background; SoundCloud hides this line for
-                 some tracks, so it gets no frame around it either (an empty frame would stay). -->
-            <com.soundcloud.android.ui.components.text.ShrinkWrapTextView android:gravity="center_vertical" android:id="@id/track_page_behind" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="@dimen/spacing_xs" android:text="@string/track_page_behind_track" android:drawablePadding="@dimen/player_shrinkwrap_padding" android:layout_marginEnd="@dimen/spacing_l" style="@style/Widget.SoundCloud.Card.Text.Meta"
-                app:shrinkwrap_background="#00000000" android:textColor="${text2}" android:shadowColor="#80000000" android:shadowRadius="6" />
+            <!-- The track-page binding also binds the views inside this row. Keep the native include. -->
+            <include android:id="@id/track_page_metadata_row" layout="@layout/player_track_metadata_row" />
             <com.soundcloud.android.ui.components.text.ShrinkWrapTextView android:gravity="center_vertical" android:id="@id/track_page_context" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="@dimen/spacing_xs" android:drawablePadding="@dimen/player_shrinkwrap_padding" style="@style/Widget.SoundCloud.Card.Text.Meta"
                 app:shrinkwrap_background="#00000000" android:textColor="${text2}" />
         </LinearLayout>
