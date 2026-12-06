@@ -227,11 +227,28 @@ private fun Document.addLauncherAliases(soundCloudIcons: List<String>) {
         }
         .forEach { launcher.removeChild(it) }
 
-    var anchor: Node = launcher
+    val recoveryName = "app.revanced.extension.soundcloud.debug.RecoveryActivity"
+    val recovery = createElement("activity").apply {
+        setAttribute("android:name", recoveryName)
+        setAttribute("android:process", ":arsound_logs")
+        setAttribute("android:exported", "true")
+        setAttribute("android:theme", launcher.getAttribute("android:theme"))
+        setAttribute("android:configChanges", "orientation|screenSize|keyboardHidden|uiMode")
+        val settings = createElement("intent-filter")
+        settings.appendChild(createElement("action").apply {
+            setAttribute("android:name", "android.intent.action.APPLICATION_PREFERENCES")
+        })
+        settings.appendChild(createElement("category").apply {
+            setAttribute("android:name", "android.intent.category.DEFAULT")
+        })
+        appendChild(settings)
+    }
+    launcher.parentNode.insertBefore(recovery, launcher.nextSibling)
+    var anchor: Node = recovery
     (APP_ICONS + soundCloudIcons).forEachIndexed { index, id ->
         val alias = createElement("activity-alias")
         alias.setAttribute("android:name", "com.soundcloud.android.launcher.ArsoundIcon_$id")
-        alias.setAttribute("android:targetActivity", "com.soundcloud.android.launcher.LauncherActivity")
+        alias.setAttribute("android:targetActivity", recoveryName)
         alias.setAttribute("android:enabled", (index == 0).toString())
         alias.setAttribute("android:exported", "true")
         alias.setAttribute("android:icon", "@mipmap/arsound_icon_$id")

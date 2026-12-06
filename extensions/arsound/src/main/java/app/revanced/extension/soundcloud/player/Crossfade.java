@@ -121,6 +121,7 @@ public final class Crossfade {
             // the fade-out lagged up to 200 ms behind the overlap's fade-in, which runs on the wall clock, and jumped at each report).
             long at = position + (reporting && reported ? mediaElapsed(now - reportedAt, CrossfadeOverlap.playingFactor()) : 0);
             long fade = fadeLength(duration);
+            if (fadeInTimedOut(reported, now - reportedAt)) fadingIn = false;
             target = isEnabled() ? volumeAt(at, duration, fadingIn, fade) : 1f;
             if (target >= 1f && at >= fade) fadingIn = false;
             // A track that fades in may buffer for a while before its first report: its silence is kept until then.
@@ -131,6 +132,10 @@ public final class Crossfade {
         }
         PlayerVolume.set(PlayerVolume.Source.CROSSFADE, target);
         if (again) handler.postDelayed(TICK, TICK_MS);
+    }
+
+    static boolean fadeInTimedOut(boolean reported, long ageMs) {
+        return ageMs >= (reported ? REPORT_GAP_MS : START_WAIT_MS);
     }
 
     /** Track time that passes in {@code wallMs} of real time at the speed factor (1 when unknown). */

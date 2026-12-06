@@ -82,7 +82,12 @@ for /f "delims=" %%u in ('gh api user --jq .login') do set "ORG_GRADLE_PROJECT_g
 call "%~dp0gradlew.bat" :patches:buildAndroid --console=plain || exit /b 1
 
 rem The patches file carries the version from gradle.properties in its name.
-for %%f in (patches\build\libs\patches-*.rvp) do set "RVP=%%f"
+for /f "tokens=2 delims== " %%v in ('findstr /r /c:"^version *=" gradle.properties') do set "ARSOUND_VERSION=%%v"
+set "RVP=patches\build\libs\patches-%ARSOUND_VERSION%.rvp"
+if not exist "%RVP%" (
+  echo Missing patch bundle %RVP%
+  exit /b 1
+)
 
 rem The "Arsound: ..." groups include every patch of this project, with the options they need.
 "%JAVA_HOME%\bin\java.exe" -jar local\tools\revanced-cli-6.0.0-all.jar patch ^

@@ -48,6 +48,7 @@ public final class PlaybackEvents {
         boolean overlapped = false;
         try {
             overlapped = CrossfadeOverlap.onPlay(trackId(urn), newTrack);
+            if (overlapped) newTrack = true;
         } catch (Throwable ex) {
             failed("crossfade overlap, start", ex);
         }

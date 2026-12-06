@@ -131,7 +131,7 @@ final class TransferPlan {
      * <li>{@code arsound_yandex}: the Yandex Music token of the transfer.</li>
      * <li>{@code arsound_youtube_account}: the cookies of the YouTube Music sign-in.</li>
      * <li>{@code arsound_vk}: who is signed in to VK for the transfer (the session itself is in the WebView's cookies).</li>
-     * <li>{@code arsound_scrobble}: the ListenBrainz token, the Last.fm session key and the queue of listens not sent yet.</li>
+     * <li>{@code arsound_scrobble}: the ListenBrainz token and the Last.fm session key.</li>
      * </ul>
      * SoundCloud's own account lives in Android's account manager and in files of SoundCloud's, which are not read at all.
      */

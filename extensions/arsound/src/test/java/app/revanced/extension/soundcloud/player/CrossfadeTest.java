@@ -9,6 +9,14 @@ public class CrossfadeTest {
     private static final long LENGTH = 180_000;
 
     @Test
+    public void stalledStartReleasesMuteWithOrWithoutAnInitialReport() {
+        org.junit.Assert.assertFalse(Crossfade.fadeInTimedOut(false, 14999));
+        org.junit.Assert.assertTrue(Crossfade.fadeInTimedOut(false, 15000));
+        org.junit.Assert.assertFalse(Crossfade.fadeInTimedOut(true, 1499));
+        org.junit.Assert.assertTrue(Crossfade.fadeInTimedOut(true, 1500));
+    }
+
+    @Test
     public void theMiddleOfATrackIsAtFullVolume() {
         assertEquals(1f, Crossfade.volumeAt(60_000, LENGTH, true, FADE), 0f);
         assertEquals(1f, Crossfade.volumeAt(60_000, LENGTH, false, FADE), 0f);

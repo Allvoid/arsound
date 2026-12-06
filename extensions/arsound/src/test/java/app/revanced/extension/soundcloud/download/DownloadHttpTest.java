@@ -2,6 +2,7 @@ package app.revanced.extension.soundcloud.download;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -41,6 +42,29 @@ public class DownloadHttpTest {
     }
 
     @Test
+    public void resumedFileMustMatchBothOffsetAndSize() {
+        assertEquals(100, ProgressiveDownloader.resumedTotal("bytes 20-99/100", 20, 80, 100));
+        assertEquals(100, ProgressiveDownloader.resumedTotal("bytes 20-39/100", 20, -1, -1));
+        assertEquals(-1, ProgressiveDownloader.resumedTotal("bytes 0-79/100", 20, 80, 100));
+        assertEquals(-1, ProgressiveDownloader.resumedTotal("bytes 20-99/101", 20, 80, 100));
+        assertEquals(-1, ProgressiveDownloader.resumedTotal("bytes 20-99/100", 20, 79, 100));
+        assertEquals(-1, ProgressiveDownloader.resumedTotal(null, 20, 80, 100));
+    }
+
+    @Test
+    public void oversizedPartsFailWithoutRetryEvenWhenLengthIsUnknown() throws Exception {
+        for (long declared : new long[]{-1, 5}) {
+            try {
+                DownloadHttp.readAll(new ByteArrayInputStream(new byte[5]), declared, "part", 4);
+                fail("oversized part");
+            } catch (IOException ex) {
+                org.junit.Assert.assertFalse(DownloadHttp.isTransient(ex));
+            }
+        }
+        assertEquals(4, DownloadHttp.readAll(new ByteArrayInputStream(new byte[4]), -1, "part", 4).length);
+    }
+
+    @Test
     public void readAllRejectsEmptyAndTruncatedStreams() throws Exception {
         try {
             DownloadHttp.readAll(new ByteArrayInputStream(new byte[0]), 0, "https://example/empty");
@@ -56,5 +80,17 @@ public class DownloadHttpTest {
         }
         assertArrayEquals(new byte[]{1, 2, 3, 4},
                 DownloadHttp.readAll(new ByteArrayInputStream(new byte[]{1, 2, 3, 4}), 4, "https://example/ok"));
+    }
+
+    @Test
+    public void longPlaylistFitsButOversizedResponsesStillFail() throws Exception {
+        byte[] eightHourPlaylist = new byte[2_547_666];
+        assertEquals(eightHourPlaylist.length, DownloadHttp.readPlaylist(
+                new ByteArrayInputStream(eightHourPlaylist), eightHourPlaylist.length, "playlist").length());
+
+        byte[] oversized = new byte[4 * 1024 * 1024 + 1];
+        IOException error = assertThrows(IOException.class, () -> DownloadHttp.readPlaylist(
+                new ByteArrayInputStream(oversized), -1, "playlist"));
+        org.junit.Assert.assertFalse(DownloadHttp.isTransient(error));
     }
 }

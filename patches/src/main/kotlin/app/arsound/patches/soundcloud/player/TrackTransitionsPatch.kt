@@ -27,6 +27,8 @@ private const val FOREGROUND_GUARD_DESCRIPTOR = "Lapp/revanced/extension/soundcl
 private const val PROGRESS_EVENT = "Lcom/soundcloud/android/playback/core/event/ProgressChangeEvent;"
 private const val MEDIA_NOTIFICATION_MANAGER = "Lcom/soundcloud/android/playback/players/MediaNotificationManager;"
 private const val MEDIA_SERVICE = "Lcom/soundcloud/android/playback/players/MediaService;"
+private const val MEDIA_CONTROLLER = "Landroid/support/v4/media/session/MediaControllerCompat;"
+private const val ANDROID_SERVICE = "Landroid/app/Service;"
 
 /** Hands the player's position report on to the session: about twice a second while a track plays. */
 private val BytecodePatchContext.progressChangedMethod by gettingFirstMethodDeclaratively {
@@ -58,6 +60,27 @@ private val BytecodePatchContext.notificationStateChangedMethod by gettingFirstM
     parameterTypes("Landroid/support/v4/media/session/PlaybackStateCompat;")
 }
 
+private val BytecodePatchContext.notificationControllerSetupMethod by gettingFirstMethodDeclaratively {
+    definingClass(MEDIA_NOTIFICATION_MANAGER)
+    name("e")
+    returnType("V")
+    parameterTypes()
+}
+
+private val BytecodePatchContext.pinMediaServiceMethod by gettingFirstMethodDeclaratively {
+    definingClass(MEDIA_SERVICE)
+    name("r")
+    returnType("V")
+    parameterTypes("I", "Landroid/app/Notification;")
+}
+
+private val BytecodePatchContext.unpinMediaServiceMethod by gettingFirstMethodDeclaratively {
+    definingClass(MEDIA_SERVICE)
+    name("u")
+    returnType("V")
+    parameterTypes("Z")
+}
+
 /** Fires when ExoPlayer's playback state changes (e.g. STATE_BUFFERING -> STATE_READY). */
 private val BytecodePatchContext.exoPlayerStateChangedMethod by gettingFirstMethodDeclaratively {
     definingClass("Lcom/soundcloud/android/exoplayer/BaseExoPlayer\$exoPlayerEventListener\$1;")
@@ -84,8 +107,31 @@ val trackTransitionsPatch = bytecodePatch {
             0,
             "invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onPlayerStateChanged(ZI)V",
         )
-        // Guard MediaService's cached foreground flag against OS demotion (ticket #172): right after reading
-        // MediaService.B0 for STATE_PLAYING / STATE_BUFFERING, check Service.getForegroundServiceType().
+        // Register early so a play request can promote the service before media preparation and before Home/lock.
+        notificationControllerSetupMethod.apply {
+            val serviceReadIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.IGET_OBJECT && fieldReference?.type == MEDIA_SERVICE
+            }
+            val serviceRegister = getInstruction<TwoRegisterInstruction>(serviceReadIndex).registerA
+            val registerCallbackIndex = indexOfFirstInstructionOrThrow(serviceReadIndex + 1) {
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.definingClass == MEDIA_CONTROLLER &&
+                    methodReference?.name == "f"
+            }
+            addInstruction(registerCallbackIndex + 1,
+                "invoke-static { p0, v$serviceRegister }, $FOREGROUND_GUARD_DESCRIPTOR->onNotificationControllerReady(Ljava/lang/Object;$ANDROID_SERVICE)V")
+        }
+        pinMediaServiceMethod.apply {
+            val promotedIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.definingClass == ANDROID_SERVICE &&
+                    methodReference?.name == "startForeground" && methodReference?.parameterTypes?.size == 3
+            }
+            addInstruction(promotedIndex + 1,
+                "invoke-static { p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onPromoted($ANDROID_SERVICE)V")
+        }
+        unpinMediaServiceMethod.addInstruction(0,
+            "invoke-static { p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onDemoted($ANDROID_SERVICE)V")
+
+        // Recheck the platform state when SoundCloud would otherwise only update the notification.
         notificationStateChangedMethod.apply {
             val flagReadIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.IGET_BOOLEAN && fieldReference?.definingClass == MEDIA_SERVICE

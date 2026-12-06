@@ -114,10 +114,6 @@ final class PlayerVolume {
         if (!shouldApply(target, prevApplied, needsSync, actual)) return;
         boolean restoredFromSilence = !needsSync && !Float.isNaN(actual)
                 && AudioDiagnostics.isSilent(actual) && !AudioDiagnostics.isSilent(target);
-        synchronized (lock) {
-            applied = target;
-            if (player == current) syncNeeded = false;
-        }
         AudioDiagnostics.onVolume(target, crossfade, sleep);
         if (current == null || setter == null) return;
         if (restoredFromSilence) {
@@ -125,6 +121,12 @@ final class PlayerVolume {
         }
         try {
             setter.invoke(current, target);
+            synchronized (lock) {
+                if (player == current) {
+                    applied = target;
+                    syncNeeded = false;
+                }
+            }
         } catch (Throwable ex) {
             Logger.printException(() -> "Player volume: could not set it", ex);
         }
@@ -152,15 +154,17 @@ final class PlayerVolume {
         boolean silentMismatch = !Float.isNaN(actual)
                 && AudioDiagnostics.isSilent(actual) && !AudioDiagnostics.isSilent(target);
         if (!needsSync && !silentMismatch) return;
-        synchronized (lock) {
-            applied = target;
-            if (player == current) syncNeeded = false;
-        }
         if (silentMismatch) {
             Logger.printInfo(() -> "Player volume: player reported " + actual + " on resume while target is " + target + ", restoring");
         }
         try {
             setter.invoke(current, target);
+            synchronized (lock) {
+                if (player == current) {
+                    applied = target;
+                    syncNeeded = false;
+                }
+            }
         } catch (Throwable ex) {
             Logger.printException(() -> "Player volume: could not restore it", ex);
         }
@@ -201,10 +205,9 @@ final class PlayerVolume {
     }
 
     private static float readActual(Object current, Method getter) {
-        if (current == null) return Float.NaN;
+        if (current == null || getter == null) return Float.NaN;
         try {
-            Method method = getter != null ? getter : current.getClass().getMethod("getVolume");
-            Object value = method.invoke(current);
+            Object value = getter.invoke(current);
             return value instanceof Number ? ((Number) value).floatValue() : Float.NaN;
         } catch (Throwable ex) {
             return Float.NaN;

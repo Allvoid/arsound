@@ -33,4 +33,14 @@ public class MediaForegroundGuardTest {
         int combined = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK | ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
         assertTrue(MediaForegroundGuard.isActuallyInForeground(true, 37, combined));
     }
+
+    @Test
+    public void android17PromotesAnExistingServiceWhileTheAppIsVisible() {
+        int media = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+        assertTrue(MediaForegroundGuard.needsVisiblePromotion(37, media, false));
+        assertTrue(MediaForegroundGuard.needsVisiblePromotion(37, 0, true));
+        assertFalse(MediaForegroundGuard.needsVisiblePromotion(37, media, true));
+        assertFalse(MediaForegroundGuard.needsVisiblePromotion(36, media, false));
+        assertFalse(MediaForegroundGuard.needsVisiblePromotion(37, -1, false));
+    }
 }

@@ -20,6 +20,14 @@ public class ClientsTest {
     }
 
     @Test
+    public void queueOwnerMatchesTheDigestUsedInLegacyPreferences() {
+        String digest = ListenQueue.ownerOf("secret-token");
+        assertEquals("aceeb2948341280d97335c5dac19b794", digest);
+        assertFalse(digest.equals(ListenQueue.ownerOf("other-token")));
+        assertEquals("", ListenQueue.ownerOf(""));
+    }
+
+    @Test
     public void listenBrainzSingleCarriesTheStartTime() throws Exception {
         JSONObject body = new JSONObject(ListenBrainzClient.body("single", LISTEN));
         assertEquals("single", body.getString("listen_type"));

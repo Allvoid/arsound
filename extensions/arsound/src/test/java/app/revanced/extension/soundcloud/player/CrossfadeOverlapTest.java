@@ -26,8 +26,8 @@ public class CrossfadeOverlapTest {
     }
 
     @Test
-    public void withoutAFadeTheSecondPlayerIsFullFromTheEndOfTheTrack() {
-        assertEquals(0f, CrossfadeOverlap.fadeInLevel(FADE_STARTS - 1, FADE_STARTS, 0), 0f);
+    public void withoutAFadeTheSecondPlayerIsAudibleFromItsStart() {
+        assertEquals(1f, CrossfadeOverlap.fadeInLevel(FADE_STARTS - 80, FADE_STARTS, 0), 0f);
         assertEquals(1f, CrossfadeOverlap.fadeInLevel(FADE_STARTS + 1, FADE_STARTS, 0), 0f);
     }
 

@@ -23,10 +23,9 @@ interface LogDestination {
     void discard();
 
     /**
-     * Removes the log files saved before this one ({@code arsound-logs-*.txt}), once this one is whole: every save made
-     * a new file of its own, and they piled up in Downloads.
+     * Removes earlier reports of the same kind after the new one has been written.
      */
-    void removeEarlier();
+    void removeEarlier(String prefix);
 
     static LogDestination create(Context context, String fileName) {
         return Build.VERSION.SDK_INT >= 29
@@ -84,13 +83,13 @@ interface LogDestination {
         }
 
         @Override
-        public void removeEarlier() {
+        public void removeEarlier(String prefix) {
             // The media store lets the app see and remove only the files it made itself.
             try {
                 context.getContentResolver().delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                         android.provider.MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ? AND "
                                 + android.provider.MediaStore.MediaColumns.DISPLAY_NAME + " != ?",
-                        new String[]{"arsound-logs-%.txt", fileName});
+                        new String[]{prefix + "%.txt", fileName});
             } catch (Exception ex) {
                 app.revanced.extension.shared.Logger.printInfo(() -> "Could not remove the earlier log files: " + ex);
             }
@@ -129,9 +128,9 @@ interface LogDestination {
         }
 
         @Override
-        public void removeEarlier() {
+        public void removeEarlier(String prefix) {
             java.io.File[] earlier = file.getParentFile() == null ? null : file.getParentFile().listFiles(
-                    (folder, name) -> name.startsWith("arsound-logs-") && name.endsWith(".txt") && !name.equals(file.getName()));
+                    (folder, name) -> name.startsWith(prefix) && name.endsWith(".txt") && !name.equals(file.getName()));
             if (earlier == null) return;
             for (java.io.File old : earlier) {
                 //noinspection ResultOfMethodCallIgnored

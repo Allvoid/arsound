@@ -104,7 +104,7 @@ private val BytecodePatchContext.offlinePropertiesProviderConstructorMethod by g
 }
 
 val downloadTrackPatch = bytecodePatch {
-    dependsOn(settingsPatch, downloadPermissionPatch)
+    dependsOn(settingsPatch, downloadPermissionPatch, downloadsSearchPatch)
 
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
 

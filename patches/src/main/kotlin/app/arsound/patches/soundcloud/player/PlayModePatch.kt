@@ -52,6 +52,7 @@ private val reflectedMethods = listOf(
         listOf("Ljava/lang/String;", "[Lcom/soundcloud/android/foundation/domain/TrackUrn;"),
     ),
     ReflectedMethod(PLAY_QUEUE, "size"),
+    ReflectedMethod(PLAY_QUEUE, "getUrn", listOf("I")),
     ReflectedMethod(PLAY_QUEUE, "getRepeatMode"),
     ReflectedMethod(PLAY_QUEUE, "items"),
     ReflectedMethod(PLAY_QUEUE, "indexOfPlayQueueItem", listOf("Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem;")),

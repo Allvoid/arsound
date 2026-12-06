@@ -13,8 +13,8 @@
  * <li>{@code PlayerBarLog.logBind / logReset / logPlayState} - three hooks in the collapsed player bar that only write
  * log lines, to catch the rare empty bar. They change no behaviour.</li>
  * </ul>
- * Not called by patches but by extension code: {@code CrashLog.install(Application)} (the first line of
- * {@code update.UpdateChecker.onApplicationCreate}), {@code LogExport.save(Activity, boolean)} (the developer screen and
+ * Not called by patches but by extension code: {@code CrashLog.install(Context)} (during
+ * {@code RecoveryStartup.attach}), {@code LogExport.save(Activity, boolean)} (the developer screen and
  * {@code login.LoginLogsButton}), {@code SlideJank} (called from {@code player.PlayerSheet}).
  *
  * <p>Main classes:

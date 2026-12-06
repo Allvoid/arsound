@@ -72,7 +72,7 @@ public final class CrossfadeOverlap {
     private static long handoffLeadMs = DEFAULT_HANDOFF_LEAD_MS;
     /** Snapshot taken in startPosition() to measure the actual seam lag on the first progress report of the new track. */
     private static long handoffRefUptime, handoffRefMpPos, handoffUsedLead;
-    private static boolean handoffMeasurePending;
+    private static boolean handoffRequested, handoffMeasurePending;
     /** The last position report of SoundCloud's player: without them it is paused or stuck. */
     private static long reportedAt;
     /**
@@ -375,6 +375,11 @@ public final class CrossfadeOverlap {
                     created.release();
                     return;
                 }
+                if (!Crossfade.isEnabled() && !app.revanced.extension.soundcloud.settings.BoolSettings.GAPLESS.get()) {
+                    created.release();
+                    starting = false;
+                    return;
+                }
                 if (fadeMs == 0) {
                     long now = SystemClock.uptimeMillis();
                     // The track stopped reporting before its end: it was paused, not played out. Nothing starts under a pause;
@@ -402,6 +407,8 @@ public final class CrossfadeOverlap {
                 }
                 // The speed SoundCloud's player gives this track. Set on a prepared player it starts it, as start() does.
                 if (useSpeed != 1f) created.setPlaybackParams(new PlaybackParams().setSpeed(useSpeed).setPitch(useSpeed));
+                float initial = fadeInLevel(SystemClock.uptimeMillis(), fadeStartAt, fadeWallMs) * PlayerVolume.level(PlayerVolume.Source.SLEEP);
+                created.setVolume(initial, initial);
                 created.start();
                 player = created;
                 trackId = next;
@@ -459,6 +466,7 @@ public final class CrossfadeOverlap {
 
     /** The volume of the second player while it fades in: 0 before the fade, 1 at its end, equal-power as in {@link Crossfade}. */
     static float fadeInLevel(long now, long fadeStartAt, long fadeMs) {
+        if (fadeMs == 0) return 1f;
         float through = (now - fadeStartAt) / (float) Math.max(1, fadeMs);
         float level = Math.max(0f, Math.min(1f, through));
         return (float) Math.sin(level * (Math.PI * 0.5));
@@ -493,7 +501,11 @@ public final class CrossfadeOverlap {
             current = player;
             if (current == null) return;
             long now = SystemClock.uptimeMillis();
-            if (handedOff) {
+            if (!Crossfade.isEnabled() && !app.revanced.extension.soundcloud.settings.BoolSettings.GAPLESS.get()) {
+                again = false;
+                rearm = true;
+                volume = 0f;
+            } else if (handedOff) {
                 if (waitingForReady) {
                     // Keep the second player at full volume while ExoPlayer prepares and seeks; fade out once STATE_READY fires.
                     volume = sleep;
@@ -557,7 +569,7 @@ public final class CrossfadeOverlap {
      */
     public static long startPosition(String trackId, long position) {
         synchronized (lock) {
-            if (player == null || handedOff || trackId == null || !trackId.equals(CrossfadeOverlap.trackId)) return position;
+            if (position > 0 || player == null || handedOff || trackId == null || !trackId.equals(CrossfadeOverlap.trackId)) return position;
             try {
                 long mpPos = player.getCurrentPosition();
                 long at = handoffStartPosition(mpPos, handoffLeadMs, overlapSpeed);
@@ -565,7 +577,7 @@ public final class CrossfadeOverlap {
                 handoffRefUptime = SystemClock.uptimeMillis();
                 handoffRefMpPos = mpPos;
                 handoffUsedLead = lead;
-                handoffMeasurePending = true;
+                handoffRequested = true;
                 Logger.printInfo(() -> "Crossfade: SoundCloud starts the next track at " + at + " ms (overlap "
                         + mpPos + " ms + " + lead + " ms lead)");
                 return at;
@@ -592,16 +604,25 @@ public final class CrossfadeOverlap {
      */
     static boolean onPlay(String trackId, boolean newTrack) {
         synchronized (lock) {
-            if (!newTrack) return false;
+            boolean expected = handoffRequested && player != null && !handedOff
+                    && trackId != null && trackId.equals(CrossfadeOverlap.trackId);
+            // Adjacent queue entries can have the same URN. The file start position distinguishes a handoff from resume.
+            if (!newTrack && !expected) return false;
+            // With both modes off there is no overlap or fade clock to prepare.
+            if (player == null && !starting && !Crossfade.isEnabled()
+                    && !app.revanced.extension.soundcloud.settings.BoolSettings.GAPLESS.get()) {
+                currentFactor = 1f;
+                return false;
+            }
             // The speed this track plays at, for the time left: looked up on the overlap thread (it reads the title store).
             // The same item as refreshFactor looks at: the urn of the item that started (set just before this call).
             String urn = PlaybackEvents.playingUrn();
             handler().post(() -> currentFactor = factorOfPlaying(urn));
-            boolean expected = player != null && !handedOff && trackId != null && trackId.equals(CrossfadeOverlap.trackId);
+            handoffRequested = false;
+            handoffMeasurePending = expected;
             starting = false;
             attempt++;
             if (!expected) {
-                handoffMeasurePending = false;
                 waitingForReady = false;
                 if (player != null) handler().post(CrossfadeOverlap::stop);
                 return false;
@@ -648,6 +669,7 @@ public final class CrossfadeOverlap {
         synchronized (lock) {
             MediaPlayer old = player;
             player = null;
+            handoffRequested = false;
             trackId = null;
             handedOff = false;
             waitingForReady = false;

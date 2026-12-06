@@ -58,11 +58,12 @@ public final class MixWithOtherApps {
             if (CallWatcher.isCall(audio.getMode())) return keepFocus();
             // The focus may still be held from a playback started before the setting was turned on.
             playWithoutFocus(audio, request);
-            return true;
         } catch (Throwable ex) {
             Logger.printException(() -> "Mix with other apps: could not skip the audio focus", ex);
             return keepFocus();
         }
+        MediaForegroundGuard.onPlaybackRequested(true);
+        return true;
     }
 
     /** SoundCloud asks for the focus as usual. @return False, the answer of the hook. */

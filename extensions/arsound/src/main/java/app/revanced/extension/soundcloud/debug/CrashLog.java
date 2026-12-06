@@ -40,22 +40,30 @@ public final class CrashLog {
     }
 
     /** Injection point: called when the application starts. Keeps the handler that was there before. */
-    public static void install(Context context) {
+    public static synchronized void install(Context context) {
         if (file != null) return;
         file = new File(context.getFilesDir(), FILE_NAME);
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             try {
+                RecoveryStartup.recordCrash(context);
+            } catch (Throwable ignored) {
+                // Storage can be full. Still try to record the cause.
+            }
+            try {
                 write(thread, throwable);
             } catch (Throwable ignored) {
-                // Nothing may stop the crash from reaching the handler before.
+                // The system handler must still receive the original crash.
+            } finally {
+                if (previous != null) previous.uncaughtException(thread, throwable);
             }
-            if (previous != null) previous.uncaughtException(thread, throwable);
         });
     }
 
     private static synchronized void write(Thread thread, Throwable throwable) throws Exception {
-        String entry = "==== " + now() + ", thread " + thread.getName() + "\n" + Log.getStackTraceString(throwable) + "\n";
+        String trace = Log.getStackTraceString(throwable);
+        if (trace.isEmpty() || trace.length() > MAX_FILE_BYTES / 4) trace = CrashShare.stack(throwable);
+        String entry = "==== " + now() + ", thread " + thread.getName() + "\n" + trace + "\n";
         if (file.length() > MAX_FILE_BYTES) keepNewerHalf();
         try (FileOutputStream out = new FileOutputStream(file, true)) {
             out.write(entry.getBytes(StandardCharsets.UTF_8));
@@ -66,7 +74,7 @@ public final class CrashLog {
     private static void keepNewerHalf() throws Exception {
         byte[] tail;
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
-            long start = in.length() / 2;
+            long start = Math.max(0, in.length() - MAX_FILE_BYTES / 2);
             tail = new byte[(int) (in.length() - start)];
             in.seek(start);
             in.readFully(tail);
@@ -86,7 +94,7 @@ public final class CrashLog {
         File crashes = new File(context.getFilesDir(), FILE_NAME);
         if (crashes.length() > 0) {
             try (InputStream in = new java.io.FileInputStream(crashes)) {
-                text.append("==== crashes ====\n").append(readAll(in, Integer.MAX_VALUE)).append('\n');
+                text.append("==== crashes ====\n").append(readAll(in, MAX_FILE_BYTES + MAX_FILE_BYTES / 2)).append('\n');
             } catch (Exception ex) {
                 text.append("==== crashes: unreadable, ").append(ex).append('\n');
             }
@@ -147,12 +155,15 @@ public final class CrashLog {
         }
     }
 
-    private static String readAll(InputStream in, int maxChars) throws Exception {
+    private static String readAll(InputStream in, int maxBytes) throws Exception {
         java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[16 * 1024];
-        int count;
-        while ((count = in.read(buffer)) > 0 && bytes.size() < maxChars) bytes.write(buffer, 0, count);
+        while (bytes.size() < maxBytes) {
+            int count = in.read(buffer, 0, Math.min(buffer.length, maxBytes - bytes.size()));
+            if (count < 0) break;
+            bytes.write(buffer, 0, count);
+        }
         String value = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
-        return value.length() > maxChars ? value.substring(0, maxChars) + "\n[cut]" : value;
+        return bytes.size() == maxBytes && in.read() >= 0 ? value + "\n[cut]" : value;
     }
 }

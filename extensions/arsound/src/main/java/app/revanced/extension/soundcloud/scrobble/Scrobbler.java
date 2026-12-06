@@ -2,8 +2,11 @@ package app.revanced.extension.soundcloud.scrobble;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.database.sqlite.SQLiteException;
 import android.widget.Toast;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
@@ -26,7 +29,7 @@ import app.revanced.extension.soundcloud.shared.Lang;
  * <li>the listen carries the time it started;</li>
  * <li>at the start of a track the services are told what is playing now (best effort, nothing is kept of it).</li>
  * </ul>
- * Each service has a queue of its own ({@link ListenQueue}, at most 100 listens, kept in the preferences file). A listen
+ * Each service has a queue of its own in SQLite ({@link ListenQueue}). A listen
  * a service cannot take now (no network, a busy service, a rate limit) stays and is asked again a minute later and with
  * the next listen and at the next start; a refused credential stops that service with one note until it changes; a listen
  * the service calls invalid is forgotten. Switching a service off empties its queue.
@@ -63,7 +66,6 @@ public final class Scrobbler {
 
     private static final String PREFERENCES = "arsound_scrobble";
     /** The listen counted last (its track and start time), so a listen taken up again after a restart is not counted twice. */
-    private static final String COUNTED = "counted_listen";
     private static final long RETRY_AFTER_SECONDS = 60;
     /** How many times the names of a track are asked for before its listen is given up (the first ask included). */
     private static final int NAME_TRIES = 5;
@@ -78,10 +80,10 @@ public final class Scrobbler {
         STATE.setRemoveOnCancelPolicy(true);
     }
 
-    private static final Channel LISTENBRAINZ = new Channel(Service.LISTENBRAINZ, "ListenBrainz", "lb");
-    private static final Channel LASTFM = new Channel(Service.LASTFM, "Last.fm", "lf");
+    private static final Channel LISTENBRAINZ = new Channel(Service.LISTENBRAINZ, "ListenBrainz", ListenQueue.LISTENBRAINZ);
+    private static final Channel LASTFM = new Channel(Service.LASTFM, "Last.fm", ListenQueue.LASTFM);
     private static final Channel[] CHANNELS = {LISTENBRAINZ, LASTFM};
-    private static boolean loaded; // guarded by LOCK
+    private static ListenQueue queue; // guarded by LOCK
 
     /** The listen in progress. Only the STATE thread touches it. */
     private static Current current;
@@ -96,7 +98,6 @@ public final class Scrobbler {
         final Service service;
         final String name;
         final String prefix;
-        ListenQueue queue = new ListenQueue();
         /** The credential the service refused; nothing is sent while the credential stays this one. */
         volatile String refused = "";
         boolean retryScheduled;
@@ -118,7 +119,10 @@ public final class Scrobbler {
 
         /** Whether anything would be sent now: the switch is on, there is a credential and it was not refused. */
         boolean active() {
-            String credential = credential();
+            return active(credential());
+        }
+
+        boolean active(String credential) {
             return enabled() && !credential.isEmpty() && !credential.equals(refused);
         }
     }
@@ -199,7 +203,6 @@ public final class Scrobbler {
     }
 
     private static void trackStarted(String urn, long lengthMs, long heardMs, long startMs, long now) {
-        loadQueues();
         cancelCheck();
         current = null;
         if (!LISTENBRAINZ.active() && !LASTFM.active()) return;
@@ -262,23 +265,24 @@ public final class Scrobbler {
     }
 
     private static String countedMark() {
-        SharedPreferences preferences = preferences();
-        return preferences == null ? null : preferences.getString(COUNTED, null);
+        synchronized (LOCK) {
+            ListenQueue store = queue();
+            return store == null ? null : store.countedMark();
+        }
     }
 
     private static void submitListen(Current listen) {
-        listen.submitted = true;
-        SharedPreferences preferences = preferences();
-        if (preferences != null) {
-            preferences.edit().putString(COUNTED, CountedListen.mark(listen.urn, listen.startedAtSeconds)).apply();
-        }
         ScrobbleListen finished = new ScrobbleListen(listen.artist, listen.title, listen.startedAtSeconds, listen.heard.durationMs());
         synchronized (LOCK) {
+            ListenQueue store = queue();
+            if (store == null) return;
+            Map<String, String> owners = new HashMap<>();
             for (Channel channel : CHANNELS) {
-                if (!channel.active()) continue;
-                channel.queue.add(finished, ListenQueue.ownerOf(channel.credential()));
-                saveQueue(channel);
+                String credential = channel.credential();
+                if (channel.active(credential)) owners.put(channel.prefix, ListenQueue.ownerOf(credential));
             }
+            store.add(finished, CountedListen.mark(listen.urn, listen.startedAtSeconds), owners);
+            listen.submitted = true;
         }
         NET.execute(() -> guarded(Scrobbler::flushAll));
     }
@@ -339,35 +343,31 @@ public final class Scrobbler {
     }
 
     private static void flushAll() {
-        loadQueues();
         for (Channel channel : CHANNELS) flush(channel);
     }
 
     private static void flush(Channel channel) {
         while (true) {
-            ScrobbleListen front;
+            ListenQueue.Pending front;
             String credential;
             synchronized (LOCK) {
-                if (!channel.active()) return;
                 credential = channel.credential();
-                boolean changed = false;
+                if (!channel.active(credential)) return;
+                ListenQueue store = queue();
+                if (store == null) return;
                 if (channel.service == Service.LASTFM) {
-                    changed = channel.queue.dropOlderThan(System.currentTimeMillis() / 1000 - LAST_FM_OLDEST_SECONDS);
+                    store.dropOlderThan(channel.prefix, System.currentTimeMillis() / 1000 - LAST_FM_OLDEST_SECONDS);
                 }
                 // Made under another account: not sent to this one's profile.
-                changed |= channel.queue.keepOnlyFor(ListenQueue.ownerOf(credential));
-                // Written only when it changed: this runs at every track start, with nothing waiting most of the time.
-                if (changed) saveQueue(channel);
-                front = channel.queue.peek();
+                front = store.peek(channel.prefix, ListenQueue.ownerOf(credential));
                 if (front == null) return;
             }
-            ListenOutcome outcome = attempt(channel, credential, front, true);
+            ListenOutcome outcome = attempt(channel, credential, front.listen, true);
             switch (outcome) {
                 case DONE:
                 case DROP:
                     synchronized (LOCK) {
-                        channel.queue.removeFront(front);
-                        saveQueue(channel);
+                        queue.remove(channel.prefix, front.id);
                     }
                     break;
                 case RETRY:
@@ -399,8 +399,8 @@ public final class Scrobbler {
             if (!usedCredential.equals(channel.credential())) return; // the credential changed meanwhile: the new one is not refused
             if (usedCredential.equals(channel.refused)) return; // told once already
             channel.refused = usedCredential;
-            channel.queue.clear();
-            saveQueue(channel);
+            ListenQueue store = queue();
+            if (store != null) store.clear(channel.prefix);
         }
         String note = channel.service == Service.LISTENBRAINZ
                 ? Lang.text("ListenBrainz не принял токен: проверьте его в настройках",
@@ -417,27 +417,20 @@ public final class Scrobbler {
 
     // region Storage
 
-    /** Reads the queues kept in the preferences, once. */
-    private static void loadQueues() {
-        synchronized (LOCK) {
-            if (loaded) return;
-            SharedPreferences preferences = preferences();
-            if (preferences == null) return;
-            loaded = true;
-            for (Channel channel : CHANNELS) {
-                channel.queue = ListenQueue.fromJson(preferences.getString(channel.prefix + "_queue", ""));
-            }
+    /** Opens the queue once, with LOCK held. */
+    private static ListenQueue queue() {
+        if (queue != null) return queue;
+        Context context = Utils.getContext();
+        if (context == null) return null;
+        ListenQueue store = new ListenQueue(context, context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE));
+        try {
+            store.open();
+        } catch (RuntimeException ex) {
+            store.close();
+            throw ex;
         }
-    }
-
-    /** Called with LOCK held. */
-    private static void saveQueue(Channel channel) {
-        SharedPreferences preferences = preferences();
-        if (preferences == null) return;
-        SharedPreferences.Editor editor = preferences.edit();
-        if (channel.queue.isEmpty()) editor.remove(channel.prefix + "_queue");
-        else editor.putString(channel.prefix + "_queue", channel.queue.toJson().toString());
-        editor.apply();
+        queue = store;
+        return store;
     }
 
     // endregion
@@ -470,15 +463,16 @@ public final class Scrobbler {
         return preferences == null ? "" : preferences.getString(channel(service).prefix + "_user", "");
     }
 
-    /** How many listens wait to be sent to the service. */
+    /** How many listens wait to be sent to the service. Can open or migrate the database on the calling thread. */
     public static int pending(Service service) {
         synchronized (LOCK) {
-            Channel channel = channel(service);
-            if (!loaded) {
-                SharedPreferences preferences = preferences();
-                return preferences == null ? 0 : ListenQueue.fromJson(preferences.getString(channel.prefix + "_queue", "")).size();
+            try {
+                ListenQueue store = queue();
+                return store == null ? 0 : store.size(channel(service).prefix);
+            } catch (SQLiteException ex) {
+                Logger.printException(() -> "Could not count pending scrobbles", ex);
+                return 0;
             }
-            return channel.queue.size();
         }
     }
 
@@ -567,13 +561,12 @@ public final class Scrobbler {
     /** A switch or a credential changed: a refused credential that was replaced gets its chance, a service turned off forgets its queue. */
     public static void settingsChanged() {
         NET.execute(() -> guarded(() -> {
-            loadQueues();
             synchronized (LOCK) {
+                ListenQueue store = queue();
                 for (Channel channel : CHANNELS) {
                     if (!channel.credential().equals(channel.refused)) channel.refused = "";
-                    if (!channel.enabled() || channel.credential().isEmpty()) {
-                        channel.queue.clear();
-                        saveQueue(channel);
+                    if (store != null && (!channel.enabled() || channel.credential().isEmpty())) {
+                        store.clear(channel.prefix);
                     }
                 }
             }

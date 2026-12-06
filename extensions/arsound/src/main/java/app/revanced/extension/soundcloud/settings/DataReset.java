@@ -25,7 +25,7 @@ public final class DataReset {
     /**
      * Folders the app needs to run, which are rebuilt by Android and must not be removed.
      */
-    private static final String[] KEPT_FOLDERS = {"lib", "code_cache", "app_revanced"};
+    private static final String[] KEPT_FOLDERS = {"lib", "code_cache", "app_revanced", "app_arsound_scrobble"};
 
     public static void resetKeepingLogin(Context context) {
         File dataDir = context.getDataDir();

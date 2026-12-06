@@ -116,14 +116,15 @@ final class ScrobbleScreen extends SectionScreen {
         accountRow.icon("account");
         list.addView(accountRow);
 
-        TextView queue = ui.createText("Body.Secondary", queueNote());
+        TextView queue = ui.createText("Body.Secondary", "");
         queue.setPadding(ui.dp(20), ui.dp(10), ui.dp(20), 0);
         list.addView(queue);
-    }
-
-    private static String queueNote() {
-        int waiting = Scrobbler.pending(Scrobbler.Service.LISTENBRAINZ) + Scrobbler.pending(Scrobbler.Service.LASTFM);
-        return waiting == 0 ? "" : text("Ждут отправки: " + waiting, "Waiting to be sent: " + waiting);
+        Utils.runOnBackgroundThread(() -> {
+            int waiting = Scrobbler.pending(Scrobbler.Service.LISTENBRAINZ) + Scrobbler.pending(Scrobbler.Service.LASTFM);
+            if (waiting > 0) Utils.runOnMainThread(() -> {
+                if (alive()) queue.setText(text("Ждут отправки: " + waiting, "Waiting to be sent: " + waiting));
+            });
+        });
     }
 
     private static String tokenSummary() {
@@ -213,8 +214,19 @@ final class ScrobbleScreen extends SectionScreen {
                     });
                 });
         if (Scrobbler.isConnected(Scrobbler.Service.LISTENBRAINZ)) {
-            dialog.setNeutralButton(text("Отключить", "Disconnect"), (d, which) -> {
-                int waiting = Scrobbler.pending(Scrobbler.Service.LISTENBRAINZ);
+            dialog.setNeutralButton(text("Отключить", "Disconnect"), (d, which) -> confirmListenBrainzDisconnect(onChanged));
+        }
+        Dialog shown = dialog.show();
+        if (shown.getWindow() != null) {
+            shown.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+    }
+
+    private void confirmListenBrainzDisconnect(Runnable onChanged) {
+        Utils.runOnBackgroundThread(() -> {
+            int waiting = Scrobbler.pending(Scrobbler.Service.LISTENBRAINZ);
+            Utils.runOnMainThread(() -> {
+                if (!alive()) return;
                 new ArsoundDialog(ui.activity)
                         .setTitle(text("Токен ListenBrainz", "ListenBrainz token"))
                         .setMessage(text("Отключить ListenBrainz? Токен будет забыт на этом телефоне, а то, что ждало отправки"
@@ -228,11 +240,7 @@ final class ScrobbleScreen extends SectionScreen {
                         })
                         .show();
             });
-        }
-        Dialog shown = dialog.show();
-        if (shown.getWindow() != null) {
-            shown.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
+        });
     }
 
     /** Disconnects a connected account, or starts the approval on last.fm. */

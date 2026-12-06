@@ -33,6 +33,7 @@ import app.revanced.extension.soundcloud.shared.Toasts;
  * Used by the settings screen and by the sign-in page, where the settings cannot be reached yet.
  */
 public final class LogExport {
+    private static final String FILE_PREFIX = "arsound-logs-";
     /** A second tap while a file is being made would make a second file. */
     private static final AtomicBoolean saving = new AtomicBoolean();
 
@@ -83,7 +84,7 @@ public final class LogExport {
             return;
         }
 
-        String name = "arsound-logs-"
+        String name = FILE_PREFIX
                 + new SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(new Date()) + ".txt";
         LogDestination destination = LogDestination.create(activity, name);
         try {
@@ -91,7 +92,7 @@ public final class LogExport {
                 composer.write(activity, out);
             }
             android.net.Uri saved = destination.finish();
-            destination.removeEarlier();
+            destination.removeEarlier(FILE_PREFIX);
             Utils.runOnMainThread(() -> showSaved(activity, destination.shownPath(), saved));
         } catch (Exception ex) {
             Logger.printException(() -> "Could not save the logs", ex);

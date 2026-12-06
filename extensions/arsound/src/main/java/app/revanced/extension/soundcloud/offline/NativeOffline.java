@@ -557,8 +557,8 @@ public final class NativeOffline {
     private static Field offlineStateMapField(Object provider) {
         Field field = offlineStateMapField;
         if (field == null) {
-            // The track-state provider keeps the urn -> OfflineState map in its one Map field.
-            field = Reflect.field(provider.getClass(), Reflect.typeIs(Map.class));
+            // SoundCloud can declare this field as LinkedHashMap instead of the Map interface.
+            field = Reflect.field(provider.getClass(), candidate -> Map.class.isAssignableFrom(candidate.getType()));
             offlineStateMapField = field;
         }
         return field;

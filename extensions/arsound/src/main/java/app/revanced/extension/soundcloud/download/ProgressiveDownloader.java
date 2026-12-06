@@ -31,6 +31,26 @@ final class ProgressiveDownloader {
     /** How many times a file may break in all, however much arrived in between, before the download gives up. */
     private static final int MAX_BREAKS = 20;
 
+    private static final java.util.regex.Pattern CONTENT_RANGE =
+            java.util.regex.Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** An offset is safe to append only when the server confirms the same range and file size. */
+    static long resumedTotal(String header, long offset, long length, long previousTotal) {
+        if (header == null) return -1;
+        java.util.regex.Matcher match = CONTENT_RANGE.matcher(header.trim());
+        if (!match.matches()) return -1;
+        try {
+            long start = Long.parseLong(match.group(1));
+            long end = Long.parseLong(match.group(2));
+            long size = Long.parseLong(match.group(3));
+            return start == offset && start <= end && end < size
+                    && (length < 0 || length == end - start + 1)
+                    && (previousTotal < 0 || previousTotal == size) ? size : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
     private ProgressiveDownloader() {
     }
 
@@ -113,9 +133,18 @@ final class ProgressiveDownloader {
                     tagBytes = 0;
                 }
                 long length = connection.getContentLengthLong();
-                if (total < 0 && length > 0) {
-                    total = have + length;
-                    requireRoom(writing, length);
+                if (resumed) {
+                    long size = resumedTotal(connection.getHeaderField("Content-Range"), have, length, total);
+                    if (size < 0) {
+                        writing.restart();
+                        have = tagBytes = 0;
+                        total = -1;
+                        throw new IOException("Server returned a different byte range");
+                    }
+                    total = size;
+                } else {
+                    total = length;
+                    if (length > 0) requireRoom(writing, length);
                 }
                 try (InputStream input = new BufferedInputStream(connection.getInputStream(), 64 * 1024)) {
                     OutputStream output = writing.stream();
@@ -129,13 +158,21 @@ final class ProgressiveDownloader {
                         progressed = true;
                     }
                 }
-                if (total >= 0 && have < total) throw new IOException("The file ended at " + have + " of " + total + " bytes");
+                if (total >= 0 && have != total) throw new IOException("The file ended at " + have + " of " + total + " bytes");
                 if (have <= 0) throw new IOException("The download response was empty");
                 return tagBytes + have;
             } catch (IOException ex) {
                 // A file is picked up where it stopped, so a break after some progress costs nothing: the count of tries
                 // starts again. Without it the fourth drop anywhere in a big file threw all that was written away. The
                 // total still ends a link that never holds.
+                if (have > 0 && ex instanceof DownloadHttp.HttpStatusException
+                        && ((DownloadHttp.HttpStatusException) ex).code == 416 && breaks < MAX_BREAKS) {
+                    writing.restart();
+                    have = tagBytes = 0;
+                    total = -1;
+                    breaks++;
+                    continue;
+                }
                 if (progressed) failures = 0;
                 breaks++;
                 if (cancelled.getAsBoolean()) return -1;

@@ -25,6 +25,7 @@ import app.arsound.patches.soundcloud.misc.permissions.removePhonePermissionPatc
 import app.arsound.patches.soundcloud.misc.playservices.playServicesDialogPatch
 import app.arsound.patches.soundcloud.misc.screenshot.screenshotSharePatch
 import app.arsound.patches.soundcloud.misc.appname.appNamePatch
+import app.arsound.patches.soundcloud.misc.appname.arsoundVersionCodePatch
 import app.arsound.patches.soundcloud.misc.branding.brandMarkPatch
 import app.arsound.patches.soundcloud.misc.branding.brandingPatch
 import app.arsound.patches.soundcloud.misc.translation.russianTranslationPatch
@@ -89,6 +90,7 @@ private val basePatch = bytecodePatch {
         removePhonePermissionPatch,
         playServicesDialogPatch,
         appNamePatch,
+        arsoundVersionCodePatch,
         brandingPatch,
         brandMarkPatch,
         russianTranslationPatch,

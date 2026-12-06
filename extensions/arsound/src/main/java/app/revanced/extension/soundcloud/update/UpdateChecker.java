@@ -21,7 +21,6 @@ import java.util.List;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
-import app.revanced.extension.soundcloud.debug.CrashLog;
 import app.revanced.extension.soundcloud.download.DownloadIndex;
 import app.revanced.extension.soundcloud.download.DownloadProgress;
 import app.revanced.extension.soundcloud.download.MusicAccess;
@@ -45,7 +44,7 @@ import app.revanced.extension.soundcloud.shared.Screens;
 @SuppressWarnings("unused")
 public final class UpdateChecker {
     /** Must match {@code version} in gradle.properties. */
-    public static final String VERSION = "1.3.4";
+    public static final String VERSION = "1.3.6";
 
     public static final String REPOSITORY_URL = "https://github.com/Allvoid/arsound";
     /** The ready APK of every version is posted here. */
@@ -114,8 +113,6 @@ public final class UpdateChecker {
      * Checks for an update in the background and shows it on the first screen that opens.
      */
     public static void onApplicationCreate(Application application) {
-        // First, so a crash anywhere after this is written down.
-        CrashLog.install(application);
         app.revanced.extension.soundcloud.player.SleepTimer.onAppStart(application);
         app.revanced.extension.soundcloud.offline.NativeOffline.onAppStart(application);
         app.revanced.extension.shared.Utils.runOnBackgroundThread(
@@ -126,6 +123,7 @@ public final class UpdateChecker {
             public void onActivityResumed(Activity activity) {
                 resumedActivity = new WeakReference<>(activity);
                 hooks.resumed(activity);
+                app.revanced.extension.soundcloud.debug.RecoveryStartup.screenReady(activity);
             }
 
             @Override

@@ -13,16 +13,9 @@ import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.update.UpdateChecker;
 
 /**
- * Guards SoundCloud's {@code MediaService} against stale foreground-service state on Android 14–17 (ticket #172).
- * <p>
- * SoundCloud caches {@code MediaService.B0 = true} once {@code startForeground} runs and afterwards only calls
- * {@code NotificationManager.notify} when playback starts or resumes. If Android or the OEM demotes the service out of
- * foreground (for example after a long pause or a dismissed notification), {@code B0} stays {@code true} while
- * {@link Service#getForegroundServiceType()} drops to {@code 0}. On Android 17 (API 37), Background Audio Hardening
- * then silences the {@code AudioTrack} and denies {@code requestAudioFocus()} a few seconds after the app leaves the
- * screen. Checking {@link Service#getForegroundServiceType()} detects that mismatch and lets SoundCloud re-pin the
- * {@code mediaPlayback} foreground service immediately (and also re-pins while the app is visible if playback resumed
- * without a state transition).
+ * Keeps SoundCloud's media service in foreground during playback. Android 17 also requires a target-37 app to
+ * promote its service with while-in-use capabilities. Promoting it while the player is visible lets Android grant
+ * those capabilities before the user switches apps or locks the screen.
  */
 public final class MediaForegroundGuard {
     private static final long REPIN_COOLDOWN_MS = 3_000;
@@ -30,7 +23,8 @@ public final class MediaForegroundGuard {
 
     private static volatile WeakReference<Object> notificationManager = new WeakReference<>(null);
     private static volatile WeakReference<Service> mediaService = new WeakReference<>(null);
-    private static volatile long lastRepinAt;
+    private static volatile long lastCheckAt;
+    private static volatile boolean pinnedWhileVisible;
 
     private MediaForegroundGuard() {
     }
@@ -43,7 +37,7 @@ public final class MediaForegroundGuard {
     /**
      * Pure decision helper for whether SoundCloud's cached foreground flag still matches reality.
      *
-     * @param cachedInForeground SoundCloud's cached {@code MediaService.B0}.
+     * @param cachedInForeground SoundCloud's cached foreground flag.
      * @param sdkInt             {@link Build.VERSION#SDK_INT}.
      * @param fgsType            {@link Service#getForegroundServiceType()} on API 29+, ignored below.
      * @return {@code true} only when the service is still pinned as {@code mediaPlayback} (or on API &lt; 29).
@@ -54,9 +48,43 @@ public final class MediaForegroundGuard {
         return hasMediaPlaybackType(fgsType);
     }
 
+    static boolean needsVisiblePromotion(int sdkInt, int fgsType, boolean pinnedWhileVisible) {
+        return fgsType >= 0 && (!hasMediaPlaybackType(fgsType) || (sdkInt >= 37 && !pinnedWhileVisible));
+    }
+
+    /** The notification controller is ready, including before the first track has reached PLAYING. */
+    @SuppressWarnings("unused")
+    public static void onNotificationControllerReady(Object manager, Service service) {
+        if (mediaService.get() == service && notificationManager.get() == manager) return;
+        pinnedWhileVisible = false;
+        lastCheckAt = 0;
+        notificationManager = new WeakReference<>(manager);
+        mediaService = new WeakReference<>(service);
+    }
+
+    /** Called after SoundCloud's native startForeground call succeeds. */
+    @SuppressWarnings("unused")
+    public static void onPromoted(Service service) {
+        if (mediaService.get() == service && UpdateChecker.resumedActivity() != null) {
+            pinnedWhileVisible = true;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    public static void onDemoted(Service service) {
+        if (mediaService.get() == service) pinnedWhileVisible = false;
+    }
+
+    /** Promote on a successful play request while the window is still visible, before stream preparation. */
+    @SuppressWarnings("unused")
+    public static void onPlaybackRequested(boolean accepted) {
+        if (!accepted || Build.VERSION.SDK_INT < 37 || UpdateChecker.resumedActivity() == null) return;
+        Utils.runOnMainThreadNowOrLater(MediaForegroundGuard::promoteIfNeeded);
+    }
+
     /**
      * Injection point in {@code MediaNotificationManager$mediaControllerCallback$1.onPlaybackStateChanged}, right after
-     * reading {@code MediaService.B0} for {@code STATE_PLAYING} / {@code STATE_BUFFERING}.
+     * reading SoundCloud's cached foreground flag for {@code STATE_PLAYING} / {@code STATE_BUFFERING}.
      *
      * @return {@code false} when the service lost its {@code mediaPlayback} foreground type so SoundCloud calls
      * {@code startNotification()} ({@code startForegroundService} + {@code startForeground}) instead of plain
@@ -64,8 +92,7 @@ public final class MediaForegroundGuard {
      */
     @SuppressWarnings("unused")
     public static boolean isActuallyInForeground(Object manager, Service service, boolean cachedInForeground) {
-        if (manager != null) notificationManager = new WeakReference<>(manager);
-        if (service != null) mediaService = new WeakReference<>(service);
+        onNotificationControllerReady(manager, service);
         if (!cachedInForeground || service == null || Build.VERSION.SDK_INT < 29) return cachedInForeground;
         int fgsType = readForegroundServiceType(service);
         if (fgsType < 0) return cachedInForeground;
@@ -85,23 +112,26 @@ public final class MediaForegroundGuard {
     static void repinIfVisible() {
         if (Build.VERSION.SDK_INT < 29) return;
         if (UpdateChecker.resumedActivity() == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (lastCheckAt != 0 && now - lastCheckAt < REPIN_COOLDOWN_MS) return;
+        lastCheckAt = now;
+        Utils.runOnMainThreadNowOrLater(MediaForegroundGuard::promoteIfNeeded);
+    }
+
+    private static void promoteIfNeeded() {
+        if (UpdateChecker.resumedActivity() == null) return;
         Service service = mediaService.get();
         Object manager = notificationManager.get();
         if (service == null || manager == null) return;
         int fgsType = readForegroundServiceType(service);
-        if (fgsType < 0 || hasMediaPlaybackType(fgsType)) return;
-        long now = SystemClock.uptimeMillis();
-        if (now - lastRepinAt < REPIN_COOLDOWN_MS) return;
-        lastRepinAt = now;
-        Logger.printInfo(() -> "MediaService: foreground missing while app visible (fgsType=" + fgsType + "), re-pinning");
-        Utils.runOnMainThread(() -> {
-            try {
-                Method startNotification = manager.getClass().getMethod(START_NOTIFICATION_METHOD);
-                startNotification.invoke(manager);
-            } catch (Throwable ex) {
-                Logger.printException(() -> "MediaService: could not re-pin foreground", ex);
-            }
-        });
+        if (!needsVisiblePromotion(Build.VERSION.SDK_INT, fgsType, pinnedWhileVisible)) return;
+        try {
+            Logger.printInfo(() -> "MediaService: promoting during visible playback (fgsType=" + fgsType + ")");
+            Method startNotification = manager.getClass().getMethod(START_NOTIFICATION_METHOD);
+            startNotification.invoke(manager);
+        } catch (Exception ex) {
+            Logger.printException(() -> "MediaService: could not promote during visible playback", ex);
+        }
     }
 
     /** Current {@link Service#getForegroundServiceType()} of {@code MediaService}, or {@code -1} if unavailable. */
