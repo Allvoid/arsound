@@ -47,9 +47,9 @@ final class LauncherAlias {
         return names;
     }
 
-    private static boolean isTargetActivityDisabled(Context context, PackageManager manager) {
+    private static boolean isComponentDisabled(Context context, PackageManager manager, String className) {
         try {
-            return manager.getComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY))
+            return manager.getComponentEnabledSetting(component(context, className))
                     == PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
         } catch (Exception ex) {
             return false;
@@ -66,16 +66,22 @@ final class LauncherAlias {
         }
     }
 
-    /** Re-enables LauncherActivity if an earlier build's native SoundCloud switcher disabled it. */
+    /**
+     * Re-enables the activities behind the icon if something disabled them: LauncherActivity (an earlier build's
+     * native SoundCloud switcher did) and, since 1.3.6, the alias target RecoveryActivity, without which no icon shows.
+     */
     static void healIfNeeded(Context context) {
         try {
             PackageManager manager = context.getPackageManager();
-            if (!isTargetActivityDisabled(context, manager)) return;
-            manager.setComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
-                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
-            Logger.printInfo(() -> "Re-enabled disabled LauncherActivity");
+            for (String className : new String[]{
+                    LauncherSwitchPlan.LAUNCHER_ACTIVITY, LauncherSwitchPlan.ALIAS_TARGET_ACTIVITY}) {
+                if (!isComponentDisabled(context, manager, className)) continue;
+                manager.setComponentEnabledSetting(component(context, className),
+                        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+                Logger.printInfo(() -> "Re-enabled disabled " + className);
+            }
         } catch (Exception ex) {
-            Logger.printException(() -> "Could not heal LauncherActivity state", ex);
+            Logger.printException(() -> "Could not heal the launcher activities", ex);
         }
     }
 
@@ -104,9 +110,10 @@ final class LauncherAlias {
             preferences(context).edit().putString(CHOSEN, id).commit();
 
             List<String> active = activeLauncherClasses(context, manager);
-            boolean targetDisabled = isTargetActivityDisabled(context, manager);
+            boolean launcherDisabled = isComponentDisabled(context, manager, LauncherSwitchPlan.LAUNCHER_ACTIVITY);
+            boolean aliasTargetDisabled = isComponentDisabled(context, manager, LauncherSwitchPlan.ALIAS_TARGET_ACTIVITY);
             LauncherSwitchPlan.Plan plan = LauncherSwitchPlan.build(
-                    id, IconCatalog.defaultId(), before, active, targetDisabled);
+                    id, IconCatalog.defaultId(), before, active, launcherDisabled, aliasTargetDisabled);
 
             String defaultAlias = LauncherSwitchPlan.ALIAS_PREFIX + IconCatalog.defaultId();
             List<String> toDisable = new ArrayList<>();
@@ -146,6 +153,10 @@ final class LauncherAlias {
                 batch.add(ctor.newInstance(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
                         PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP));
             }
+            if (plan.enableAliasTarget) {
+                batch.add(ctor.newInstance(component(context, LauncherSwitchPlan.ALIAS_TARGET_ACTIVITY),
+                        PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP));
+            }
             batch.add(ctor.newInstance(component(context, plan.enableAlias),
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP));
             for (String className : toDisable) {
@@ -166,6 +177,10 @@ final class LauncherAlias {
                                           List<String> toDisable) {
         if (plan.enableLauncherActivity) {
             manager.setComponentEnabledSetting(component(context, LauncherSwitchPlan.LAUNCHER_ACTIVITY),
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+        }
+        if (plan.enableAliasTarget) {
+            manager.setComponentEnabledSetting(component(context, LauncherSwitchPlan.ALIAS_TARGET_ACTIVITY),
                     PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
         }
         manager.setComponentEnabledSetting(component(context, plan.enableAlias),

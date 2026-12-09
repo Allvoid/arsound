@@ -22,8 +22,10 @@ public class LauncherSwitchPlanTest {
                 DEFAULT_ID,
                 "classic",
                 Collections.singletonList(LauncherSwitchPlan.ALIAS_PREFIX + "classic"),
+                false,
                 false);
         assertFalse(plan.enableLauncherActivity);
+        assertFalse(plan.enableAliasTarget);
         assertEquals(LauncherSwitchPlan.ALIAS_PREFIX + "dark", plan.enableAlias);
         assertEquals(Collections.singletonList(LauncherSwitchPlan.ALIAS_PREFIX + "classic"), plan.disableComponents);
     }
@@ -37,9 +39,12 @@ public class LauncherSwitchPlanTest {
                 Arrays.asList(
                         "com.soundcloud.android.launcher.LauncherActivitySunsetIconAlias",
                         LauncherSwitchPlan.ALIAS_PREFIX + "dark",
-                        LauncherSwitchPlan.LAUNCHER_ACTIVITY),
+                        LauncherSwitchPlan.LAUNCHER_ACTIVITY,
+                        LauncherSwitchPlan.ALIAS_TARGET_ACTIVITY),
+                true,
                 true);
         assertTrue(plan.enableLauncherActivity);
+        assertTrue(plan.enableAliasTarget);
         assertEquals(LauncherSwitchPlan.ALIAS_PREFIX + "classic", plan.enableAlias);
         assertEquals(
                 Arrays.asList(
