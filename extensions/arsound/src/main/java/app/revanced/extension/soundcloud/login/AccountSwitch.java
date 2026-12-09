@@ -574,10 +574,11 @@ public final class AccountSwitch {
         if (launch == null) return;
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         // The settings are written before the process ends, off the main thread (this runs on it): a commit waits for the
-        // disk. The batched preferences are flushed too: exit(0) does not give them their two seconds.
+        // disk. The batched preferences too, and to the disk, not handed to apply(): exit(0) gives them neither their two
+        // seconds nor the time of an apply's write.
         Utils.runOnBackgroundThread(() -> {
             Settings.flush();
-            app.revanced.extension.soundcloud.shared.BatchedPreferences.flushAll();
+            app.revanced.extension.soundcloud.shared.BatchedPreferences.flushAllNow();
             MAIN.postDelayed(() -> {
                 from.startActivity(launch);
                 Runtime.getRuntime().exit(0);

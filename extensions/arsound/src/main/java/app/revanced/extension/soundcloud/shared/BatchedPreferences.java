@@ -59,18 +59,48 @@ public final class BatchedPreferences implements SharedPreferences {
         for (BatchedPreferences wrapper : all) wrapper.flush();
     }
 
+    /**
+     * Like {@link #flushAll}, but returns only once every file is on the disk: for the moment right before the app ends
+     * its own process, as {@code exit} does not wait for a write handed to {@code apply()}. Not on the main thread: it
+     * waits for the disk.
+     */
+    public static void flushAllNow() {
+        java.util.List<BatchedPreferences> all;
+        synchronized (WRAPPERS) {
+            all = new java.util.ArrayList<>(WRAPPERS.values());
+        }
+        for (BatchedPreferences wrapper : all) wrapper.flushNow();
+    }
+
     /** Writes the changes that wait now; for the moment before the app may be ended. */
     public void flush() {
-        Map<String, Object> changes;
+        write(false);
+    }
+
+    /** Like {@link #flush}, but returns only once the file is on the disk, an earlier write of it included. */
+    public void flushNow() {
+        write(true);
+    }
+
+    private void write(boolean wait) {
         synchronized (this) {
             flushPosted = false;
-            if (pending.isEmpty()) return;
-            changes = new HashMap<>(pending);
+            if (pending.isEmpty()) {
+                // Nothing waits here, but a write handed to apply() a moment ago may still be on its way: a commit of an
+                // empty edit returns only after it.
+                if (wait) disk.edit().commit();
+                return;
+            }
+            Map<String, Object> changes = new HashMap<>(pending);
             pending.clear();
             Editor editor = disk.edit();
             for (Map.Entry<String, Object> change : changes.entrySet()) put(editor, change.getKey(), change.getValue());
-            // Applied under the lock: a read in between would find the change neither waiting nor in the file.
-            editor.apply();
+            // Under the lock: a read in between would find the change neither waiting nor in the file.
+            if (!wait) {
+                editor.apply();
+            } else if (!editor.commit()) {
+                Logger.printInfo(() -> "Batched preferences: the file could not be written before the app ends");
+            }
         }
     }
 
