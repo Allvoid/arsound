@@ -32,6 +32,8 @@ public final class BatchedPreferences implements SharedPreferences {
     /** The changes not on the disk yet: a value, or {@link #REMOVED}. Guarded by this. */
     private final Map<String, Object> pending = new HashMap<>();
     private boolean flushPosted;
+    /** Grows with every change: a reader of the whole file (the download index) tells by it that its copy is old. */
+    private long version;
     private final Runnable flush = this::flush;
 
     private BatchedPreferences(SharedPreferences disk) {
@@ -90,10 +92,16 @@ public final class BatchedPreferences implements SharedPreferences {
             for (String key : disk.getAll().keySet()) pending.put(key, REMOVED);
         }
         pending.putAll(changes);
+        version++;
         if (!flushPosted) {
             flushPosted = true;
             Utils.runOnMainThreadDelayed(flush, FLUSH_MS);
         }
+    }
+
+    /** A number that grows with every change of the file: a whole-file reader keeps its copy until it moves. */
+    public synchronized long version() {
+        return version;
     }
 
     /** The waiting change of a key, null when none waits. */
@@ -106,6 +114,7 @@ public final class BatchedPreferences implements SharedPreferences {
         Map<String, Object> all = new HashMap<>(disk.getAll());
         for (Map.Entry<String, Object> change : pending.entrySet()) {
             if (change.getValue() == REMOVED) all.remove(change.getKey());
+            else if (change.getValue() instanceof Set) all.put(change.getKey(), new HashSet<>((Set<?>) change.getValue()));
             else all.put(change.getKey(), change.getValue());
         }
         return all;
@@ -122,12 +131,15 @@ public final class BatchedPreferences implements SharedPreferences {
 
     @Override
     @SuppressWarnings("unchecked")
-    public Set<String> getStringSet(String key, Set<String> defValues) {
-        synchronized (this) {
-            Object value = waiting(key);
-            if (value == null) return disk.getStringSet(key, defValues);
-            return value instanceof Set ? new HashSet<>((Set<String>) value) : defValues;
+    public synchronized Set<String> getStringSet(String key, Set<String> defValues) {
+        Object value = waiting(key);
+        if (value == null) {
+            Set<String> stored = disk.getStringSet(key, defValues);
+            // A copy: SharedPreferences hands out its own set, and a caller that changes it (the classic
+            // Android mistake) would change the settings in memory without writing them.
+            return stored == null ? null : new HashSet<>(stored);
         }
+        return value instanceof Set ? new HashSet<>((Set<String>) value) : defValues;
     }
 
     @Override
