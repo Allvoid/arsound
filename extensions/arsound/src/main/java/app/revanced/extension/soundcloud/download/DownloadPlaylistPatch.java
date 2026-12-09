@@ -559,6 +559,11 @@ public final class DownloadPlaylistPatch {
             String footnote = RestrictionNote.footnote(restricted[0], restricted[1]);
             Utils.runOnMainThread(() -> showResult(context, playlistId, ids.size(), imported[0], alreadyDownloaded[0], alreadyDownloaded[1],
                     notChecked, downloadable, unavailableTitles, drmIds, footnote));
+        } catch (OutOfMemoryError error) {
+            // The list of a huge playlist filled the heap: the counter at the bottom must still finish, or it
+            // stays "N of M" for ever. The error is then let through, as the heap may not be usable any more.
+            ProgressPill.onCheckFinished();
+            throw error;
         } catch (Exception ex) {
             Logger.printException(() -> "Playlist check failure", ex);
             ProgressPill.onCheckFinished();

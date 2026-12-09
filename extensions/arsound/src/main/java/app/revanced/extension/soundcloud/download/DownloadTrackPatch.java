@@ -401,7 +401,8 @@ public final class DownloadTrackPatch {
     static void waitForApiSlot() throws InterruptedException {
         long wait;
         synchronized (DownloadTrackPatch.class) {
-            long now = System.currentTimeMillis();
+            // The monotonic clock: a clock set back an hour must not turn a pause of a second into an hour.
+            long now = android.os.SystemClock.elapsedRealtime();
             long slot = Math.max(Math.max(now, nextApiSlot), holdUntil);
             nextApiSlot = slot + apiGap;
             wait = slot - now;
@@ -412,7 +413,7 @@ public final class DownloadTrackPatch {
     /** The server refused with HTTP 429: all requests wait, and the gap between them grows. */
     static void onRateLimited(long pauseMs) {
         synchronized (DownloadTrackPatch.class) {
-            holdUntil = Math.max(holdUntil, System.currentTimeMillis() + pauseMs);
+            holdUntil = Math.max(holdUntil, android.os.SystemClock.elapsedRealtime() + pauseMs);
             apiGap = Math.min(apiGap * 2, API_GAP_MAX_MS);
         }
     }
@@ -427,7 +428,7 @@ public final class DownloadTrackPatch {
             consecutiveForbidden++;
             apiGap = Math.min(apiGap * 2, API_GAP_MAX_MS);
             if (consecutiveForbidden >= 3) {
-                long now = System.currentTimeMillis();
+                long now = android.os.SystemClock.elapsedRealtime();
                 if (now >= holdUntil) {
                     pause = Math.min(4_000L << Math.min(consecutiveForbidden - 3, 4), HOLD_MAX_MS);
                     holdUntil = now + pause;
@@ -443,7 +444,7 @@ public final class DownloadTrackPatch {
     /** No answer from the network: all requests wait, longer each time in a row, and the gap between them grows. */
     private static void onNetworkFailure() {
         synchronized (DownloadTrackPatch.class) {
-            long now = System.currentTimeMillis();
+            long now = android.os.SystemClock.elapsedRealtime();
             // Threads that failed together count as one failure.
             if (now < holdUntil) return;
             networkFailures++;
@@ -489,7 +490,9 @@ public final class DownloadTrackPatch {
         } catch (NumberFormatException ignored) {
             // A date instead of seconds: the growing pause below is good enough.
         }
-        long pause = seconds > 0 ? seconds * 1000 : 2000L << attempt;
+        // Capped before the multiplication: a huge Retry-After overflowed into a negative pause, which then waited
+        // not at all instead of the longest one.
+        long pause = seconds > 0 ? Math.min(seconds, 15) * 1000 : 2000L << attempt;
         return Math.min(pause, 15_000);
     }
 
@@ -538,6 +541,8 @@ public final class DownloadTrackPatch {
         return true;
     }
 
+    private static final int MAX_API_BYTES = 32 * 1024 * 1024;
+
     /**
      * @return The response code and body of an authorized GET request to the SoundCloud API.
      */
@@ -568,7 +573,11 @@ public final class DownloadTrackPatch {
         StringBuilder body = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
             String line;
-            while ((line = reader.readLine()) != null) body.append(line);
+            while ((line = reader.readLine()) != null) {
+                body.append(line);
+                // A proxy or a broken server that answers without end must not fill the memory of the phone.
+                if (body.length() > MAX_API_BYTES) throw new java.io.IOException("The API answer is too big");
+            }
         }
         return new String[]{String.valueOf(code), body.toString()};
     }
@@ -1926,16 +1935,28 @@ public final class DownloadTrackPatch {
 
     /** File names of the downloads mapped to their track ids. */
     static java.util.Map<String, String> trackIdsByFileName() {
-        java.util.Map<String, String> result = new java.util.HashMap<>();
         SharedPreferences preferences = getPreferences();
-        if (preferences == null) return result;
+        if (preferences == null) return new java.util.HashMap<>();
+        // Called every second and a half by the progress poll, and by every name looked for: the whole
+        // file (thousands of keys) is not copied again while it has not changed.
+        final long version = preferences instanceof BatchedPreferences
+                ? ((BatchedPreferences) preferences).version() : -1;
+        java.util.Map<String, String> cached = fileNameCache;
+        if (cached != null && version >= 0 && version == fileNameCacheVersion) return cached;
+        java.util.Map<String, String> result = new java.util.HashMap<>();
         for (java.util.Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
             if (entry.getKey().startsWith(TRACK_FILE_PREFIX) && entry.getValue() instanceof String) {
                 result.put((String) entry.getValue(), entry.getKey().substring(TRACK_FILE_PREFIX.length()));
             }
         }
-        return result;
+        java.util.Map<String, String> frozen = java.util.Collections.unmodifiableMap(result);
+        fileNameCache = frozen;
+        fileNameCacheVersion = version;
+        return frozen;
     }
+
+    private static volatile java.util.Map<String, String> fileNameCache;
+    private static volatile long fileNameCacheVersion = -1;
 
     public static Set<String> getDownloadedTrackIds() {
         return new HashSet<>(getDownloadedTracks());
