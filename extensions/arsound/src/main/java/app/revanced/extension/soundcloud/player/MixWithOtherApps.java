@@ -91,6 +91,7 @@ public final class MixWithOtherApps {
     /** Lets go of the focus the player may hold, then plays on without it, with calls watched. */
     private static void playWithoutFocus(AudioManager audio, Object request) throws IllegalAccessException {
         abandon(audio, request);
+        AudioFocusGuard.onAbandon();
         withoutFocus = true;
         handler.post(CALLS::start);
     }
