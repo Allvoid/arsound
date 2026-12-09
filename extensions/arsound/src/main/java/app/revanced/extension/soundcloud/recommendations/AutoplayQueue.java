@@ -33,10 +33,16 @@ public final class AutoplayQueue {
     static final String WAVE_PAGE = "arsound:wave";
     /** How far back and ahead of the playing track the queue is read: a queue of all likes can be long. */
     private static final int WINDOW = 500;
+    /** How many played tracks are tried as seeds when the related list of one runs dry. */
+    static final int MAX_ALTERNATIVE_SEEDS = 4;
 
     private static volatile WeakReference<Object> queueManager = new WeakReference<>(null);
     /** Whether SoundCloud replaces the recommendations that wait instead of appending to them. */
     private static volatile boolean replacesRecommendations;
+    /** The (queue, seed) whose alternatives all ran dry, and the queue size then: not asked again until it changes. */
+    private static WeakReference<Object> exhaustedQueue = new WeakReference<>(null);
+    private static volatile String exhaustedSeed;
+    private static volatile int exhaustedSize = -1;
 
     private AutoplayQueue() {
     }
@@ -133,8 +139,9 @@ public final class AutoplayQueue {
     }
 
     /**
-     * Injection point for remote tracks. If the original related list ran dry, try the latest different played
-     * SoundCloud track once, through the same asynchronous loader and filters.
+     * Injection point for remote tracks. If the original related list ran dry, try the nearest different played
+     * SoundCloud tracks (up to {@link #MAX_ALTERNATIVE_SEEDS}) in turn, through the same asynchronous loader and
+     * filters, until one answers with tracks.
      */
     public static Object retryEmptyRelated(Object operations, Object seed, String page, Object related) {
         Object manager = queueManager.get();
@@ -142,17 +149,15 @@ public final class AutoplayQueue {
         try {
             Object queue = queueOf(manager);
             String original = TrackUrn.normalize(seed);
+            // Every track of an exhausted queue asked again would only cost an empty request each.
+            if (isExhausted(queue, original)) return related;
             return Rx.singleWithFallback(related, response -> {
                 try {
                     if (!((List<?>) Getters.field(response, "a")).isEmpty() || MyWave.isActive()
                             || queueManager.get() != manager || queueOf(manager) != queue) return null;
-                    Object alternative = alternativeSeed(queue, positionOf(manager), original);
-                    if (alternative == null) return null;
-                    Logger.printInfo(() -> "Autoplay: no fresh tracks for " + original
-                            + ", trying " + TrackUrn.normalize(alternative));
-                    // a(Urn, String) loads and filters the response. The retry hook is on its caller, b().
-                    return operations.getClass().getMethod("a", Urn.class, String.class)
-                            .invoke(operations, alternative, page);
+                    List<Object> seeds = alternativeSeeds(queue, positionOf(manager), original);
+                    if (seeds.isEmpty()) return null;
+                    return retryChain(operations, page, seeds, 0, queue, original);
                 } catch (Exception ex) {
                     Logger.printException(() -> "Autoplay: could not try another seed", ex);
                     return null;
@@ -164,16 +169,77 @@ public final class AutoplayQueue {
         }
     }
 
-    private static Object alternativeSeed(Object queue, int position, String original) throws Exception {
+    /** The seeds of the queue, nearest first, read in the same window the queue is read in elsewhere. */
+    private static List<Object> alternativeSeeds(Object queue, int position, String original) throws Exception {
         List<?> items = (List<?>) Getters.get(queue, "items");
         int from = Math.max(0, position - WINDOW);
-        for (int index = Math.min(position, items.size() - 1); index >= from; index--) {
-            Object urn = Getters.get(items.get(index), "getUrn");
-            String normalized = TrackUrn.normalize(urn);
-            if (normalized.startsWith(TrackUrn.TRACKS) && !normalized.equals(original)
-                    && !TrackDislikes.isDisliked(urn)) return urn;
+        List<Object> window = new ArrayList<>();
+        for (int index = from; index <= Math.min(position, items.size() - 1); index++) {
+            window.add(Getters.get(items.get(index), "getUrn"));
         }
-        return null;
+        return alternativeSeeds(window, original, urn -> TrackDislikes.isDisliked(urn));
+    }
+
+    /**
+     * Pure selection of the seeds: the SoundCloud tracks of [urns] nearest the end first, without the original seed,
+     * repeats and tracks [disliked] refuses, at most {@link #MAX_ALTERNATIVE_SEEDS}.
+     */
+    static List<Object> alternativeSeeds(List<?> urns, String original,
+                                         java.util.function.Predicate<Object> disliked) {
+        List<Object> seeds = new ArrayList<>();
+        for (int index = urns.size() - 1; index >= 0 && seeds.size() < MAX_ALTERNATIVE_SEEDS; index--) {
+            Object urn = urns.get(index);
+            String normalized = TrackUrn.normalize(urn);
+            if (!normalized.startsWith(TrackUrn.TRACKS) || normalized.equals(original)
+                    || contains(seeds, normalized) || disliked.test(urn)) continue;
+            seeds.add(urn);
+        }
+        return seeds;
+    }
+
+    private static boolean contains(List<Object> urns, String normalized) {
+        for (Object urn : urns) {
+            if (TrackUrn.normalize(urn).equals(normalized)) return true;
+        }
+        return false;
+    }
+
+    /** Tries the seeds in turn: the first non-empty related answer ends the chain, an empty one passes to the next. */
+    private static Object retryChain(Object operations, String page, List<Object> seeds, int index,
+                                     Object queue, String original) throws Exception {
+        Object urn = seeds.get(index);
+        Logger.printInfo(() -> "Autoplay: no fresh tracks for " + original + ", trying " + TrackUrn.normalize(urn));
+        // a(Urn, String) loads and filters the response. The retry hook is on its caller, b().
+        Object loaded = operations.getClass().getMethod("a", Urn.class, String.class).invoke(operations, urn, page);
+        return Rx.singleWithFallback(loaded, response -> {
+            try {
+                if (!((List<?>) Getters.field(response, "a")).isEmpty()) return null;
+                if (index + 1 < seeds.size()) return retryChain(operations, page, seeds, index + 1, queue, original);
+                rememberExhausted(queue, original);
+                return null;
+            } catch (Exception ex) {
+                Logger.printException(() -> "Autoplay: could not try another seed", ex);
+                return null;
+            }
+        });
+    }
+
+    /** Whether this queue (still of this size) had no answer for this seed already. */
+    private static boolean isExhausted(Object queue, String original) throws Exception {
+        if (exhaustedQueue.get() != queue || !original.equals(exhaustedSeed)) return false;
+        return (int) queue.getClass().getMethod("size").invoke(queue) == exhaustedSize;
+    }
+
+    private static void rememberExhausted(Object queue, String original) {
+        try {
+            // The size too: tracks added to the same queue by hand make its old tracks worth a new try.
+            exhaustedSize = (int) queue.getClass().getMethod("size").invoke(queue);
+            exhaustedSeed = original;
+            exhaustedQueue = new WeakReference<>(queue);
+            Logger.printDebug(() -> "Autoplay: no alternative seed answered for " + original);
+        } catch (Exception ignored) {
+            // Only the memory is lost; the next track asks again.
+        }
     }
 
     /** The class loader of SoundCloud's classes, once the queue manager exists; null before. */
