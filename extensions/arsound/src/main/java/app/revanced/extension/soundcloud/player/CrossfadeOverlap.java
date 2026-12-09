@@ -7,7 +7,11 @@ import android.media.PlaybackParams;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.SystemClock;
+
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
@@ -35,22 +39,27 @@ public final class CrossfadeOverlap {
     private static final long GAPLESS_LEAD_MS = 80;
     /** The second player starts this much before the fade of the first, to be heard from the fade's start. */
     private static final long LEAD_MS = 250;
-    /** How long the second player plays on after ExoPlayer reaches STATE_READY, fading out under it. */
-    private static final long HANDOFF_FADE_MS = 60;
+    /** How long the second player fades out under SoundCloud's player once the handoff is really audible. */
+    private static final long HANDOFF_FADE_MS = 110;
+    /** How often ExoPlayer's position is checked after STATE_READY: its sound has started once it moves. */
+    private static final long HANDOFF_POLL_MS = 25;
+    /** How far ExoPlayer's position must have moved after STATE_READY for its sound to be flowing. */
+    private static final long HANDOFF_POSITION_STEP_MS = 20;
     /** If ExoPlayer does not reach STATE_READY in this time after onPlay, the second player stops anyway. */
     private static final long HANDOFF_READY_WAIT_MS = 2_000;
     /** Initial lead compensating for ExoPlayer prepare + seek + AudioTrack startup between startPosition() and sound. */
     private static final long DEFAULT_HANDOFF_LEAD_MS = 180;
     private static final long MIN_HANDOFF_LEAD_MS = 60;
     private static final long MAX_HANDOFF_LEAD_MS = 400;
-    /** Ignore handoff lag measurements older than this or with a jump larger than this (e.g. an immediate user seek). */
+    /** Ignore a handoff measurement taken longer than this after startPosition() (e.g. an immediate user seek). */
     private static final long MAX_MEASURE_AGE_MS = 3_000;
-    private static final long MAX_MEASURE_LAG_MS = 600;
     /** If SoundCloud does not report the next track in this time after the first ended, the second player stops. */
     private static final long HANDOFF_WAIT_MS = 6_000;
 
     private static final Object lock = new Object();
     private static Handler handler;
+    /** SoundCloud's player thread: its position may only be read there (Media3 checks the thread). */
+    private static Handler playerHandler;
     private static MediaPlayer player;
     private static String trackId;
     /** Speed factor of the overlap MediaPlayer currently playing (1 for normal speed). */
@@ -70,9 +79,19 @@ public final class CrossfadeOverlap {
     private static boolean waitingForReady;
     /** Adaptive wall-clock lead added to startPosition() so ExoPlayer's first sound lines up with the overlap player. */
     private static long handoffLeadMs = DEFAULT_HANDOFF_LEAD_MS;
-    /** Snapshot taken in startPosition() to measure the actual seam lag on the first progress report of the new track. */
-    private static long handoffRefUptime, handoffRefMpPos, handoffUsedLead;
+    /** When startPosition() ran, to measure how long ExoPlayer took to reach STATE_READY. */
+    private static long handoffRefUptime;
     private static boolean handoffRequested, handoffMeasurePending;
+    /** ExoPlayer that took over; its position says when its sound really starts. */
+    private static WeakReference<Object> exoPlayer = new WeakReference<>(null);
+    private static Method exoPositionGetter;
+    /** The position ExoPlayer was handed over at; -1 when nothing was handed over. */
+    private static long handoffAtPosition = -1;
+    /** STATE_READY came: the wait for the first sound is then bounded by the position poll, not by a timer. */
+    private static boolean readyArrived;
+    private static boolean readyPolling;
+    private static long readyPollStartedAt;
+    private static final Runnable READY_POLL = CrossfadeOverlap::pollReady;
     /** The last position report of SoundCloud's player: without them it is paused or stuck. */
     private static long reportedAt;
     /**
@@ -105,6 +124,14 @@ public final class CrossfadeOverlap {
         return handler;
     }
 
+    /** The main thread, where the app and its ExoPlayer live. */
+    private static synchronized Handler playerHandler() {
+        if (playerHandler == null) {
+            playerHandler = new Handler(Looper.getMainLooper());
+        }
+        return playerHandler;
+    }
+
     /**
      * A position report of the current track. Starts the second player when the fade-out is about to begin.
      *
@@ -117,20 +144,6 @@ public final class CrossfadeOverlap {
         boolean seekedAway;
         synchronized (lock) {
             reportedAt = SystemClock.uptimeMillis();
-            if (handoffMeasurePending) {
-                handoffMeasurePending = false;
-                long elapsed = reportedAt - handoffRefUptime;
-                if (elapsed > 0 && elapsed < MAX_MEASURE_AGE_MS) {
-                    long expected = handoffRefMpPos + Crossfade.mediaElapsed(elapsed, currentFactor);
-                    long updated = nextHandoffLead(handoffLeadMs, handoffUsedLead, expected, position, currentFactor);
-                    if (updated != handoffLeadMs) {
-                        long oldLead = handoffLeadMs;
-                        handoffLeadMs = updated;
-                        Logger.printDebug(() -> "Crossfade: handoff lead " + oldLead + " -> " + updated
-                                + " ms (lag " + (expected - position) + " ms)");
-                    }
-                }
-            }
             // A seek back out of the fade: the overlap is not wanted any more. That holds also while the second player is
             // still being prepared, so its pending start is cancelled too.
             seekedAway = (player != null || starting) && !handedOff && left > startWindow(fade) + 500;
@@ -472,9 +485,14 @@ public final class CrossfadeOverlap {
         return (float) Math.sin(level * (Math.PI * 0.5));
     }
 
-    /** The volume after the handoff: the second player fades out under SoundCloud's player, 0 once it is over. */
+    /**
+     * The volume after the handoff: the second player fades out under SoundCloud's player with the equal-power
+     * curve of the fade-in, so the two make a constant loudness, 0 once it is over.
+     */
     static float handoffLevel(long now, long handedOffAt) {
-        return Math.max(0f, 1f - (now - handedOffAt) / (float) HANDOFF_FADE_MS);
+        float through = (now - handedOffAt) / (float) HANDOFF_FADE_MS;
+        float level = Math.max(0f, Math.min(1f, through));
+        return (float) Math.cos(level * (Math.PI * 0.5));
     }
 
     /**
@@ -507,9 +525,10 @@ public final class CrossfadeOverlap {
                 volume = 0f;
             } else if (handedOff) {
                 if (waitingForReady) {
-                    // Keep the second player at full volume while ExoPlayer prepares and seeks; fade out once STATE_READY fires.
+                    // Keep the second player at full volume while ExoPlayer prepares, seeks and warms its output; fade
+                    // out once its sound really starts (pollReady). Only the wait for STATE_READY itself is timed here.
                     volume = sleep;
-                    if (now - handedOffAt >= HANDOFF_READY_WAIT_MS) again = false;
+                    if (!readyArrived && now - handedOffAt >= HANDOFF_READY_WAIT_MS) again = false;
                 } else {
                     volume = handoffLevel(now, handedOffAt) * sleep;
                     if (now - handedOffAt >= HANDOFF_FADE_MS) again = false;
@@ -548,15 +567,14 @@ public final class CrossfadeOverlap {
     }
 
     /**
-     * Updates the adaptive wall-clock handoff lead from the seam lag measured on the first progress report after handoff.
-     * Outliers (e.g. an immediate user seek) are ignored.
+     * Smoothed and clamped handoff lead from a measured one: ExoPlayer needs this much wall time to prepare and seek,
+     * so SoundCloud's start position is moved by as much of the track.
+     * <p>
+     * The wait for the first sound after STATE_READY is not folded in: it is variable (a Bluetooth output warms for
+     * hundreds of ms) and the second player bridges it, so counting it would overshoot the next, warmer transition.
      */
-    static long nextHandoffLead(long currentLeadWallMs, long usedLeadMediaMs, long expectedMediaPos,
-                                long actualMediaPos, float speed) {
-        long lag = expectedMediaPos - actualMediaPos;
-        if (Math.abs(lag) > MAX_MEASURE_LAG_MS) return currentLeadWallMs;
-        long measuredWall = wallLeft(usedLeadMediaMs + lag, speed);
-        long clamped = Math.max(MIN_HANDOFF_LEAD_MS, Math.min(MAX_HANDOFF_LEAD_MS, measuredWall));
+    static long nextHandoffLead(long currentLeadWallMs, long measuredWallMs) {
+        long clamped = Math.max(MIN_HANDOFF_LEAD_MS, Math.min(MAX_HANDOFF_LEAD_MS, measuredWallMs));
         return (currentLeadWallMs * 2 + clamped) / 3;
     }
 
@@ -575,8 +593,10 @@ public final class CrossfadeOverlap {
                 long at = handoffStartPosition(mpPos, handoffLeadMs, overlapSpeed);
                 long lead = at - mpPos;
                 handoffRefUptime = SystemClock.uptimeMillis();
-                handoffRefMpPos = mpPos;
-                handoffUsedLead = lead;
+                // The position ExoPlayer is handed: its sound has started once its own position moves past it.
+                handoffAtPosition = at;
+                readyArrived = false;
+                readyPolling = false;
                 handoffRequested = true;
                 Logger.printInfo(() -> "Crossfade: SoundCloud starts the next track at " + at + " ms (overlap "
                         + mpPos + " ms + " + lead + " ms lead)");
@@ -587,12 +607,112 @@ public final class CrossfadeOverlap {
         }
     }
 
-    /** ExoPlayer reached STATE_READY with playWhenReady=true: begin the short fade-out of the second player. */
+    /**
+     * ExoPlayer reached STATE_READY with playWhenReady=true. The second player is NOT faded out yet: READY comes
+     * before the AudioTrack delivers its first sample (a Bluetooth output needs hundreds of ms more), so fading
+     * here leaves a hole. The position poll waits until ExoPlayer's position actually moves.
+     */
     static void onPlayerReady() {
         synchronized (lock) {
-            if (player == null || !handedOff || !waitingForReady) return;
-            waitingForReady = false;
-            handedOffAt = SystemClock.uptimeMillis();
+            if (player == null || !handedOff || !waitingForReady || readyPolling) return;
+            readyArrived = true;
+            readyPolling = true;
+            readyPollStartedAt = SystemClock.uptimeMillis();
+            // The lead compensates prepare and seek only, measured here: the sound delay is not folded in.
+            if (handoffMeasurePending) {
+                handoffMeasurePending = false;
+                long elapsed = readyPollStartedAt - handoffRefUptime;
+                if (elapsed > 0 && elapsed < MAX_MEASURE_AGE_MS) {
+                    // Elapsed is wall time already; the lead is wall time too, and is turned into track time
+                    // only where it is used (handoffStartPosition).
+                    long updated = nextHandoffLead(handoffLeadMs, elapsed);
+                    if (updated != handoffLeadMs) {
+                        long oldLead = handoffLeadMs;
+                        handoffLeadMs = updated;
+                        Logger.printDebug(() -> "Crossfade: handoff lead " + oldLead + " -> " + updated
+                                + " ms (" + elapsed + " ms to STATE_READY)");
+                    }
+                }
+            }
+        }
+        handler().post(READY_POLL);
+    }
+
+    /** After STATE_READY: waits until ExoPlayer's position moves, then starts the fade of the second player. */
+    private static void pollReady() {
+        long startedAt;
+        synchronized (lock) {
+            if (player == null || !handedOff || !waitingForReady || !readyPolling) return;
+            startedAt = readyPollStartedAt;
+        }
+        // The position may only be read on the thread the player lives on (Media3 checks it and throws on
+        // another one), so it is asked there and the answer comes back here to decide.
+        playerHandler().post(() -> {
+            final long position = exoPosition();
+            handler().post(() -> onPositionPolled(startedAt, position));
+        });
+    }
+
+    /** Decides, from one position read, whether the handoff is audible or whether to wait longer. */
+    private static void onPositionPolled(long startedAt, long position) {
+        long atPosition;
+        float speed;
+        synchronized (lock) {
+            if (player == null || !handedOff || !waitingForReady || !readyPolling || readyPollStartedAt != startedAt) return;
+            atPosition = handoffAtPosition;
+            speed = overlapSpeed;
+        }
+        boolean again;
+        boolean flowing;
+        long startedDelayMs = 0;
+        synchronized (lock) {
+            if (player == null || !handedOff || !waitingForReady || !readyPolling || readyPollStartedAt != startedAt) return;
+            final long now = SystemClock.uptimeMillis();
+            flowing = position < 0 || atPosition < 0 || position > atPosition + HANDOFF_POSITION_STEP_MS;
+            again = !flowing && now - startedAt < HANDOFF_READY_WAIT_MS;
+            if (!again) {
+                readyPolling = false;
+                waitingForReady = false;
+                handedOffAt = now;
+                if (flowing) {
+                    // How long ago the sound must have started, from how far the position has moved already.
+                    final long ahead = position <= 0 || atPosition < 0 ? 0 : position - atPosition;
+                    final long audioStartedAt = position < 0 ? now : now - wallLeft(ahead, speed);
+                    startedDelayMs = Math.max(0, audioStartedAt - startedAt);
+                }
+            }
+        }
+        if (again) {
+            handler().postDelayed(READY_POLL, HANDOFF_POLL_MS);
+        } else if (flowing) {
+            final long delay = startedDelayMs;
+            Logger.printDebug(() -> "Crossfade: ExoPlayer's sound started " + delay + " ms after STATE_READY");
+        } else {
+            Logger.printInfo(() -> "Crossfade: ExoPlayer says ready but its sound does not start, fading the overlap anyway");
+        }
+    }
+
+    /** The position of ExoPlayer in ms, or -1 when it cannot be read. It is the player object onPlay was given. */
+    private static long exoPosition() {
+        Object owner = exoPlayer.get();
+        if (owner == null) return -1;
+        try {
+            Method getter = exoPositionGetter;
+            if (getter == null) {
+                for (Method method : owner.getClass().getMethods()) {
+                    if (method.getParameterTypes().length == 0
+                            && method.getReturnType().getName().equals("androidx.media3.exoplayer.ExoPlayer")) {
+                        getter = method;
+                        break;
+                    }
+                }
+                if (getter == null) return -1;
+                exoPositionGetter = getter;
+            }
+            Object exo = getter.invoke(owner);
+            return ((Number) exo.getClass().getMethod("getCurrentPosition").invoke(exo)).longValue();
+        } catch (Throwable ex) {
+            return -1;
         }
     }
 
@@ -602,7 +722,8 @@ public final class CrossfadeOverlap {
      *
      * @return Whether the track goes on from the overlap: then it starts at full volume, it already faded in.
      */
-    static boolean onPlay(String trackId, boolean newTrack) {
+    static boolean onPlay(Object exoPlayerObject, String trackId, boolean newTrack) {
+        exoPlayer = new WeakReference<>(exoPlayerObject);
         synchronized (lock) {
             boolean expected = handoffRequested && player != null && !handedOff
                     && trackId != null && trackId.equals(CrossfadeOverlap.trackId);
@@ -624,11 +745,16 @@ public final class CrossfadeOverlap {
             attempt++;
             if (!expected) {
                 waitingForReady = false;
+                readyArrived = false;
+                readyPolling = false;
+                handoffAtPosition = -1;
                 if (player != null) handler().post(CrossfadeOverlap::stop);
                 return false;
             }
             handedOff = true;
             waitingForReady = true;
+            readyArrived = false;
+            readyPolling = false;
             handedOffAt = SystemClock.uptimeMillis();
         }
         return true;
@@ -673,6 +799,10 @@ public final class CrossfadeOverlap {
             trackId = null;
             handedOff = false;
             waitingForReady = false;
+            readyArrived = false;
+            readyPolling = false;
+            handoffAtPosition = -1;
+            exoPlayer = new WeakReference<>(null);
             if (old != null && rearm) {
                 starting = false;
                 attempt++;

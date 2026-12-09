@@ -47,7 +47,7 @@ public final class PlaybackEvents {
         // where an exception closes the app.
         boolean overlapped = false;
         try {
-            overlapped = CrossfadeOverlap.onPlay(trackId(urn), newTrack);
+            overlapped = CrossfadeOverlap.onPlay(exoPlayer, trackId(urn), newTrack);
             if (overlapped) newTrack = true;
         } catch (Throwable ex) {
             failed("crossfade overlap, start", ex);
