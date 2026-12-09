@@ -128,7 +128,13 @@ final class MdxSeparator implements AutoCloseable, VocalsStream.Chunks {
             inputBuffer = direct(4 * dimF * dimT);
             outputBuffer = direct(4 * dimF * dimT);
             inputTensor = OnnxTensor.createTensor(environment, inputBuffer, shape);
-            outputTensor = OnnxTensor.createTensor(environment, outputBuffer, shape);
+            try {
+                outputTensor = OnnxTensor.createTensor(environment, outputBuffer, shape);
+            } catch (OrtException ex) {
+                // Native memory: the input tensor is not left open when the output cannot be made.
+                try { inputTensor.close(); } catch (Exception ignored) { }
+                throw ex;
+            }
         } catch (OrtException ex) {
             helpers.shutdown();
             throw new IOException("The separation model could not be read: " + ex.getMessage(), ex);

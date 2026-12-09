@@ -100,19 +100,38 @@ final class AsrInstaller {
      * Snapdragon that has one, {@link Npu}) and the separation model.
      */
     static long missingBytes(Context context, AsrModel model, boolean separate) {
-        long missing = isLibraryInstalled(context) ? 0 : NativeArchive.SHERPA.size;
+        long missing = 0;
+        if (!isLibraryInstalled(context)) {
+            for (NativeArchive.Part part : NativeArchive.SHERPA.parts()) {
+                missing += missingOf(libraryFile(context, NativeArchive.SHERPA, part), part.size);
+            }
+        }
         if (separate) {
             for (NativeArchive archive : separationArchives(context)) {
-                if (!isInstalled(context, archive)) missing += archive.size;
+                if (isInstalled(context, archive)) continue;
+                for (NativeArchive.Part part : archive.parts()) {
+                    missing += missingOf(libraryFile(context, archive, part), part.size);
+                }
             }
-            if (!isVoiceModelInstalled(context)) missing += VoiceModel.FILE.size;
+            missing += missingOf(voiceModelFile(context), VoiceModel.FILE.size);
         }
         File folder = modelDirectory(context, model);
         for (AsrFile file : model.files()) {
-            File local = new File(folder, file.name);
-            if (!local.isFile() || local.length() != file.size) missing += file.size;
+            missing += missingOf(new File(folder, file.name), file.size);
         }
         return missing;
+    }
+
+    /**
+     * What still has to come for a file: its whole size, less what an interrupted download left in its .part.
+     * Counting the whole size again refused to go on: a 450 of 500 MB part on a phone with 200 MB free was told
+     * there is no room, though only 50 MB were needed.
+     */
+    private static long missingOf(File target, long size) {
+        if (target.isFile() && target.length() == size) return 0;
+        File partial = new File(target.getPath() + ".part");
+        long have = partial.isFile() ? Math.min(partial.length(), size) : 0;
+        return size - have;
     }
 
     /** Space the library and every model take on the phone, in bytes (partial downloads included). */
