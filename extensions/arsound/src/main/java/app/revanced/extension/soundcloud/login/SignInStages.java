@@ -2,6 +2,7 @@ package app.revanced.extension.soundcloud.login;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.SystemClock;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -28,7 +29,46 @@ import app.revanced.extension.soundcloud.debug.SecretRedactor;
  * by {@link SecretRedactor}, the address itself goes in as scheme and host only.
  */
 public final class SignInStages {
+    /** When the browser was opened for a sign-in (uptime), 0 when none is open; cleared by the returning link. */
+    private static volatile long browserOpenedAt;
+    private static volatile String browserPackage = "unknown";
+
     private SignInStages() {
+    }
+
+    /**
+     * Injection point: the custom tab is about to open ({@code RealNavigationResolver}, the browser package and the
+     * address). Only the SoundCloud pages are noted: they are the sign-in, the rest of the custom tabs is noise.
+     */
+    public static void onBrowserStart(String browserPackage, Uri uri) {
+        try {
+            String host = uri == null ? null : uri.getHost();
+            if (host == null || !host.contains("soundcloud.com")) return;
+            SignInStages.browserPackage = browserPackage == null ? "none" : browserPackage;
+            browserOpenedAt = SystemClock.uptimeMillis();
+            Logger.printInfo(() -> "Sign-in: opening the browser " + SignInStages.browserPackage + " for " + host);
+        } catch (Throwable ex) {
+            Logger.printException(() -> "Sign-in: could not note the browser", ex);
+        }
+    }
+
+    /**
+     * Injection point: {@code AuthenticationActivity.onResume}. A deep link back delivers {@code onNewIntent} first,
+     * which clears the mark ({@link #onAuthIntent}); a resume with the mark still set means the browser came back
+     * without the {@code sc://auth} answer (the user closed it, or the page went elsewhere).
+     */
+    public static void onAuthenticationResumed() {
+        try {
+            long openedAt = browserOpenedAt;
+            if (openedAt == 0) return;
+            browserOpenedAt = 0;
+            long waited = SystemClock.uptimeMillis() - openedAt;
+            String browser = browserPackage;
+            Logger.printInfo(() -> "Sign-in: back from the browser " + browser + " after " + waited
+                    + " ms without the sc://auth answer");
+        } catch (Throwable ex) {
+            Logger.printException(() -> "Sign-in: could not note the return", ex);
+        }
     }
 
     /**
@@ -38,6 +78,8 @@ public final class SignInStages {
      */
     public static void onAuthIntent(Intent intent) {
         try {
+            // The browser did come back: the return without an answer must not be reported on resume.
+            browserOpenedAt = 0;
             if (intent == null) {
                 Logger.printInfo(() -> "Sign-in: the app was opened without an intent");
                 return;

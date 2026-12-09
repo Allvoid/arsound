@@ -45,8 +45,12 @@ public final class LoginLogsButton {
         column.setTag(TAG);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.END);
-        column.addView(pill(activity, Lang.text("Вход не проходит?", "Sign-in does not work?"),
-                v -> SignInHelp.show(activity)));
+        // Explicit wrap-content: with the default params the vertical LinearLayout gives both pills the width of
+        // the widest one and squeezes this one into two lines, cutting the second line off (ticket #204).
+        TextView help = pill(activity, Lang.text("Вход не проходит?", "Sign-in does not work?"),
+                v -> SignInHelp.show(activity));
+        column.addView(help, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView logs = pill(activity, Lang.text("Сохранить логи", "Save logs"),
                 v -> LogExport.save(activity, false));
         LinearLayout.LayoutParams logsParams = new LinearLayout.LayoutParams(
@@ -74,6 +78,8 @@ public final class LoginLogsButton {
     private static TextView pill(Activity activity, String text, View.OnClickListener action) {
         TextView pill = new TextView(activity);
         pill.setText(text);
+        // One line: a wrapped second line is cut off by the fixed pill height.
+        pill.setSingleLine(true);
         pill.setTextColor(Color.WHITE);
         pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         pill.setGravity(Gravity.CENTER);

@@ -127,8 +127,11 @@ public final class SignInEnvironmentSection implements LogSection {
             return browsers;
         });
         lines.probe("default browser", () -> {
-            ResolveInfo info = packages.resolveActivity(
-                    new Intent(Intent.ACTION_VIEW, Uri.parse("https://soundcloud.com")), PackageManager.MATCH_DEFAULT_ONLY);
+            // A neutral address: soundcloud.com is answered by Arsound or the SoundCloud app themselves, and the
+            // line then named the app instead of the browser (tickets #204/#195).
+            Intent browse = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE);
+            ResolveInfo info = packages.resolveActivity(browse, PackageManager.MATCH_DEFAULT_ONLY);
             return info == null ? "none" : info.activityInfo.packageName;
         });
     }
