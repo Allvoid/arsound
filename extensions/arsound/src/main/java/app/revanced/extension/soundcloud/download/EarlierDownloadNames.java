@@ -24,6 +24,12 @@ final class EarlierDownloadNames {
     /** The n of " (n)" in a name the media store made for a taken one, 0 without it. */
     static int copyNumber(String fileName) {
         Matcher matcher = COPY_SUFFIX.matcher(fileName);
-        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+        if (!matcher.find()) return 0;
+        try {
+            return Integer.parseInt(matcher.group(1));
+        } catch (NumberFormatException ex) {
+            // A number too long for an int (a file renamed by hand): sorted last, not a crash of the whole adoption.
+            return Integer.MAX_VALUE;
+        }
     }
 }

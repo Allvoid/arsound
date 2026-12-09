@@ -157,7 +157,7 @@ public final class OwnDownloadService extends Service {
                 if (!authorized && !hasHint) continue;
                 if (queue(this).contains(task)) dispatchable.add(task);
             }
-            if (announced.compareAndSet(false, true) && !dispatchable.isEmpty()) {
+            if (!dispatchable.isEmpty() && announced.compareAndSet(false, true)) {
                 java.util.List<String> ids = new java.util.ArrayList<>();
                 for (DownloadQueueStore.Task task : dispatchable) ids.add(task.id);
                 ProgressPill.onDownloadsQueued(ids);

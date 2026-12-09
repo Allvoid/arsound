@@ -453,7 +453,11 @@ abstract class DownloadLocation {
 
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                context.getContentResolver().update(uri, done, null, null);
+                // Checked: a provider that removes the row meanwhile leaves a file no listing shows,
+                // which the download would still count as saved.
+                if (context.getContentResolver().update(uri, done, null, null) <= 0) {
+                    throw new IOException("The file could not be published in " + id());
+                }
             } catch (Exception ex) {
                 context.getContentResolver().delete(uri, null, null);
                 if (ex instanceof IOException) throw (IOException) ex;

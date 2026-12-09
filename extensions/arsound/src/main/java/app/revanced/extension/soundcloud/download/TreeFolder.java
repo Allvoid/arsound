@@ -408,12 +408,15 @@ final class TreeFolder extends DownloadLocation {
         @Override
         public void abort() {
             closeQuietly();
+            boolean removed = false;
             try {
-                DocumentsContract.deleteDocument(resolver, document);
+                removed = DocumentsContract.deleteDocument(resolver, document);
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Could not remove the unfinished " + document + ": " + ex);
             }
-            if (hidden) UnfinishedParts.drop(document);
+            // The record stays when the file could not be removed (the card was taken out): the sweep of the
+            // next start removes the file once the folder is back. Dropping it left the hidden file for ever.
+            if (hidden && removed) UnfinishedParts.drop(document);
         }
 
         private void closeQuietly() {
