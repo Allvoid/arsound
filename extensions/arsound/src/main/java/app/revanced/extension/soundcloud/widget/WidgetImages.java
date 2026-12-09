@@ -98,7 +98,21 @@ public final class WidgetImages {
     public static Bitmap decode(String path) {
         Bitmap bitmap = null;
         try {
-            bitmap = BitmapFactory.decodeFile(path);
+            // The size the widget shows it at; a cover file can be a full-size picture (a megapixel one is
+            // tens of megabytes in memory), so it is sampled instead of decoded whole.
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                int sample = 1;
+                while (Math.min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= WIDGET_COVER_SIDE
+                        || Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= WIDGET_COVER_SIDE * 4) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inSampleSize = sample;
+                bitmap = BitmapFactory.decodeFile(path, options);
+            }
         } catch (Throwable ex) {
             Logger.printException(() -> "Widget: could not decode " + path, ex);
         }
@@ -106,6 +120,9 @@ public final class WidgetImages {
         Logger.printInfo(() -> "Widget: not a picture, shown as an empty cover: " + CoverFiles.describe(path));
         return placeholder();
     }
+
+    /** The side the widget shows a cover at, and the most it decodes to along the long side is four of it. */
+    private static final int WIDGET_COVER_SIDE = 256;
 
     private static synchronized Bitmap placeholder() {
         if (placeholder == null) {

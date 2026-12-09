@@ -925,7 +925,7 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(6000);
                 try (InputStream in = conn.getInputStream()) {
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
+                    Bitmap bmp = decodeSmall(in);
                     if (bmp == null) return;
                     COVER_CACHE.put(url, bmp);
                     Utils.runOnMainThread(() -> {
@@ -938,8 +938,37 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
                     conn.disconnect();
                 }
             } catch (Exception ignored) {
+            } catch (OutOfMemoryError ignored) {
             }
         });
+    }
+
+    /** The most a cover takes in memory: the row shows it small, and 48 of them are kept. */
+    private static final int COVER_SIDE = 256;
+    private static final int COVER_MAX_BYTES = 8 * 1024 * 1024;
+
+    /** Decodes a cover at no more than about {@link #COVER_SIDE}: a big picture never takes its full size in memory. */
+    private static Bitmap decodeSmall(InputStream input) throws java.io.IOException {
+        java.io.ByteArrayOutputStream collected = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        for (int read; (read = input.read(buffer)) > 0; ) {
+            collected.write(buffer, 0, read);
+            if (collected.size() > COVER_MAX_BYTES) throw new java.io.IOException("The cover is too big");
+        }
+        byte[] bytes = collected.toByteArray();
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        int sample = 1;
+        // The long side is capped too: a picture of an extreme shape would otherwise decode whole.
+        while (Math.min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= COVER_SIDE
+                || Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= COVER_SIDE * 4) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
     }
 
     private static void addTracksToPlaylist(Context appContext, String playlistUrnText, String playlistTitle,

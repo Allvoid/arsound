@@ -62,7 +62,10 @@ final class FileTags {
     private static String clean(String text) {
         if (text == null) return "";
         String cleaned = text.replaceAll("[\\u0000-\\u001F\\u007F]", " ").trim();
-        if (cleaned.length() > MAX_CHARS) cleaned = cleaned.substring(0, cleaned.offsetByCodePoints(0, MAX_CHARS)).trim();
+        // Counted in code points: length() counts an emoji as two, and then offsetByCodePoints went past the end.
+        if (cleaned.codePointCount(0, cleaned.length()) > MAX_CHARS) {
+            cleaned = cleaned.substring(0, cleaned.offsetByCodePoints(0, MAX_CHARS)).trim();
+        }
         return cleaned;
     }
 

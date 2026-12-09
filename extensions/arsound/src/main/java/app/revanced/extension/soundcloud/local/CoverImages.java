@@ -24,6 +24,9 @@ final class CoverImages {
     private static final String EXTENSION = ".jpg";
     /** The longest side of a stored cover. */
     private static final int MAX_SIDE = 1280;
+    /** The longest side a picture may have while it is decoded: a picture of an extreme shape (very wide or very
+     * tall) is otherwise decoded whole, hundreds of megabytes, because its short side is small. */
+    private static final int MAX_DECODED_SIDE = 2048;
     /** A picture that cannot be decoded is kept as it is up to this size. */
     private static final int MAX_UNREADABLE_BYTES = 1024 * 1024;
 
@@ -77,11 +80,23 @@ final class CoverImages {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
         int sample = 1;
-        while (Math.min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= side) sample *= 2;
+        // The short side sets the wanted size, and the long side is capped too: a 2000000 x 64 picture would
+        // otherwise decode whole (half a gigabyte), its short side being small.
+        while (Math.min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= side
+                || Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_DECODED_SIDE) {
+            sample *= 2;
+        }
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = sample;
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        try {
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        } catch (OutOfMemoryError error) {
+            Logger.printException(() -> "Not enough memory to decode a picture of "
+                    + bounds.outWidth + "x" + bounds.outHeight, error);
+            return null;
+        }
     }
 
     /**
@@ -111,7 +126,8 @@ final class CoverImages {
             // Decoded in steps of two that keep the short side (the square) at or above the wanted size; the rest
             // is scaled below.
             int sample = 1;
-            while (Math.min(width, height) / (sample * 2) >= MAX_SIDE) sample *= 2;
+            while (Math.min(width, height) / (sample * 2) >= MAX_SIDE
+                    || Math.max(width, height) / (sample * 2) >= MAX_DECODED_SIDE) sample *= 2;
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = sample;
             bitmap = BitmapFactory.decodeByteArray(image, 0, image.length, options);

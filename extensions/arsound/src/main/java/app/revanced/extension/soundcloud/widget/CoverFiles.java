@@ -20,7 +20,19 @@ final class CoverFiles {
 
     /** The place of the cover of this address. */
     static File of(Context context, String url) {
-        return new File(new File(context.getCacheDir(), CACHE_FOLDER), Integer.toHexString(url.hashCode()) + ".img");
+        // The hash of the whole address, not String.hashCode(): two addresses can share that one (32 bits
+        // is short), and the second track would then show the first one's cover and never fetch its own.
+        String name;
+        try {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : java.security.MessageDigest.getInstance("SHA-1").digest(url.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            }
+            name = hex.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            name = Integer.toHexString(url.hashCode());
+        }
+        return new File(new File(context.getCacheDir(), CACHE_FOLDER), name + ".img");
     }
 
     /** True when the file holds a picture that can be decoded. */
