@@ -115,6 +115,7 @@ public final class UpdateChecker {
     public static void onApplicationCreate(Application application) {
         app.revanced.extension.soundcloud.player.SleepTimer.onAppStart(application);
         app.revanced.extension.soundcloud.offline.NativeOffline.onAppStart(application);
+        app.revanced.extension.soundcloud.network.NetworkPatch.onApplicationCreate();
         app.revanced.extension.shared.Utils.runOnBackgroundThread(
                 () -> app.revanced.extension.soundcloud.branding.AppIcons.healIfNeeded(application));
         ScreenHooks hooks = screenHooks();
