@@ -40,6 +40,7 @@ import app.arsound.patches.soundcloud.offline.offlinePlaybackGatePatch
 import app.arsound.patches.soundcloud.offline.offlineQueueSkipPatch
 import app.arsound.patches.soundcloud.offline.offlineFirstPatch
 import app.arsound.patches.soundcloud.power.powerSavingPatch
+import app.arsound.patches.soundcloud.player.allowAudioPlaybackCapturePatch
 import app.arsound.patches.soundcloud.player.currentPlayStatePatch
 import app.arsound.patches.soundcloud.player.equalizerPatch
 import app.arsound.patches.soundcloud.player.feedMarqueePatch
@@ -96,6 +97,7 @@ private val basePatch = bytecodePatch {
         russianTranslationPatch,
         themePatch,
         waveformColourPatch,
+        allowAudioPlaybackCapturePatch,
         // Renames the package after every other patch.
         changePackageNamePatch,
     )
