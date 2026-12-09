@@ -94,7 +94,11 @@ public final class DailyLikeQueue {
         synchronized (LOCK) {
             LikeQueueState current = load();
             if (current == null) {
-                Logger.printInfo(() -> "Like queue: nobody is signed in, the likes are not queued");
+                // The file of the queue could not be read is not the same as nobody being signed in: the user is told
+                // which one it is, so a temporary read error does not look like a lost sign-in.
+                Logger.printInfo(() -> currentOwner() == null
+                        ? "Like queue: nobody is signed in, the likes are not queued"
+                        : "Like queue: the kept queue could not be read, the likes are not queued");
                 return 0;
             }
             count = current.add(inPlaylistOrder, alreadyLiked == null ? new HashSet<>() : alreadyLiked);

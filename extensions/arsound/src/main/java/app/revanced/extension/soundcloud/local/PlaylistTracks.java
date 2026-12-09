@@ -197,7 +197,9 @@ public final class PlaylistTracks {
 
     /** @return True if the playlist is known to hold no SoundCloud tracks: it is empty or only imported files. */
     public static boolean hasOnlyImportedTracks(String playlistUrn) {
-        load();
+        // Called from the playlist menu on the main thread: the whole file must not be read there. Until it is
+        // loaded in the background the answer is "no", and the menu row appears on the next open.
+        if (!ready()) return false;
         List<String> tracks = lists.get(playlistUrn);
         if (tracks == null) return false;
         for (String track : tracks) if (!track.equals(IMPORTED)) return false;
