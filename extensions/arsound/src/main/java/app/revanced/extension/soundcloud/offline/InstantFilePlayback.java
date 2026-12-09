@@ -53,6 +53,11 @@ public final class InstantFilePlayback {
 
     /**
      * Injection point. Called with the playback item SoundCloud is about to wait for.
+     * <p>
+     * The item is built lazily ({@code MaybeDefer(Supplier)}): SoundCloud subscribes to this chain twice, once only
+     * for the notification metadata (the item is thrown away) and once for playback. Built eagerly, the start
+     * position of the smooth transition was worked out twice, the first time for nothing, and the second, later
+     * value was the only one used (#208). Now only a real subscription touches it.
      *
      * @param maybe           {@code Maybe<PlaybackItem>} built by SoundCloud.
      * @param trackSourceInfo The {@code TrackSourceInfo} of the queue item.
@@ -60,7 +65,34 @@ public final class InstantFilePlayback {
      * @param trackUrn        The {@code TrackUrn}.
      * @return A {@code Maybe} with a file playback item, or the original one.
      */
-    public static Object playbackItem(Object maybe, Object trackSourceInfo, long position, Object trackUrn) {
+    public static Object deferredPlaybackItem(Object maybe, Object trackSourceInfo, long position, Object trackUrn) {
+        try {
+            ClassLoader loader = maybe.getClass().getClassLoader();
+            Class<?> supplierClass = Reflect.type(loader, "io.reactivex.rxjava3.functions.Supplier");
+            Object supplier = Proxy.newProxyInstance(loader, new Class<?>[]{supplierClass}, (proxy, method, args) -> {
+                if (method.getDeclaringClass() == Object.class) return objectMethod(proxy, method, args);
+                return playbackItem(maybe, trackSourceInfo, position, trackUrn);
+            });
+            // Maybe.defer is gone from the shrunk RxJava, but MaybeDefer itself is still there: SoundCloud
+            // constructs it directly too.
+            Class<?> deferClass = Reflect.type(loader, "io.reactivex.rxjava3.internal.operators.maybe.MaybeDefer");
+            return deferClass.getConstructor(supplierClass).newInstance(supplier);
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not defer the playback item", ex);
+            return maybe;
+        }
+    }
+
+    /**
+     * Builds the file playback item of a downloaded track, or returns SoundCloud's own.
+     *
+     * @param maybe           {@code Maybe<PlaybackItem>} built by SoundCloud.
+     * @param trackSourceInfo The {@code TrackSourceInfo} of the queue item.
+     * @param position        The start position in milliseconds.
+     * @param trackUrn        The {@code TrackUrn}.
+     * @return A {@code Maybe} with a file playback item, or the original one.
+     */
+    private static Object playbackItem(Object maybe, Object trackSourceInfo, long position, Object trackUrn) {
         String source = downloadedSource(trackUrn);
         if (source == null) return maybe;
         // The smooth transition already plays its beginning in a second player: it goes on from there.

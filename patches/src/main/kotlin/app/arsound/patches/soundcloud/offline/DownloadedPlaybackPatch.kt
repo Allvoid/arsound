@@ -132,7 +132,7 @@ val downloadedPlaybackPatch = bytecodePatch {
             addInstructions(
                 itemIndex + 2,
                 """
-                    invoke-static { v$itemRegister, v8, v9, v10, v11 }, Lapp/revanced/extension/soundcloud/offline/InstantFilePlayback;->playbackItem(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;
+                    invoke-static { v$itemRegister, v8, v9, v10, v11 }, Lapp/revanced/extension/soundcloud/offline/InstantFilePlayback;->deferredPlaybackItem(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;
                     move-result-object v$itemRegister
                     check-cast v$itemRegister, Lio/reactivex/rxjava3/core/Maybe;
                 """,
