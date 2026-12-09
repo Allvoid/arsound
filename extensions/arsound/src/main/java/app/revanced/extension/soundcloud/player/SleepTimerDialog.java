@@ -52,7 +52,7 @@ final class SleepTimerDialog {
         primary = ArsoundTheme.palette(context, "primary");
         secondary = ArsoundTheme.palette(context, "secondary");
         preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
-        mode = TimerMode.of(preferences.getBoolean(AT_CLOCK_KEY, false));
+        mode = TimerMode.of(savedBoolean(AT_CLOCK_KEY, false));
 
         inTimeTab = tab(TimerMode.of(false).tabLabel());
         atClockTab = tab(TimerMode.of(true).tabLabel());
@@ -183,13 +183,30 @@ final class SleepTimerDialog {
         applyMode();
     }
 
+    /** The preferences value of a key, in the type asked: a settings file of another phone can hold another type. */
+    private boolean savedBoolean(String key, boolean fallback) {
+        try {
+            return preferences.getBoolean(key, fallback);
+        } catch (ClassCastException ex) {
+            return fallback;
+        }
+    }
+
+    private int savedInt(String key, int fallback) {
+        try {
+            return preferences.getInt(key, fallback);
+        } catch (ClassCastException ex) {
+            return fallback;
+        }
+    }
+
     /** Puts the wheels of the chosen mode on screen with the last values of that mode. */
     private void applyMode() {
         styleTab(inTimeTab, !mode.isAtClock());
         styleTab(atClockTab, mode.isAtClock());
         // Hidden, not removed: the window keeps its height when the mode changes.
         presets.setVisibility(mode.hasPresets() ? View.VISIBLE : View.INVISIBLE);
-        int saved = mode.initialValue(preferences.getInt(mode.preferenceKey(), mode.missingValue()),
+        int saved = mode.initialValue(savedInt(mode.preferenceKey(), mode.missingValue()),
                 System.currentTimeMillis());
         setRange(hours, mode.hoursWheel());
         setRange(minutes, mode.minutesWheel());
