@@ -338,6 +338,8 @@ public final class ArsoundTheme {
             // choice must be on the disk before the process ends: it was saved in the background, and exit does not wait.
             ThemeLifecycle.prepareChosen(context);
             Settings.flush();
+            // The batched files too (the download records): their changes wait up to two seconds, and exit does not.
+            app.revanced.extension.soundcloud.shared.BatchedPreferences.flushAllNow();
             // The toast of the restart stays a moment, as before, when all of that took no time.
             long wait = Math.max(0, 400 - (SystemClock.uptimeMillis() - asked));
             Utils.runOnMainThreadDelayed(() -> {
