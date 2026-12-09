@@ -226,10 +226,16 @@ public final class UpdateChecker {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int count;
-            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+                // The release answer is a few kilobytes; a captive portal or a proxy could send anything.
+                if (output.size() > MAX_ANSWER_BYTES) throw new java.io.IOException("The answer of GitHub is too big");
+            }
             return output.toString("UTF-8");
         }
     }
+
+    private static final int MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
     /** See {@link ReleaseVersion#compare}. */
     static int compareVersions(String first, String second) {
