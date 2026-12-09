@@ -20,8 +20,14 @@ final class SimpleJsonParser {
     }
 
     Object parse() throws IOException {
-        skipWhitespace();
-        return parseValue();
+        try {
+            skipWhitespace();
+            return parseValue();
+        } catch (RuntimeException ex) {
+            // A malformed text must fail as the IOException the callers handle, never as a crash: a cut
+            // unicode escape or an empty number threw StringIndexOutOfBounds or NumberFormatException.
+            throw new IOException("Malformed JSON at " + pos + ": " + ex, ex);
+        }
     }
 
     private Object parseValue() throws IOException {
@@ -154,9 +160,16 @@ final class SimpleJsonParser {
                         sb.append('\f');
                         break;
                     case 'u':
+                        if (pos + 4 > s.length()) {
+                            throw new IOException("A short \\u escape in a JSON string");
+                        }
                         String hex = s.substring(pos, pos + 4);
                         pos += 4;
-                        sb.append((char) Integer.parseInt(hex, 16));
+                        try {
+                            sb.append((char) Integer.parseInt(hex, 16));
+                        } catch (NumberFormatException ex) {
+                            throw new IOException("A bad \\u escape in a JSON string: " + hex, ex);
+                        }
                         break;
                     default:
                         sb.append(esc);

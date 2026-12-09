@@ -159,8 +159,13 @@ final class YouTubeWebPlayer {
         try (OutputStream output = connection.getOutputStream()) {
             output.write(body.toString().getBytes(StandardCharsets.UTF_8));
         }
-        try (InputStream input = connection.getResponseCode() < 400
-                ? connection.getInputStream() : connection.getErrorStream()) {
+        final int code = connection.getResponseCode();
+        final InputStream answer = code < 400 ? connection.getInputStream() : connection.getErrorStream();
+        if (answer == null) {
+            // A refusal with no body at all (a proxy, a limit): told as the status instead of a null stream.
+            throw new java.io.IOException("YouTube answered HTTP " + code);
+        }
+        try (InputStream input = answer) {
             return new JSONObject(StreamText.readUtf8(input));
         }
     }

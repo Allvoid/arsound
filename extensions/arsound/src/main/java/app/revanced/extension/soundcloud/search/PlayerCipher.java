@@ -428,12 +428,38 @@ public final class PlayerCipher {
         }
         String v = jsonValue;
         if (v.length() >= 2 && v.charAt(0) == '"' && v.charAt(v.length() - 1) == '"') {
-            v = v.substring(1, v.length() - 1)
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\")
-                    .replace("\\n", "\n")
-                    .replace("\\r", "\r")
-                    .replace("\\t", "\t");
+            String inner = v.substring(1, v.length() - 1);
+            // One pass: the chained replaces turned an escaped backslash followed by "n" into a newline.
+            StringBuilder out = new StringBuilder(inner.length());
+            for (int i = 0; i < inner.length(); i++) {
+                char c = inner.charAt(i);
+                if (c != '\\' || i + 1 >= inner.length()) {
+                    out.append(c);
+                    continue;
+                }
+                char next = inner.charAt(++i);
+                switch (next) {
+                    case 'n': out.append('\n'); break;
+                    case 'r': out.append('\r'); break;
+                    case 't': out.append('\t'); break;
+                    case 'b': out.append('\b'); break;
+                    case 'f': out.append('\f'); break;
+                    case 'u':
+                        if (i + 4 < inner.length()) {
+                            try {
+                                out.append((char) Integer.parseInt(inner.substring(i + 1, i + 5), 16));
+                                i += 4;
+                            } catch (NumberFormatException ex) {
+                                out.append('u');
+                            }
+                        } else {
+                            out.append('u');
+                        }
+                        break;
+                    default: out.append(next);
+                }
+            }
+            return out.toString();
         }
         return v;
     }

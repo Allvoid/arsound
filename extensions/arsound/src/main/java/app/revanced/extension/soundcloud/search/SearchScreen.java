@@ -421,7 +421,7 @@ final class SearchScreen {
                     }
                     // Only the tracks of this album: the count on the button has to match what is downloaded.
                     list.addView(downloadAllButton(tracks));
-                    addTracksInSteps(tracks, 0, generation);
+                    addTracksInSteps(tracks, 0, generation, pageToken);
                 });
     }
 
@@ -443,12 +443,16 @@ final class SearchScreen {
         return box;
     }
 
-    /** Adds the rows a few per frame, so a long album does not stop the screen while it builds them. */
-    private void addTracksInSteps(List<OtherSource.Track> tracks, int from, int current) {
-        if (current != generation) return;
+    /**
+     * Adds the rows a few per frame, so a long album does not stop the screen while it builds them. The page is
+     * checked too, not only the search: going back to the results leaves the album without a new search, and its
+     * remaining rows would be added over the results page.
+     */
+    private void addTracksInSteps(List<OtherSource.Track> tracks, int from, int current, int token) {
+        if (current != generation || token != pageToken) return;
         int to = Math.min(tracks.size(), from + ROWS_PER_STEP);
         addTracks(tracks.subList(from, to));
-        if (to < tracks.size()) list.post(() -> addTracksInSteps(tracks, to, current));
+        if (to < tracks.size()) list.post(() -> addTracksInSteps(tracks, to, current, token));
     }
 
     // endregion
