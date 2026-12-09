@@ -218,9 +218,18 @@ public final class NativeOffline {
         }
         Map<String, ?> watched = preferences(context).getAll();
         boolean metered = isMetered(context);
+        boolean offline = !hasNetwork(context);
         long now = System.currentTimeMillis();
-        if (metered) unmeteredSince = 0;
-        else if (unmeteredSince == 0) unmeteredSince = now;
+        if (metered) {
+            unmeteredSince = 0;
+        } else if (offline) {
+            // No network at all (a tunnel, airplane mode): the download cannot go on, and this time is not held
+            // against the request. Before, it counted as unmetered Wi-Fi time, and after two minutes the still
+            // living request was taken back with a false "only with Go+" message.
+            unmeteredSince = now;
+        } else if (unmeteredSince == 0) {
+            unmeteredSince = now;
+        }
         boolean downloaderBusy = isDownloaderBusy();
         if (downloaderBusy) busyAt = now;
         List<String> failed = new ArrayList<>();
@@ -313,6 +322,16 @@ public final class NativeOffline {
             return manager != null && manager.getActiveNetwork() != null && manager.isActiveNetworkMetered();
         } catch (Exception ex) {
             return false;
+        }
+    }
+
+    /** Whether the phone has a network at all: without one a download waits instead of failing. */
+    private static boolean hasNetwork(Context context) {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            return manager != null && manager.getActiveNetwork() != null;
+        } catch (Exception ex) {
+            return true;  // unknown: the caller goes on as it did
         }
     }
 
