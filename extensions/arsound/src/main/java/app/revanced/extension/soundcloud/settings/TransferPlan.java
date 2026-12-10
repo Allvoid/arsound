@@ -109,6 +109,10 @@ final class TransferPlan {
      * <li>{@code file_logging}, {@code developer_mode}, {@code developer_network_delay_seconds},
      * {@code developer_fault_mode}, {@code developer_request_delay_ms}, {@code playback_log}: debugging switches; a copy
      * must not switch the log, a simulated network fault or a delay on in a new place by itself.</li>
+     * <li>{@code error_report_install_id}: the id of this installation, which the server counts reports by; a copy
+     * would make two phones one.</li>
+     * <li>{@code error_report_asked}: "this phone was already asked about error reports"; a copy would keep the
+     * question from being asked on a new phone.</li>
      * <li>{@code lyrics_ai_heavy_notice_seen}: "this phone was warned that the recognition is heavy".</li>
      * </ul>
      */
@@ -122,6 +126,7 @@ final class TransferPlan {
             "stream_cache_available", "stream_cache_used", "stream_cache_clear",
             "file_logging", "developer_mode", "developer_network_delay_seconds", "developer_fault_mode",
             "developer_request_delay_ms", "playback_log",
+            "error_report_install_id", "error_report_asked",
             "lyrics_ai_heavy_notice_seen")));
 
     /**

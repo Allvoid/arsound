@@ -10,6 +10,8 @@ public final class BoolSettings {
 
     /** Off by default. If the context is not yet available, it stays off as well. */
     public static final BoolSetting TELEMETRY_ENABLED = new BoolSetting(Settings.TELEMETRY_ENABLED, false);
+    /** Sends error reports to the developer's server. Off by default: nothing leaves the phone without the user's yes. */
+    public static final BoolSetting ERROR_REPORTS_ENABLED = new BoolSetting(Settings.ERROR_REPORTS_ENABLED, false);
     /** On by default, the offer screen cannot load its prices outside of Google Play anyway. */
     public static final BoolSetting HIDE_SUBSCRIPTION_OFFERS = new BoolSetting(Settings.HIDE_SUBSCRIPTION_OFFERS, true);
     /**

@@ -62,8 +62,8 @@ public final class LogExport {
         });
     }
 
-    /** The parts of the file, in the order they are written. */
-    private static List<LogSection> sections() {
+    /** The parts of the file, in the order they are written. Shared with the error reports, which send the same file. */
+    static List<LogSection> sections() {
         List<LogSection> sections = new ArrayList<>();
         sections.add(new HeaderSection());
         sections.add(new SignInEnvironmentSection());

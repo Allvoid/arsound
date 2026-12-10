@@ -34,8 +34,9 @@ public final class RecoveryActivity extends Activity {
         setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
         exitTimestamp = RecoveryStartup.unacknowledgedExit(this);
-        if (state == null && exitTimestamp == 0 && !Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction())
-                && !RecoveryStartup.pending(this) && openPlayer()) return;
+        boolean crash = exitTimestamp > 0 || RecoveryStartup.pending(this);
+        if (state == null && !crash && !Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction())
+                && openPlayer()) return;
 
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -66,6 +67,10 @@ public final class RecoveryActivity extends Activity {
         button(text("Открыть Arsound", "Open Arsound"), () -> {
             if (!openPlayer()) status.setText(text("Не удалось открыть Arsound.", "Could not open Arsound."));
         });
+        // Once, after the first crash: may error reports be sent? Nothing is queued without it.
+        if (state == null && crash && !Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction())) {
+            ErrorReports.offerConsent(this);
+        }
     }
 
     private Button button(String label, Runnable action) {

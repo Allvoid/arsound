@@ -40,6 +40,7 @@ final class SettingsScreens {
                 new StorageScreen(ui),
                 new NetworkScreen(ui),
                 new AccountScreen(ui),
+                new ReportsScreen(ui),
                 new AdsScreen(ui),
                 new PrivacyScreen(ui),
                 new UpdatesScreen(ui),

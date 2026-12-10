@@ -19,6 +19,9 @@ public final class Settings {
 
     public static final String TELEMETRY_ENABLED = "telemetry_enabled";
 
+    /** Sends error reports to the developer's server, only with the user's consent. Off by default. */
+    public static final String ERROR_REPORTS_ENABLED = "error_reports_enabled";
+
     /** The preferences file, or null while the app context is not available yet. */
     static SharedPreferences preferences() {
         Context context = Utils.getContext();
@@ -29,6 +32,15 @@ public final class Settings {
 
     public static boolean isTelemetryEnabled() {
         return BoolSettings.TELEMETRY_ENABLED.get();
+    }
+
+    /** Sends error reports to the developer's server, only with the user's consent. Off by default. */
+    public static boolean isErrorReportsEnabled() {
+        return BoolSettings.ERROR_REPORTS_ENABLED.get();
+    }
+
+    public static void setErrorReportsEnabled(boolean enabled) {
+        BoolSettings.ERROR_REPORTS_ENABLED.set(enabled);
     }
 
     public static final String HIDE_SUBSCRIPTION_OFFERS = "hide_subscription_offers";

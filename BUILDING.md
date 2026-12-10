@@ -80,7 +80,7 @@ Kotlin-патчи и хуки жизненного цикла), главные �
 | `ads` | блокирует рекламу в плеере | `PlaybackAdPatch` |
 | `analytics` | отключает телеметрию SoundCloud | `DisableTelemetryPatch` |
 | `branding` | выбор значка приложения (варианты, псевдонимы лаунчера) | `AppIcons` |
-| `debug` | «Сохранить журналы», журнал падений, таймлиния запуска треков | `LogExport`, `CrashLog` |
+| `debug` | «Сохранить журналы», журнал падений, отчёты об ошибках на arapplications.ru (согласие, очередь, повтор с паузами), таймлиния запуска треков | `LogExport`, `CrashLog`, `ErrorReports` |
 | `debug/sections` | части файла журналов (шапка, вход, падения, плеер, logcat) | `LogSection` (в `debug`), затем нужный `*Section` |
 | `download` | скачивание треков и плейлистов, индекс скачанного, папка; DRM-часть пока в работе, не править | `DownloadIndex`, `DownloadButtons` |
 | `library` | прячет баннер импорта плейлистов; «Ваши лайки» не пересобирают все строки при прокрутке | `HideImportBannerPatch`, `LikesListScroll` |

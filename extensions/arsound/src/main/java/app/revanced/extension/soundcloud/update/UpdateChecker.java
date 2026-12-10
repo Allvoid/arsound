@@ -154,6 +154,8 @@ public final class UpdateChecker {
             }
         });
 
+        // The context is set at the start of onCreate (sharedExtensionPatch): a crash of the last run is queued now.
+        app.revanced.extension.soundcloud.debug.ErrorReports.onApplicationCreate(application);
     }
 
     /** The activity on screen, or null. */

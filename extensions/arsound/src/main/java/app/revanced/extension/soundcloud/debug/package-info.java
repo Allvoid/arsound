@@ -22,6 +22,12 @@
  * <li>{@code LogExport} - builds the file: {@code LogComposer} writes the {@code LogSection}s (in
  * {@code debug.sections}) one after another to a {@code LogDestination} (Downloads through the media store on
  * Android 10+, the app's own files folder before).</li>
+ * <li>{@code ErrorReports} - the error reports to the developer's server (arapplications.ru): the consent (off by
+ * default), the queue in {@code files/error-reports}, the sending. A report is the same text as "Save the logs", every
+ * line through {@code SecretRedactor} and {@code AccountMask}. {@code ReportQueue} (the files, pure),
+ * {@code ReportPost} (the request, pure) and {@code ReportSender} (the answers and their pauses) do the parts; the
+ * switch is on the settings screen {@code settings.ReportsScreen}, and the dialog that shows what will be sent is
+ * {@code settings.ReportDialog}.</li>
  * <li>{@code CrashLog} - the stack of every uncaught exception is written to a small file at once; Android's own
  * record of how the last processes ended (Android 11+) is read when the logs are saved.</li>
  * <li>{@code SecretRedactor} and {@code RedactedCopy} - hide tokens, authorization codes and cookies before text
@@ -34,7 +40,9 @@
  * <p>Settings: the playback log switch has the key {@code playback_log} ({@code PlaybackTimeline.ENABLED}, read with
  * {@code Settings.getBoolean}, default on in code, applies at the next start). {@code PlaybackLog} itself and the
  * mod's {@code Logger} are in the separate module {@code extensions/arsound-shared} (package
- * {@code app.revanced.extension.shared}).
+ * {@code app.revanced.extension.shared}). The error reports have {@code error_reports_enabled} (off),
+ * {@code error_report_asked} (once) and {@code error_report_install_id} (per installation; the last two never travel in
+ * the settings backup).
  *
  * <p>Gotchas: never put a new secret-carrying field in a section without passing it through {@code SecretRedactor}.
  * A section that fails writes one line and the next sections are still written. The comment of

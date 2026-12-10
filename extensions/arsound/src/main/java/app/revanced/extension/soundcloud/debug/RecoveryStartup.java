@@ -29,6 +29,14 @@ public final class RecoveryStartup {
                 // An unavailable files directory must not prevent a normal start.
             }
         }
+        if (context.getApplicationInfo().processName.equals(process)) {
+            // The main process: a crash left from the last run is remembered before opening the app acknowledges it.
+            try {
+                ErrorReports.noteCrashAtStart(context);
+            } catch (RuntimeException ignored) {
+                // Reading the preferences or the files must not prevent a normal start.
+            }
+        }
         return diagnostics;
     }
 
@@ -74,6 +82,12 @@ public final class RecoveryStartup {
 
     static void recordCrash(Context context) throws IOException {
         marker(context, CRASH).createNewFile();
+    }
+
+    /** When the last crash marker was written, or 0: the crash file may say nothing of a native one. */
+    static long crashMarkerTime(Context context) {
+        File marker = marker(context, CRASH);
+        return marker.exists() ? marker.lastModified() : 0;
     }
 
     static void launching(Context context) throws IOException {

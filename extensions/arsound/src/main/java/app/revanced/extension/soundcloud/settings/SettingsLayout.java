@@ -37,7 +37,7 @@ final class SettingsLayout {
         return Arrays.asList(
                 new Group("Главное", "Main", AppearanceScreen.ID, BottomBarScreen.ID, PlaybackScreen.ID, EqualizerScreen.ID),
                 new Group("Музыка", "Music", MusicScreen.ID, RecommendationsScreen.ID, WaveScreen.ID, StatsScreen.ID, ScrobbleScreen.ID),
-                new Group("Данные", "Data", StorageScreen.ID, NetworkScreen.ID, AccountScreen.ID),
+                new Group("Данные", "Data", StorageScreen.ID, NetworkScreen.ID, AccountScreen.ID, ReportsScreen.ID),
                 new Group("Приложение", "App", AdsScreen.ID, PrivacyScreen.ID, UpdatesScreen.ID),
                 new Group(null, null, DeveloperScreen.ID));
     }

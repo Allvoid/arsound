@@ -63,6 +63,14 @@ final class DeveloperScreen extends SectionScreen {
         ).icon("log").chevron().brief(text("Один файл в «Загрузки» — отправьте его разработчику.",
                 "One file in Downloads to send to the developer.")));
 
+        list.addView(ui.createActionRow(
+                text("Отправить отчёт разработчику", "Send a report to the developer"),
+                text("Покажет, что именно уйдёт, и даст добавить комментарий. Отправка только с согласия: "
+                                + "Настройки → Arsound → Данные → «Отправлять отчёты об ошибках».",
+                        "Shows exactly what will be sent and lets you add a comment. Only with consent: "
+                                + "Settings → Arsound → Data → \"Send error reports\"."),
+                v -> ReportDialog.show(ui)).icon("export"));
+
         list.addView(ui.createSubHeading(text("Для разработчика", "Developer")));
         SubRows developerOptions = ui.createSubRows();
         list.addView(ui.createToggleRow(

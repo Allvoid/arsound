@@ -26,7 +26,7 @@ import java.util.Locale;
  * of memory. Android keeps that record itself, so it also covers crashes from before this version was installed.
  */
 public final class CrashLog {
-    private static final String FILE_NAME = "arsound-crashes.txt";
+    static final String FILE_NAME = "arsound-crashes.txt";
     /** The file is cut to its newer half when it grows past this. */
     private static final int MAX_FILE_BYTES = 256 * 1024;
     /** How many process endings Android is asked for. */
