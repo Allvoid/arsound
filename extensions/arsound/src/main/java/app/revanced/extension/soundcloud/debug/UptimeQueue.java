@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -16,6 +17,8 @@ final class UptimeQueue {
     static final long WINDOW_MS = 48L * 60 * 60 * 1000;
     // Even incompressible data fits under the receiver's 10 MiB limit.
     private static final int PART_BYTES = 8 * 1024 * 1024;
+    /** A week of logs kept at most, so a sending that never succeeds cannot fill the storage. */
+    static final long MAX_TOTAL_BYTES = 128L * 1024 * 1024;
 
     final ReportQueue queue;
     private final Map<String, String> metadata;
@@ -118,6 +121,8 @@ final class UptimeQueue {
     // Runs on the sender thread before the network gate, even during backoff.
     void maintain(long now) {
         maintenanceAt = 0;
+        long total = 0;
+        List<ReportQueue.Entry> kept = new java.util.ArrayList<>();
         for (ReportQueue.Entry entry : queue.entries(true)) {
             long expires = entry.created + KEEP_MS;
             synchronized (this) {
@@ -136,11 +141,24 @@ final class UptimeQueue {
                     if (entry.file.equals(current)) continue;
                 }
                 if (entry.file.equals(current)) current = null;
+                total += entry.file.length();
+                kept.add(entry);
             }
             try {
                 archive(entry.file);
             } catch (IOException | RuntimeException ignored) {
                 schedule(now + 3_600_000);
+            }
+        }
+        // A week of logs is bounded: with the sending stuck the folders would grow without end. The oldest parts go
+        // first (the entries are oldest first), never the part being written.
+        for (ReportQueue.Entry entry : kept) {
+            if (total <= MAX_TOTAL_BYTES) return;
+            synchronized (this) {
+                if (closed || entry.file.equals(current)) continue;
+                long size = entry.file.length();
+                entry.sent(entry.file);
+                total -= size;
             }
         }
     }
