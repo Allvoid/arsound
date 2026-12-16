@@ -18,6 +18,7 @@ import java.lang.reflect.Proxy;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.debug.UptimeLogs;
 import app.revanced.extension.soundcloud.settings.Settings;
 import app.revanced.extension.soundcloud.shared.AppResources;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
@@ -168,7 +169,7 @@ public final class AccountSwitch {
             }
             Account account = new Account(saved.name, type);
             if (!manager.addAccountExplicitly(account, null, null) && current(context) == null) {
-                Logger.printInfo(() -> "Accounts: the account manager refused " + saved.shownName());
+                Logger.printInfo(() -> "Accounts: the account manager refused the account");
                 return false;
             }
             manager.setUserData(account, USER_ID, saved.userId);
@@ -184,8 +185,9 @@ public final class AccountSwitch {
                 ContentResolver.setSyncAutomatically(account, name, true);
                 ContentResolver.addPeriodicSync(account, name, new Bundle(), SYNC_EVERY_SECONDS);
             }
+            UptimeLogs.refreshAccountMask();
             AccountVault.setLastCurrent(context, saved.name);
-            Logger.printInfo(() -> "Accounts: signed in as " + saved.shownName());
+            Logger.printInfo(() -> "Accounts: signed in");
             return true;
         } catch (Exception ex) {
             Logger.printException(() -> "Accounts: could not put the account in", ex);
@@ -335,7 +337,7 @@ public final class AccountSwitch {
             }
             MAIN.postDelayed(PURGE_TIMEOUT, PURGE_WAIT_MS);
             AccountVault.markWipeOpen(context);
-            Logger.printInfo(() -> "Accounts: taking out " + SavedAccount.shownName(account.name));
+            Logger.printInfo(() -> "Accounts: removing the current account");
             // Not SoundCloud's sign-out: that ends the session on the server too. This only takes the account off the
             // phone; SoundCloud's authenticator then wipes the user's data (subscribePurge hears when it is done).
             AccountManager.get(context).removeAccount(account, null, null);
@@ -520,7 +522,7 @@ public final class AccountSwitch {
         if (!AccountVault.PENDING_ADD.equals(what)) {
             SavedAccount target = AccountVault.find(context, what);
             if (target == null || !putIn(context, target)) {
-                Logger.printInfo(() -> "Accounts: could not sign in as " + SavedAccount.shownName(what) + ", the sign-in screen opens");
+                Logger.printInfo(() -> "Accounts: could not sign in, the sign-in screen opens");
             }
         }
         // After the account is in: a wipe that ends before this point still finds the mark and waits for this method. The

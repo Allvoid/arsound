@@ -363,7 +363,9 @@ public final class ErrorReports {
     }
 
     static File queueDirectory(Context context) {
-        File directory = new File(context.getNoBackupFilesDir(), QUEUE_DIRECTORY);
+        File root = context.getNoBackupFilesDir();
+        if (root == null) return new File(context.getFilesDir(), QUEUE_DIRECTORY);
+        File directory = new File(root, QUEUE_DIRECTORY);
         // A queue of an older version lived under files/, which a backup could carry: move it once, so waiting
         // reports are not lost and are not sent twice.
         File old = new File(context.getFilesDir(), QUEUE_DIRECTORY);

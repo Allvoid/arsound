@@ -78,11 +78,10 @@ final class ReportSender {
                 ? new ReportQueue(ErrorReports.queueDirectory(context)) : null;
         UptimeQueue logs = active == null ? null : active.queue();
         long network = sendDue(reports, logs, System::currentTimeMillis,
-                () -> online(context), (entry, claimed, uptime) -> {
-                    if (uptime ? UptimeLogs.current(context) != active || active.cancellation.cancelled
-                            : !ErrorReports.isConsentEnabled(context)) return null;
-                    return post(context, entry, claimed, uptime ? active.cancellation : null);
-                }, force);
+                () -> online(context),
+                (entry, claimed, uptime) -> post(context, entry, claimed, uptime ? active.cancellation : null),
+                force, uptime -> uptime ? active != null && !active.cancellation.cancelled && UptimeLogs.current(context) == active
+                        : ErrorReports.isConsentEnabled(context));
         return new Schedule(network, logs == null ? 0 : logs.maintenanceAt);
     }
 
@@ -101,6 +100,15 @@ final class ReportSender {
      */
     static long sendDue(ReportQueue reports, UptimeQueue logs, LongSupplier clock,
                         BooleanSupplier online, Transport transport, boolean force) {
+        return sendDue(reports, logs, clock, online, transport, force, uptime -> true);
+    }
+
+    interface Consent {
+        boolean enabled(boolean uptime);
+    }
+
+    static long sendDue(ReportQueue reports, UptimeQueue logs, LongSupplier clock,
+                        BooleanSupplier online, Transport transport, boolean force, Consent consent) {
         ArrayList<ReportQueue.Entry> pending = new ArrayList<>();
         long next = 0;
         for (ReportQueue queue : new ReportQueue[]{reports, logs == null ? null : logs.queue}) {
@@ -111,7 +119,6 @@ final class ReportSender {
             if (logs != null && queue == logs.queue) logs.maintain(clock.getAsLong());
             pending.addAll(queue.entries());
         }
-        if (next != 0) return next; // wait for a claim left by an interrupted send
         long blockedUntil = logs == null ? 0 : logs.blockedUntil;
         // The retry file carries the cooldown over restarts. Try it before newer windows.
         pending.sort((a, b) -> {
@@ -126,13 +133,16 @@ final class ReportSender {
         for (ReportQueue.Entry entry : pending) {
             long now = clock.getAsLong();
             boolean uptime = logs != null && logs.queue.directory().equals(entry.file.getParentFile());
+            if (!consent.enabled(uptime)) continue;
+            if (!force && (uptime ? uptimePause : reportsPause) > 0) continue;
             if (uptime && !force && blockedUntil > now) {
                 uptimePause = soonest(uptimePause, blockedUntil);
                 continue;
             }
             // An expired log is deleted by maintain() above; if the file is still there, skip it for this pass.
             if (uptime && entry.created + UptimeQueue.KEEP_MS <= now) continue;
-            if (!force && entry.nextAt > now) {
+            // "Send now" may bypass a retry, but never seals an unfinished uptime window.
+            if (entry.nextAt > now && (!force || (uptime && entry.attempts == 0))) {
                 if (entry.attempts > 0) {
                     if (uptime) uptimePause = soonest(uptimePause, entry.nextAt);
                     else reportsPause = soonest(reportsPause, entry.nextAt);
@@ -142,21 +152,28 @@ final class ReportSender {
                 continue;
             }
             if (!online.getAsBoolean()) return OFFLINE;
-            File claimed = uptime ? logs.claim(entry, now) : entry.claim();
-            if (claimed == null) return now + CLAIM_STALE_MS;
+            File claimed = uptime ? logs.claim(entry, now, force) : entry.claim();
+            if (claimed == null) {
+                next = soonest(next, now + CLAIM_STALE_MS);
+                continue;
+            }
             ReportPost.Answer answer;
             try {
                 answer = transport.send(entry, claimed, uptime);
             } catch (IOException | RuntimeException | LinkageError ignored) {
                 answer = new ReportPost.Answer(0, 0, "");
             }
-            if (answer == null) {
-                // Disabled or cancelled during compression, before making a request: no penalty, and no wait for
-                // a network that is not the problem (an offline pass is caught by online() on the next entry).
-                entry.retry(claimed, entry.attempts, entry.nextAt);
+            // Disconnecting an in-flight upload can also surface as an IOException above.
+            if (!consent.enabled(uptime)) {
+                entry.sent(claimed);
                 continue;
             }
-            if (answer.code == 201 && logs != null) logs.resetRetry();
+            if (answer == null) {
+                entry.retry(claimed, entry.attempts, entry.nextAt);
+                if (!online.getAsBoolean()) return OFFLINE;
+                continue;
+            }
+            if (answer.code == 201 && uptime) logs.resetRetry();
             long retry = finish(entry, claimed, uptime, answer, clock.getAsLong(),
                     uptime && logs != null ? logs.carriedFailures : 0);
             if (retry > 0) {

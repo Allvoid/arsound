@@ -38,8 +38,8 @@ val trackSwipePatch = bytecodePatch {
             // v8 is the duration. The scratch register is written before it is read from here on,
             // so clobbering it is safe; the registers of the call itself are never chosen.
             val scratch = findFreeRegister(index, *IntArray(call.registerCount) { call.startRegister + it })
-            // instance-of and if-le address registers in one byte: no silent truncation.
-            if (p0Register > 0xFF || scratch > 0xFF) {
+            // instance-of (22c) and if-le (22t) use four bits per register.
+            if (p0Register > 0xF || scratch > 0xF) {
                 throw PatchException("ViewPager scroller registers do not fit the short form")
             }
             addInstructionsWithLabels(

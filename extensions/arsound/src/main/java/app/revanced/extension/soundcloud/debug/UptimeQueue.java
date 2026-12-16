@@ -141,7 +141,6 @@ final class UptimeQueue {
                     if (entry.file.equals(current)) continue;
                 }
                 if (entry.file.equals(current)) current = null;
-                total += entry.file.length();
                 kept.add(entry);
             }
             try {
@@ -149,6 +148,7 @@ final class UptimeQueue {
             } catch (IOException | RuntimeException ignored) {
                 schedule(now + 3_600_000);
             }
+            total += entry.file.length();
         }
         // A week of logs is bounded: with the sending stuck the folders would grow without end. The oldest parts go
         // first (the entries are oldest first), never the part being written.
@@ -185,8 +185,12 @@ final class UptimeQueue {
         }
     }
 
-    synchronized File claim(ReportQueue.Entry entry, long now) {
-        if (closed || entry.nextAt > now) return null;
+    File claim(ReportQueue.Entry entry, long now) {
+        return claim(entry, now, false);
+    }
+
+    synchronized File claim(ReportQueue.Entry entry, long now, boolean force) {
+        if (closed || (entry.nextAt > now && (!force || entry.attempts == 0))) return null;
         if (entry.file.equals(current)) current = null;
         return entry.claim();
     }

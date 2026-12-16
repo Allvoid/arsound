@@ -104,7 +104,11 @@ final class ReportDialog {
                         } catch (Exception error) {
                             Utils.runOnMainThread(() -> {
                                 // Leave the draft available for another attempt.
-                                if (!closed[0]) draft[0] = ready;
+                                if (closed[0]) {
+                                    Utils.runOnBackgroundThread(ready::discard);
+                                    return;
+                                }
+                                draft[0] = ready;
                                 Toast.makeText(ui.activity,
                                         text("Не удалось поставить отчёт в очередь: ", "Could not queue the report: ")
                                                 + error.getMessage(), Toast.LENGTH_LONG).show();
@@ -113,6 +117,7 @@ final class ReportDialog {
                     });
                 })
                 .show();
+        if (!shown[0].isShowing()) return;
         TextView send = ArsoundDialog.getButton(shown[0], DialogInterface.BUTTON_POSITIVE);
         if (send != null) send.setEnabled(false);
 
@@ -120,7 +125,7 @@ final class ReportDialog {
             @Override
             public void ready(ErrorReports.Draft ready) {
                 if (closed[0]) {
-                    ready.discard();
+                    Utils.runOnBackgroundThread(ready::discard);
                     return;
                 }
                 draft[0] = ready;
@@ -130,6 +135,8 @@ final class ReportDialog {
                     Utils.runOnMainThread(() -> {
                         if (closed[0]) return;
                         if (body.isEmpty()) {
+                            Toast.makeText(ui.activity, text("Не удалось прочитать отчёт", "Could not read the report"),
+                                    Toast.LENGTH_LONG).show();
                             shown[0].dismiss();
                             return;
                         }
@@ -152,7 +159,8 @@ final class ReportDialog {
 
     private static void discard(ErrorReports.Draft[] draft) {
         if (draft[0] == null) return;
-        draft[0].discard();
+        ErrorReports.Draft ready = draft[0];
         draft[0] = null;
+        Utils.runOnBackgroundThread(ready::discard);
     }
 }

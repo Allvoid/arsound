@@ -121,6 +121,85 @@ public class ReportSenderTest {
                 ReportSender.finish(small, small.claim(), false, new ReportPost.Answer(413, 0, ""), 1000, 0));
     }
 
+    @Test
+    public void sendNowSkipsAnOpenWindowButForcesRetriesAndSendsCrashes() throws Exception {
+        TempQueue reports = new TempQueue();
+        UptimeQueue logs = new UptimeQueue(folder.newFolder(), Collections.singletonMap("kind", "uptime"), 100);
+        logs.append(100, "retry");
+        long now = 100 + UptimeQueue.WINDOW_MS;
+        ReportQueue.Entry old = logs.queue.entries().get(0);
+        old.retry(old.claim(), 1, now + 5000);
+        logs.append(now, "still open");
+        reports.entry();
+        assertEquals(now + UptimeQueue.WINDOW_MS, ReportSender.sendDue(reports.queue, logs, () -> now,
+                () -> true, (entry, file, uptime) -> new ReportPost.Answer(201, 0, ""), true));
+        assertEquals(0, reports.queue.count());
+        assertEquals(1, logs.queue.count());
+        assertEquals(now, logs.queue.entries().get(0).created);
+    }
+
+    @Test
+    public void lostClaimDoesNotBlockAnotherReadyReport() {
+        TempQueue reports = new TempQueue();
+        reports.entry();
+        reports.entry();
+        boolean[] first = {true};
+        long next = ReportSender.sendDue(reports.queue, null, System::currentTimeMillis, () -> {
+            if (first[0]) {
+                first[0] = false;
+                assertTrue(reports.queue.entries().get(0).file.delete());
+            }
+            return true;
+        }, (entry, file, uptime) -> new ReportPost.Answer(201, 0, ""));
+        assertTrue(next > 0);
+        assertEquals(0, reports.queue.count());
+    }
+
+    @Test
+    public void eachQueuePausesOnItsFirstFailure() throws Exception {
+        TempQueue reports = new TempQueue();
+        reports.entry();
+        reports.entry();
+        UptimeQueue logs = new UptimeQueue(folder.newFolder(), Collections.singletonMap("kind", "uptime"), 100);
+        logs.append(100, "first");
+        logs.append(100 + UptimeQueue.WINDOW_MS, "second");
+        long now = 100 + 2 * UptimeQueue.WINDOW_MS;
+        int[] calls = new int[2];
+        assertEquals(now + 1000, ReportSender.sendDue(reports.queue, logs, () -> now, () -> true,
+                (entry, file, uptime) -> {
+                    calls[uptime ? 1 : 0]++;
+                    return new ReportPost.Answer(uptime ? 503 : 429, uptime ? 0 : 1000, "");
+                }));
+        assertEquals(1, calls[0]);
+        assertEquals(1, calls[1]);
+    }
+
+    @Test
+    public void offlineDuringLastCompressionStillWatchesForNetwork() {
+        TempQueue reports = new TempQueue();
+        reports.entry();
+        boolean[] online = {true};
+        assertEquals(ReportSender.OFFLINE, ReportSender.sendDue(reports.queue, null, System::currentTimeMillis,
+                () -> online[0], (entry, file, uptime) -> {
+                    online[0] = false;
+                    return null;
+                }));
+        assertEquals(0, reports.queue.entries().get(0).attempts);
+    }
+
+    @Test
+    public void disconnectAfterOptOutDoesNotRetry() throws Exception {
+        UptimeQueue logs = new UptimeQueue(folder.newFolder(), Collections.singletonMap("kind", "uptime"), 100);
+        logs.append(100, "cancel");
+        ReportPost.Cancellation cancellation = new ReportPost.Cancellation();
+        assertEquals(0, ReportSender.sendDue(null, logs, () -> 100 + UptimeQueue.WINDOW_MS, () -> true,
+                (entry, file, uptime) -> {
+                    cancellation.cancel();
+                    throw new java.io.IOException("disconnected");
+                }, false, uptime -> !cancellation.cancelled));
+        assertTrue(logs.queue.entries(true).isEmpty());
+    }
+
     /** A queue with reports in it, added one after another. */
     private static final class TempQueue {
         private final ReportQueue queue;

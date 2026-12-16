@@ -35,9 +35,14 @@ public final class HlsStartPreload {
     private static final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(1), task -> {
                 Thread thread = new Thread(task, "arsound-hls-start");
+                thread.setDaemon(true);
                 thread.setPriority(Thread.MIN_PRIORITY);
                 return thread;
             }, new ThreadPoolExecutor.DiscardOldestPolicy());
+    static {
+        worker.allowCoreThreadTimeOut(true);
+    }
+
     private static volatile Object generation = new Object();
     // Read and written only by the single worker. Never retain signed URLs.
     private static String lastPath;

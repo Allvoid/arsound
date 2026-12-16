@@ -241,7 +241,8 @@ public final class RegionHint {
      */
     public static List<Object> appendBadge(List<Object> pieces) {
         try {
-            if (pieces.isEmpty() || !takeLineHasLabel()) return pieces;
+            boolean hasLabel = takeLineHasLabel();
+            if (pieces.isEmpty() || !hasLabel) return pieces;
             List<Object> withBadge = new ArrayList<>(pieces);
             withBadge.add(ComposeBadge.INSTANCE);
             return withBadge;
@@ -258,7 +259,8 @@ public final class RegionHint {
      */
     public static List<View> appendBadgeView(List<View> views) {
         try {
-            if (views.isEmpty() || !takeLineHasLabel()) return views;
+            boolean hasLabel = takeLineHasLabel();
+            if (views.isEmpty() || !hasLabel) return views;
             View badge = new RegionHintBadge(views.get(0).getContext());
             badge.setId(View.generateViewId());
             badge.setLayoutParams(new ViewGroup.LayoutParams(

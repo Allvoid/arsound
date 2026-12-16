@@ -190,6 +190,19 @@ public class UptimeQueueTest {
         assertEquals(0, logs.queue.count());
     }
 
+    @Test public void sizeLimitUsesTheArchivedSizesInTheSamePass() throws Exception {
+        UptimeQueue logs = open(100);
+        String line = "x".repeat(8 * 1024 * 1024 - 1024);
+        for (int i = 0; i < 17; i++) logs.append(100 + i, line);
+        assertTrue(logs.queue.entries().stream().mapToLong(e -> e.file.length()).sum() > UptimeQueue.MAX_TOTAL_BYTES);
+        logs.maintain(100 + UptimeQueue.WINDOW_MS);
+        assertEquals(17, logs.queue.count());
+        for (ReportQueue.Entry entry : logs.queue.entries()) {
+            assertEquals("gzip", ReportQueue.readMetadata(entry.file).get("encoding"));
+            assertTrue(entry.file.length() < 10000);
+        }
+    }
+
     @Test public void largeWindowSplitsIntoCompletePartsWithTheSameDeadline() throws Exception {
         UptimeQueue logs = open(20);
         String line = new String(new char[5 * 1024 * 1024]).replace('\0', 'x');

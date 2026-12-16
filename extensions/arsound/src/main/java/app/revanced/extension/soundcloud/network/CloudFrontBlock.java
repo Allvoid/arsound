@@ -98,7 +98,10 @@ public final class CloudFrontBlock {
             pending = false;
             return;
         }
-        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            pending = true;
+            return;
+        }
         if (!SHOWING.compareAndSet(false, true)) return;
         pending = false;
         activity.runOnUiThread(() -> showDialog(activity));
@@ -106,11 +109,12 @@ public final class CloudFrontBlock {
 
     private static void showDialog(Activity activity) {
         if (activity.isFinishing() || activity.isDestroyed()) {
+            pending = true;
             SHOWING.set(false);
             return;
         }
         try {
-            new ArsoundDialog(activity)
+            boolean shown = new ArsoundDialog(activity)
                     .setTitle(text("SoundCloud заблокировал ваш IP (403)", "SoundCloud blocked your IP (403)"))
                     .setMessage(text(
                             "Сервер SoundCloud (CloudFront) отклоняет запросы с текущего IP-адреса. "
@@ -127,10 +131,16 @@ public final class CloudFrontBlock {
                                     + "• if split tunneling is on, route both Arsound and your browser (Chrome) through the VPN."))
                     .setPositiveButton(text("Понятно", "Got it"), null)
                     .setOnDismissListener(d -> SHOWING.set(false))
-                    .show();
+                    .show().isShowing();
+            if (!shown) {
+                pending = true;
+                SHOWING.set(false);
+                return;
+            }
             // Only a dialog that really appeared starts the cooldown: a closing screen shows nothing.
             lastShownAtMs = SystemClock.elapsedRealtime();
         } catch (Exception ex) {
+            pending = true;
             SHOWING.set(false);
             Logger.printException(() -> "Could not show CloudFront 403 dialog", ex);
         }

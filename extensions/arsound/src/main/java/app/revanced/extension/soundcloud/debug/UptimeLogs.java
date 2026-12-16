@@ -12,6 +12,9 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -29,11 +32,20 @@ public final class UptimeLogs implements PlaybackLog.Upload {
                 thread.setDaemon(true);
                 return thread;
             }, new ThreadPoolExecutor.DiscardPolicy());
+    // A burst of log lines must never drop an opt-out or delay disconnecting the current request.
+    private static final Executor CLEANER = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "Arsound uptime cleanup");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static CompletableFuture<Void> cleanup = CompletableFuture.completedFuture(null);
     private static volatile UptimeLogs active;
     /** Grows when the accounts change: the mask of the account is made again then, not a minute later. */
     private static final AtomicLong ACCOUNTS_CHANGED = new AtomicLong();
     private static OnAccountsUpdateListener accountsListener;
 
+    // configure() serializes transitions. A quick re-enable must not reopen files awaiting deletion.
+    private final CompletableFuture<Void> ready = cleanup;
     private final Context app;
     private volatile UptimeQueue parts;
     private final SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
@@ -56,6 +68,7 @@ public final class UptimeLogs implements PlaybackLog.Upload {
     // Only the two background workers call this. Retry initialization after a storage failure.
     synchronized UptimeQueue queue() {
         if (parts == null) {
+            ready.join();
             parts = new UptimeQueue(directory(app), ReportBody.metadata(app, "uptime"), System.currentTimeMillis());
         }
         return parts;
@@ -82,27 +95,27 @@ public final class UptimeLogs implements PlaybackLog.Upload {
             } else {
                 UptimeLogs previous = stop();
                 unwatchAccounts(app);
-                File directory = directory(app);
-                // Off the UI thread, after the lines already queued: cancelling disconnects an upload in flight,
-                // and the deletion is serialized with the writer (clear sets the queue closed).
-                WRITER.execute(() -> {
-                    if (previous != null) {
-                        previous.cancellation.cancel();
-                        UptimeQueue logs = previous.parts;
-                        if (logs != null) {
-                            logs.clear();
-                            return;
-                        }
+                cleanup = CompletableFuture.runAsync(() -> {
+                    try {
+                        if (previous != null) previous.cancellation.cancel();
+                    } catch (RuntimeException ignored) {
+                        // A broken connection must not prevent deletion.
                     }
-                    new ReportQueue(directory).deleteAll();
-                });
+                    UptimeQueue logs = previous == null ? null : previous.parts;
+                    if (logs != null) logs.clear();
+                    else new ReportQueue(directory(app)).deleteAll();
+                }, CLEANER);
             }
             ErrorReports.sendNow(app);
         } catch (RuntimeException | LinkageError ignored) {
             // If preferences cannot be read, stop collecting until we can read them again.
             UptimeLogs previous = stop();
-            if (previous != null) WRITER.execute(previous.cancellation::cancel);
+            if (previous != null) CLEANER.execute(previous.cancellation::cancel);
         }
+    }
+
+    public static void refreshAccountMask() {
+        ACCOUNTS_CHANGED.incrementAndGet();
     }
 
     /** The mask hides the account's name: a sign-in, switch or sign-out makes it again at once. */
@@ -111,7 +124,7 @@ public final class UptimeLogs implements PlaybackLog.Upload {
         try {
             AccountManager manager = AccountManager.get(app);
             if (manager == null) return;
-            OnAccountsUpdateListener listener = accounts -> ACCOUNTS_CHANGED.incrementAndGet();
+            OnAccountsUpdateListener listener = accounts -> refreshAccountMask();
             manager.addOnAccountsUpdatedListener(listener, new Handler(Looper.getMainLooper()), false);
             accountsListener = listener;
         } catch (RuntimeException | LinkageError ignored) {
@@ -132,13 +145,14 @@ public final class UptimeLogs implements PlaybackLog.Upload {
     private static UptimeLogs stop() {
         PlaybackLog.upload = null;
         UptimeLogs previous = active;
+        if (previous != null) previous.cancellation.cancelled = true;
         active = null;
         return previous;
     }
 
     @Override
     public void append(long timestamp, String tag, String message) {
-        WRITER.execute(() -> write(timestamp, tag, message));
+        if (!cancellation.cancelled) WRITER.execute(() -> write(timestamp, tag, message));
     }
 
     private synchronized void write(long timestamp, String tag, String message) {
