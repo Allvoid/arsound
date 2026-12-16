@@ -44,7 +44,7 @@ import app.revanced.extension.soundcloud.shared.Screens;
 @SuppressWarnings("unused")
 public final class UpdateChecker {
     /** Must match {@code version} in gradle.properties. */
-    public static final String VERSION = "1.3.6";
+    public static final String VERSION = "1.4.0";
 
     public static final String REPOSITORY_URL = "https://github.com/Allvoid/arsound";
     /** The ready APK of every version is posted here. */
@@ -124,7 +124,9 @@ public final class UpdateChecker {
             public void onActivityResumed(Activity activity) {
                 resumedActivity = new WeakReference<>(activity);
                 hooks.resumed(activity);
+                app.revanced.extension.soundcloud.network.CloudFrontBlock.onActivityResumed(activity);
                 app.revanced.extension.soundcloud.debug.RecoveryStartup.screenReady(activity);
+                app.revanced.extension.soundcloud.debug.ErrorReports.onResume(activity);
             }
 
             @Override
