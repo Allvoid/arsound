@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.widget.Toast;
 
@@ -17,9 +20,8 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ScheduledFuture;
 
-import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.settings.Settings;
 import app.revanced.extension.soundcloud.shared.AtomicFiles;
@@ -28,9 +30,9 @@ import app.revanced.extension.soundcloud.shared.Lang;
 /**
  * Error reports to the developer's server (arapplications.ru): the consent, the queue and the sending.
  * <p>
- * Nothing leaves the phone without the user's consent, and nothing is even queued: the switch
+ * Crash reports are queued and sent only with consent. the switch
  * (Settings, Arsound, Data, "Send error reports", key {@code error_reports_enabled}) is off by default, and the
- * recovery screen asks once after the first crash. A report is the file "Save the logs" writes - the same
+ * recovery screen asks once after the first crash. Activity logs have their own switch. A report is the file "Save the logs" writes - the same
  * {@link LogComposer} parts - with the secrets and the account hidden ({@link SecretRedactor}, {@link AccountMask}).
  * <p>
  * A crash is noticed at the next start ({@link RecoveryStartup} notes it, this class queues it once the app is up),
@@ -63,9 +65,10 @@ public final class ErrorReports {
                 thread.setDaemon(true);
                 return thread;
             });
-    private static final AtomicBoolean RETRY_PLANNED = new AtomicBoolean();
-    /** A retry is never scheduled more than an hour ahead; the file keeps the real time for the next start. */
-    private static final long RETRY_SCHEDULE_MAX_MS = 60L * 60_000;
+    // Only the sender changes the timer and the connectivity subscription.
+    private static ScheduledFuture<?> plannedRetry;
+    private static ConnectivityManager.NetworkCallback networkCallback;
+    private static volatile long nextAt;
 
     private ErrorReports() {
     }
@@ -192,22 +195,32 @@ public final class ErrorReports {
 
     /** Called at the start of the main process, after SoundCloud's application is made: queues and sends. */
     public static void onApplicationCreate(Context context) {
-        if (!isMainProcess(context)) return;
-        if (!isConsentEnabled(context)) return;
-        Context app = context.getApplicationContext();
-        Utils.runOnBackgroundThread(() -> {
-            enqueueCrash(app);
-            sendNow(app);
-        });
+        try {
+            if (!isMainProcess(context)) return;
+            UptimeLogs.configure(context);
+            if (isConsentEnabled(context)) queueAndSend(context.getApplicationContext());
+        } catch (RuntimeException | LinkageError ignored) {
+            // Diagnostics must not interrupt application startup.
+        }
     }
 
     /** Called when the user turns the switch on in the settings: the crash that happened before is sent too. */
     public static void onConsentGiven(Context context) {
-        rememberCrash(context);
-        Context app = context.getApplicationContext();
+        try {
+            rememberCrash(context);
+            queueAndSend(context.getApplicationContext());
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private static void queueAndSend(Context app) {
         Utils.runOnBackgroundThread(() -> {
-            enqueueCrash(app);
-            sendNow(app);
+            try {
+                enqueueCrash(app);
+                sendNow(app);
+            } catch (RuntimeException ignored) {
+                // Pending files will be picked up on the next launch.
+            }
         });
     }
 
@@ -248,10 +261,8 @@ public final class ErrorReports {
             }
             writeStamp(last, String.valueOf(time));
             delete(seen);
-            Logger.printInfo(() -> "Error report: a crash is queued");
             return true;
         } catch (Exception ex) {
-            Logger.printException(() -> "Error report: could not queue the crash", ex);
             return false;
         }
     }
@@ -260,29 +271,76 @@ public final class ErrorReports {
 
     // region Sending
 
-    /** Sends what is due now, in the background; a pause for a failed one is planned here too. */
+    /** A wakeup only. Persistent deadlines still apply to every queue. */
     public static void sendNow(Context context) {
-        if (!isConsentEnabled(context)) return;
-        Context app = context.getApplicationContext();
-        SENDER.execute(() -> {
-            long next;
-            try {
-                next = ReportSender.sendDue(app);
-            } catch (Throwable ex) {
-                Logger.printException(() -> "Error report: sending failed", ex);
-                next = 0;
-            }
-            if (next > 0) planRetry(app, next);
-        });
+        sendNow(context, false);
     }
 
-    private static void planRetry(Context context, long nextAt) {
-        if (!RETRY_PLANNED.compareAndSet(false, true)) return;
-        long wait = Math.max(60_000, Math.min(nextAt - System.currentTimeMillis(), RETRY_SCHEDULE_MAX_MS));
-        SENDER.schedule(() -> {
-            RETRY_PLANNED.set(false);
-            sendNow(context);
-        }, wait, TimeUnit.MILLISECONDS);
+    /** With [force] (the "Send now" of the settings) the pauses of the queues are skipped for this pass. */
+    public static void sendNow(Context context, boolean force) {
+        try {
+            Context app = context.getApplicationContext();
+            if (app != null) SENDER.execute(() -> runSender(app, force));
+        } catch (RuntimeException | LinkageError ignored) {
+            // The queue is persistent even when no worker can be started.
+        }
+    }
+
+    /** Timers do not wake a sleeping phone. Catch up on a missed deadline at resume. */
+    public static void onResume(Context context) {
+        long due = nextAt;
+        if (due == ReportSender.OFFLINE || (due > 0 && due <= System.currentTimeMillis())) sendNow(context);
+    }
+
+    private static void runSender(Context app, boolean force) {
+        try {
+            nextAt = 0;
+            if (plannedRetry != null) plannedRetry.cancel(false);
+            plannedRetry = null;
+            ReportSender.Schedule schedule = ReportSender.sendDue(app, force);
+            nextAt = schedule.network;
+            long deadline = schedule.network;
+            if (schedule.maintenance > 0 && (deadline <= 0 || schedule.maintenance < deadline)) {
+                deadline = schedule.maintenance;
+                if (nextAt != ReportSender.OFFLINE) nextAt = deadline;
+            }
+            if (deadline > 0) {
+                plannedRetry = SENDER.schedule(() -> runSender(app, false),
+                        Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            }
+            if (schedule.network == ReportSender.OFFLINE) watchNetwork(app);
+            else stopWatching(app);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Recover on a later resume or launch, without interrupting playback.
+            nextAt = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1);
+        }
+    }
+
+    private static void watchNetwork(Context app) {
+        if (networkCallback != null) return;
+        ConnectivityManager manager = app.getSystemService(ConnectivityManager.class);
+        if (manager == null) return;
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                try {
+                    if (nextAt == ReportSender.OFFLINE && ReportSender.validated(capabilities)
+                            && !ReportSender.offlineMode()) sendNow(app);
+                } catch (RuntimeException | LinkageError ignored) {
+                }
+            }
+        };
+        manager.registerDefaultNetworkCallback(callback);
+        networkCallback = callback;
+    }
+
+    private static void stopWatching(Context app) {
+        if (networkCallback == null) return;
+        try {
+            app.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+        } catch (RuntimeException | LinkageError ignored) {
+        }
+        networkCallback = null;
     }
 
     /** The number of reports waiting to be sent. */
@@ -290,20 +348,36 @@ public final class ErrorReports {
         return new ReportQueue(queueDirectory(context)).count();
     }
 
-    /** Deletes everything waiting. Done when the consent is turned off. */
+    /** Deletes everything waiting. Done when the consent is turned off; off the UI thread, on the sender's own. */
     public static void clearQueue(Context context) {
-        new ReportQueue(queueDirectory(context)).deleteAll();
+        Context app = context.getApplicationContext();
+        Context target = app == null ? context : app;
+        SENDER.execute(() -> {
+            try {
+                new ReportQueue(queueDirectory(target)).deleteAll();
+            } catch (RuntimeException ignored) {
+                // The next start deletes what is left.
+            }
+            runSender(target, false);
+        });
     }
 
     static File queueDirectory(Context context) {
-        return new File(context.getFilesDir(), QUEUE_DIRECTORY);
+        File directory = new File(context.getNoBackupFilesDir(), QUEUE_DIRECTORY);
+        // A queue of an older version lived under files/, which a backup could carry: move it once, so waiting
+        // reports are not lost and are not sent twice.
+        File old = new File(context.getFilesDir(), QUEUE_DIRECTORY);
+        if (old.isDirectory() && !directory.exists()) {
+            if (!old.renameTo(directory) && !directory.exists()) return old;
+        }
+        return directory;
     }
 
     /**
      * The id of this installation, sent so the server can tell reports of one phone from another (and count them):
      * made once and kept. Never in the settings backup.
      */
-    static String installId(Context context) {
+    static synchronized String installId(Context context) {
         SharedPreferences preferences = preferences(context);
         String saved = preferences.getString(INSTALL_ID, null);
         if (saved != null && saved.matches("[A-Za-z0-9._-]{1,64}")) return saved;
@@ -343,7 +417,7 @@ public final class ErrorReports {
                         && (count = in.read(buffer, 0, Math.min(buffer.length, maxChars - shown.size()))) > 0) {
                     shown.write(buffer, 0, count);
                 }
-                String text = new String(shown.toByteArray(), StandardCharsets.UTF_8);
+                String text = completeUtf8(shown.toByteArray());
                 long body = file.length() - header;
                 if (shown.size() < body) {
                     text += "\n…\n[" + Lang.text("показано ", "shown ") + shown.size() / 1024
@@ -352,8 +426,22 @@ public final class ErrorReports {
                 }
                 return text;
             } catch (Exception ex) {
-                return "[" + Lang.text("не удалось прочитать отчёт", "the report could not be read") + ": " + ex + "]";
+                return "";
             }
+        }
+
+        /** The text of the bytes, without a character cut in the middle at the end (the preview stops at a byte count). */
+        private static String completeUtf8(byte[] bytes) {
+            int end = bytes.length;
+            int lead = end - 1;
+            while (lead >= 0 && (bytes[lead] & 0xC0) == 0x80) lead--;
+            if (lead >= 0) {
+                int need = (bytes[lead] & 0xF8) == 0xF0 ? 4
+                        : (bytes[lead] & 0xF0) == 0xE0 ? 3
+                        : (bytes[lead] & 0xE0) == 0xC0 ? 2 : 1;
+                if (end - lead < need) end = lead;
+            }
+            return new String(bytes, 0, end, StandardCharsets.UTF_8);
         }
 
         /** Reads past the header of the report; the number of bytes it took. */
@@ -401,7 +489,6 @@ public final class ErrorReports {
                 Draft result = new Draft(app, draft);
                 Utils.runOnMainThread(() -> callback.ready(result));
             } catch (Exception ex) {
-                Logger.printException(() -> "Error report: could not put the report together", ex);
                 Utils.runOnMainThread(() -> callback.failed(ex));
             }
         });
@@ -435,8 +522,7 @@ public final class ErrorReports {
     private static void writeStamp(File file, String text) {
         try {
             AtomicFiles.write(new File(file.getPath() + ".tmp"), file, text.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException ex) {
-            Logger.printInfo(() -> "Error report: could not write " + file.getName() + ": " + ex);
+        } catch (IOException ignored) {
         }
     }
 
@@ -452,11 +538,15 @@ public final class ErrorReports {
             hash ^= part;
             hash *= 0x100000001b3L;
         }
-        return Long.toHexString(hash);
+        // Always 16 characters: the tag is cut to 10, and a value with leading zeros was shorter.
+        String hex = Long.toHexString(hash);
+        StringBuilder padded = new StringBuilder(16);
+        for (int i = hex.length(); i < 16; i++) padded.append('0');
+        return padded.append(hex).toString();
     }
 
     /** Whether this is the main process of the app, not a widget or the diagnostic one. */
-    private static boolean isMainProcess(Context context) {
+    static boolean isMainProcess(Context context) {
         String expected = context.getApplicationInfo().processName;
         String current;
         if (Build.VERSION.SDK_INT >= 28) {

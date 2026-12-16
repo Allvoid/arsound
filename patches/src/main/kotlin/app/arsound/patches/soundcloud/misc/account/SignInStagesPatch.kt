@@ -2,7 +2,7 @@ package app.arsound.patches.soundcloud.misc.account
 
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
 import app.arsound.patches.soundcloud.misc.extension.sharedExtensionPatch
-import app.arsound.patches.soundcloud.misc.manifest.appendElement
+import app.arsound.patches.soundcloud.misc.manifest.getOrCreateElement
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstructions
@@ -63,7 +63,7 @@ private val BytecodePatchContext.customTabOpenMethod by gettingFirstMethodDeclar
 private val officialSoundCloudVisibilityPatch = resourcePatch {
     apply {
         document("AndroidManifest.xml").use { document ->
-            document.appendElement("manifest", "queries").appendChild(
+            document.getOrCreateElement("manifest", "queries").appendChild(
                 document.createElement("package").apply {
                     setAttribute("android:name", "com.soundcloud.android")
                 },

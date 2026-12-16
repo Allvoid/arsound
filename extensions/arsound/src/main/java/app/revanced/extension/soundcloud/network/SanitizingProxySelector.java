@@ -61,7 +61,7 @@ public final class SanitizingProxySelector extends ProxySelector {
         } catch (NumberFormatException ex) {
             number = 0;
         }
-        return InetSocketAddress.createUnresolved(host, Math.max(0, number));
+        return InetSocketAddress.createUnresolved(host, number > 0 && number <= 65535 ? number : 0);
     }
 
     /** Replaces the JVM-wide selector, which {@code HttpURLConnection} uses, unless it is already sanitized. */
@@ -80,7 +80,12 @@ public final class SanitizingProxySelector extends ProxySelector {
         } catch (RuntimeException ex) {
             chosen = null;
         }
-        InetSocketAddress system = systemProxy == null ? null : systemProxy.get();
+        InetSocketAddress system;
+        try {
+            system = systemProxy == null ? null : systemProxy.get();
+        } catch (RuntimeException ex) {
+            system = null;
+        }
         return sanitize(chosen, system, defaultPort(uri), this::warnOnce);
     }
 

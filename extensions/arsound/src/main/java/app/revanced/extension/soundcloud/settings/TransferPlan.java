@@ -111,6 +111,7 @@ final class TransferPlan {
      * must not switch the log, a simulated network fault or a delay on in a new place by itself.</li>
      * <li>{@code error_report_install_id}: the id of this installation, which the server counts reports by; a copy
      * would make two phones one.</li>
+     * <li>{@code error_reports_enabled}: consent belongs to this installation.</li>
      * <li>{@code error_report_asked}: "this phone was already asked about error reports"; a copy would keep the
      * question from being asked on a new phone.</li>
      * <li>{@code lyrics_ai_heavy_notice_seen}: "this phone was warned that the recognition is heavy".</li>
@@ -126,7 +127,7 @@ final class TransferPlan {
             "stream_cache_available", "stream_cache_used", "stream_cache_clear",
             "file_logging", "developer_mode", "developer_network_delay_seconds", "developer_fault_mode",
             "developer_request_delay_ms", "playback_log",
-            "error_report_install_id", "error_report_asked",
+            "error_report_install_id", "error_report_asked", "error_reports_enabled", "uptime_logs_enabled",
             "lyrics_ai_heavy_notice_seen")));
 
     /**

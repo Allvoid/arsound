@@ -4,6 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import androidx.media3.exoplayer.ExoPlayer;
+import com.soundcloud.android.exoplayer.BaseExoPlayer;
+
 import java.lang.reflect.Field;
 
 import org.junit.Test;
@@ -261,5 +264,31 @@ public class CrossfadeOverlapTest {
         assertEquals(0, CrossfadeOverlap.rewait(1_000, 850, slack));
         assertEquals(200, CrossfadeOverlap.rewait(1_000, 800, slack));
         assertEquals(100, CrossfadeOverlap.rewait(1_000, 900));
+    }
+
+    @Test
+    public void pollingBothPlayerTypesReadsTheirLivePositionsWithoutCallingTheFactory() {
+        BaseExoPlayer progressive = new BaseExoPlayer() {
+            public ExoPlayer k() {
+                creations++;
+                return () -> position;
+            }
+        };
+        BaseExoPlayer hls = new BaseExoPlayer() {
+            public ExoPlayer k() {
+                creations++;
+                return () -> position;
+            }
+        };
+        progressive.m();
+        hls.m();
+        for (int i = 0; i < 80; i++) {
+            progressive.position = i * 25L;
+            hls.position = 1000 + i * 25L;
+            assertEquals(progressive.position, CrossfadeOverlap.exoPosition(progressive));
+            assertEquals(hls.position, CrossfadeOverlap.exoPosition(hls));
+        }
+        assertEquals(1, progressive.creations);
+        assertEquals(1, hls.creations);
     }
 }

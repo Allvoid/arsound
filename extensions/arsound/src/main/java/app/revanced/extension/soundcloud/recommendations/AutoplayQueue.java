@@ -40,7 +40,7 @@ public final class AutoplayQueue {
     /** Whether SoundCloud replaces the recommendations that wait instead of appending to them. */
     private static volatile boolean replacesRecommendations;
     /** The (queue, seed) whose alternatives all ran dry, and the queue size then: not asked again until it changes. */
-    private static WeakReference<Object> exhaustedQueue = new WeakReference<>(null);
+    private static volatile WeakReference<Object> exhaustedQueue = new WeakReference<>(null);
     private static volatile String exhaustedSeed;
     private static volatile int exhaustedSize = -1;
 

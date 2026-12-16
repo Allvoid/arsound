@@ -4,6 +4,8 @@ import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 import android.widget.LinearLayout;
 
+import app.revanced.extension.soundcloud.debug.UptimeLogs;
+
 /** Battery saving and telemetry. */
 final class PrivacyScreen extends SectionScreen {
     static final String ID = "privacy";
@@ -30,7 +32,8 @@ final class PrivacyScreen extends SectionScreen {
     @Override
     String summary() {
         return text("Экономия батареи: ", "Battery saving: ") + onOff(BoolSettings.POWER_SAVING.get())
-                + text(" · телеметрия: ", " · telemetry: ") + onOff(BoolSettings.TELEMETRY_ENABLED.get());
+                + text(" · телеметрия: ", " · telemetry: ") + onOff(BoolSettings.TELEMETRY_ENABLED.get())
+                + text(" · логи активности: ", " · activity logs: ") + onOff(BoolSettings.UPTIME_LOGS.get());
     }
 
     @Override
@@ -64,5 +67,15 @@ final class PrivacyScreen extends SectionScreen {
                         "Sends usage statistics to SoundCloud (play counts for history and Fan Leaderboard are always kept)."),
                 BoolSettings.TELEMETRY_ENABLED
         ).icon("privacy"));
+        list.addView(ui.createToggleRow(
+                text("Отправлять журналы работы", "Send activity logs"),
+                text("По умолчанию журнал работы и воспроизведения отправляется раз в 48 часов при наличии интернета "
+                                + "на arapplications.ru. В нём могут быть треки и сведения о сети. Секреты скрываются. "
+                                + "Архивы хранятся до 7 дней на устройстве и до 7 дней на сервере. Выключение очищает очередь.",
+                        "By default, playback and Arsound logs are sent to arapplications.ru every 48 hours while online. "
+                                + "They may include tracks and network details. Secrets are masked. Archives are kept "
+                                + "for up to 7 days on the device and up to 7 days on the server. Turning this off clears pending logs."),
+                BoolSettings.UPTIME_LOGS,
+                (button, checked) -> UptimeLogs.configure(activity)).icon("log"));
     }
 }

@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.debug.ErrorReports;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 
@@ -51,7 +52,8 @@ final class ReportDialog {
                 .show();
     }
 
-    private static void showWithConsent(SettingsUi ui) {        EditText comment = new EditText(ui.activity);
+    private static void showWithConsent(SettingsUi ui) {
+        EditText comment = new EditText(ui.activity);
         comment.setHint(text("Комментарий (необязательно)", "Comment (optional)"));
         comment.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
 
@@ -82,21 +84,33 @@ final class ReportDialog {
                     discard(draft);
                 })
                 .setPositiveButtonKeepingOpen(text("Отправить", "Send"), (dialog, which) -> {
-                    if (draft[0] == null) {
+                    ErrorReports.Draft ready = draft[0];
+                    if (ready == null) {
                         Toast.makeText(ui.activity, text("Отчёт ещё собирается", "The report is still being put together"),
                                 Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    try {
-                        draft[0].publish(comment.getText().toString());
-                        draft[0] = null;
-                        Toast.makeText(ui.activity, text("Отчёт поставлен в очередь", "The report is queued"),
-                                Toast.LENGTH_SHORT).show();
-                        dialog.dismiss();
-                    } catch (Exception ex) {
-                        Toast.makeText(ui.activity, text("Не удалось поставить отчёт в очередь: ", "Could not queue the report: ") + ex,
-                                Toast.LENGTH_LONG).show();
-                    }
+                    draft[0] = null;
+                    String commentText = comment.getText().toString();
+                    // The queue is a folder: publishing renames and writes files, so it runs off the UI thread.
+                    Utils.runOnBackgroundThread(() -> {
+                        try {
+                            ready.publish(commentText);
+                            Utils.runOnMainThread(() -> {
+                                Toast.makeText(ui.activity, text("Отчёт поставлен в очередь", "The report is queued"),
+                                        Toast.LENGTH_SHORT).show();
+                                dialog.dismiss();
+                            });
+                        } catch (Exception error) {
+                            Utils.runOnMainThread(() -> {
+                                // Leave the draft available for another attempt.
+                                if (!closed[0]) draft[0] = ready;
+                                Toast.makeText(ui.activity,
+                                        text("Не удалось поставить отчёт в очередь: ", "Could not queue the report: ")
+                                                + error.getMessage(), Toast.LENGTH_LONG).show();
+                            });
+                        }
+                    });
                 })
                 .show();
         TextView send = ArsoundDialog.getButton(shown[0], DialogInterface.BUTTON_POSITIVE);
@@ -110,13 +124,28 @@ final class ReportDialog {
                     return;
                 }
                 draft[0] = ready;
-                preview.setText(ready.preview(PREVIEW_CHARS));
-                if (send != null) send.setEnabled(true);
+                // The preview reads the draft file: off the UI thread, then the views are filled.
+                Utils.runOnBackgroundThread(() -> {
+                    String body = ready.preview(PREVIEW_CHARS);
+                    Utils.runOnMainThread(() -> {
+                        if (closed[0]) return;
+                        if (body.isEmpty()) {
+                            shown[0].dismiss();
+                            return;
+                        }
+                        preview.setText(body);
+                        if (send != null) send.setEnabled(true);
+                    });
+                });
             }
 
             @Override
             public void failed(Exception error) {
-                preview.setText(text("Не удалось собрать отчёт: ", "Could not put the report together: ") + error);
+                if (closed[0]) return;
+                shown[0].dismiss();
+                Toast.makeText(ui.activity,
+                        text("Не удалось собрать отчёт: ", "Could not put the report together: ") + error.getMessage(),
+                        Toast.LENGTH_LONG).show();
             }
         });
     }

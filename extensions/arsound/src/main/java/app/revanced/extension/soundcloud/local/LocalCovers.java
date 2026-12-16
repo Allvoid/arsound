@@ -3,6 +3,7 @@ package app.revanced.extension.soundcloud.local;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.util.LruCache;
@@ -55,6 +56,9 @@ public final class LocalCovers {
             return bytes.length;
         }
     };
+    /** Raw SHA-1 of an embedded picture to the hash of its stored square copy, so tracks of an album do not re-encode it. */
+    private static final Map<String, String> embeddedHashes = new ConcurrentHashMap<>();
+    private static final int MAX_EMBEDDED_HASHES = 2048;
 
     private LocalCovers() {
     }
@@ -78,6 +82,9 @@ public final class LocalCovers {
 
     /**
      * Called where SoundCloud reads the picture embedded in a local file.
+     * <p>
+     * An embedded picture is also kept in the cover store so track lists (which load artwork by URL
+     * only) and playlist covers can show it.
      *
      * @return The cover picked by the user, else the embedded picture, else the stored cover.
      */
@@ -86,13 +93,78 @@ public final class LocalCovers {
         squareStoredCoversOnce();
         try {
             SharedPreferences preferences = preferences();
-            if (preferences == null || (embedded != null && !isUserCover(preferences, audio))) return embedded;
+            if (preferences == null) return embedded;
+            if (embedded != null && embedded.length > 0 && !isUserCover(preferences, audio)) {
+                keepEmbedded(preferences, audio, embedded);
+                return embedded;
+            }
             String hash = preferences.getString(audio.getName(), null);
             byte[] cover = hash == null ? null : read(hash);
             return cover != null ? cover : embedded;
         } catch (Exception | OutOfMemoryError ex) {
             Logger.printException(() -> "Could not read the cover of " + audio, ex);
             return embedded;
+        }
+    }
+
+    /**
+     * Stores a picture embedded in an audio file once per unique image and links the file to it,
+     * so {@link #addCoverUrl} and playlist covers can load it from disk.
+     *
+     * @return The stored cover hash, or null if it could not be stored.
+     */
+    private static String keepEmbedded(SharedPreferences preferences, File audio, byte[] embedded) {
+        try {
+            File directory = directory();
+            if (directory == null) return null;
+            String existing = preferences.getString(audio.getName(), null);
+            if (existing != null && CoverImages.coverFile(directory, existing).isFile()) return existing;
+            String rawHash = CoverImages.hash(embedded);
+            String known = embeddedHashes.get(rawHash);
+            if (known != null) {
+                synchronized (LocalCovers.class) {
+                    if (CoverImages.coverFile(directory, known).isFile()) {
+                        String key = isUserCover(preferences, audio) ? PREVIOUS_PREFIX + audio.getName() : audio.getName();
+                        preferences.edit().putString(key, known).apply();
+                        firstTrackRequests.removeIf(req -> req.endsWith('/' + audio.getName()));
+                        return known;
+                    }
+                }
+            }
+            byte[] bytes = CoverImages.square(embedded);
+            String hash = storeAndRecord(bytes, (prefs, stored) -> {
+                String key = isUserCover(prefs, audio) ? PREVIOUS_PREFIX + audio.getName() : audio.getName();
+                prefs.edit().putString(key, stored).apply();
+            });
+            if (hash != null) {
+                if (embeddedHashes.size() >= MAX_EMBEDDED_HASHES) embeddedHashes.clear();
+                embeddedHashes.put(rawHash, hash);
+                firstTrackRequests.removeIf(req -> req.endsWith('/' + audio.getName()));
+            }
+            return hash;
+        } catch (Exception | OutOfMemoryError ex) {
+            Logger.printException(() -> "Could not store the embedded cover of " + audio, ex);
+            return null;
+        }
+    }
+
+    /** Extracts and stores the picture embedded in an audio file, if it has one. Blocks: call it off the main thread. */
+    private static String extractEmbeddedCover(SharedPreferences preferences, File audio) {
+        if (audio == null || !audio.isFile()) return null;
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(audio.getPath());
+            byte[] embedded = retriever.getEmbeddedPicture();
+            if (embedded == null || embedded.length == 0) return null;
+            return keepEmbedded(preferences, audio, embedded);
+        } catch (Exception | OutOfMemoryError ex) {
+            Logger.printInfo(() -> "Could not read the embedded cover of " + audio.getName() + ": " + ex);
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -439,8 +511,12 @@ public final class LocalCovers {
         try {
             String address = null;
             if (entry.startsWith("file:")) {
-                String hash = preferences.getString(new File(entry.substring(5)).getName(), null);
+                File audio = new File(entry.substring(5));
                 File directory = directory();
+                String hash = preferences.getString(audio.getName(), null);
+                if (directory != null && (hash == null || !CoverImages.coverFile(directory, hash).isFile())) {
+                    hash = extractEmbeddedCover(preferences, audio);
+                }
                 if (hash != null && directory != null && CoverImages.coverFile(directory, hash).isFile()) {
                     address = CoverImages.fileAddress(directory, hash);
                 }
@@ -776,6 +852,7 @@ public final class LocalCovers {
             String hash = CoverImages.hashOf(cover);
             if (used.contains(hash)) continue;
             memory.remove(hash);
+            embeddedHashes.values().removeIf(hash::equals);
             //noinspection ResultOfMethodCallIgnored
             cover.delete();
         }

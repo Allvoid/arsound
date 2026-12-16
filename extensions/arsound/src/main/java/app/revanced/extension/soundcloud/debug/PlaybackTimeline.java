@@ -73,6 +73,13 @@ public final class PlaybackTimeline extends Timber.Tree {
     /** Injection point. Called at the start of the application. */
     public static void plant() {
         if (planted || !isEnabled()) return;
+        // The patch can run before the update checker's onApplicationCreate.
+        try {
+            android.content.Context context = app.revanced.extension.shared.Utils.peekContext();
+            if (context != null && ErrorReports.isMainProcess(context)) UptimeLogs.configure(context);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Keep local playback logging independent of the upload service.
+        }
         planted = true;
         PlaybackLog.enabled = true;
         try {

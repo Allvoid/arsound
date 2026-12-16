@@ -69,6 +69,13 @@ public final class PlaybackLog {
     /** Off only if the user turned the playback log off: then nothing is written. */
     public static volatile boolean enabled;
 
+    public interface Upload {
+        void append(long timestamp, String tag, String message);
+    }
+
+    /** Snapshot at enqueue time: a new consent must never pick up earlier lines. */
+    public static volatile Upload upload;
+
     /**
      * The kept files, oldest day first. Waits a moment for lines that are still being written,
      * so a saved copy includes what happened right before.
@@ -94,13 +101,23 @@ public final class PlaybackLog {
     /** Appends one line. Never throws and never blocks the calling thread. */
     public static void append(String tag, String message) {
         if (!enabled) return;
+        long now = System.currentTimeMillis();
+        // The limit first: when the disk is behind, the upload sink is not fed either (its own queue is bounded
+        // and overflow must not fall back to this writer).
         if (waiting.get() >= MAX_WAITING) {
             dropped.incrementAndGet();
             return;
         }
+        Upload sink = upload;
+        if (sink != null) {
+            try {
+                sink.append(now, tag, message);
+            } catch (RuntimeException | LinkageError ignored) {
+                // Upload failures must not interfere with playback or the local log.
+            }
+        }
         waiting.incrementAndGet();
         try {
-            long now = System.currentTimeMillis();
             writer.execute(() -> write(now, tag, message));
         } catch (Exception ignored) {
             waiting.decrementAndGet();

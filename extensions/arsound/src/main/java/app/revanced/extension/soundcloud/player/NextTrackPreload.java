@@ -17,7 +17,7 @@ import app.revanced.extension.soundcloud.settings.Settings;
 
 /**
  * Loads the next track of the queue whole while the current one plays, so it starts at once and does not stop on a
- * weak network. SoundCloud's own preload only fetches the first 1920 bytes of the next stream.
+ * weak network. For quick skips, {@link HlsStartPreload} separately primes the player's streaming cache.
  * <p>
  * Only streamed tracks are loaded: a downloaded or imported next track already plays from the phone, so in a mixed
  * playlist only the tracks from the cloud cost data. On Wi-Fi the next track is loaded once the current one has played
@@ -29,7 +29,7 @@ public final class NextTrackPreload {
     /** {@link Settings#PRELOAD_NEXT}: never, on Wi-Fi only, on any network. */
     public static final long OFF = 0, UNMETERED = 1, ALWAYS = 2;
     private static final String TRACK_URN = "soundcloud:tracks:";
-    /** On Wi-Fi: how long the current track plays before the next one is loaded; quick skips load nothing. */
+    /** On Wi-Fi: how long the current track plays before the next one is loaded; quick skips do not fetch whole tracks. */
     private static final long SETTLE_MS = 8_000;
     /** On mobile data: how long before the end of the current track the next one is loaded. */
     private static final long METERED_LEAD_MS = 90_000;
@@ -80,6 +80,7 @@ public final class NextTrackPreload {
 
     /** Another track starts: a load for a track that is no longer next stops, and the queue is looked at again. */
     static void onTrackChanged() {
+        HlsStartPreload.onTrackChanged();
         synchronized (lock) {
             trackGeneration++;
             wanted = null;
@@ -171,7 +172,7 @@ public final class NextTrackPreload {
         return id.matches("\\d+") ? id : null;
     }
 
-    private static boolean isMetered(Context context) {
+    static boolean isMetered(Context context) {
         ConnectivityManager connectivity = context.getSystemService(ConnectivityManager.class);
         return connectivity == null || connectivity.isActiveNetworkMetered();
     }

@@ -55,6 +55,7 @@ import app.arsound.patches.soundcloud.player.progressRingPatch
 import app.arsound.patches.soundcloud.player.smoothSheetPatch
 import app.arsound.patches.soundcloud.player.drmLicenseGuardPatch
 import app.arsound.patches.soundcloud.player.streamCachePatch
+import app.arsound.patches.soundcloud.player.trackSwipePatch
 import app.arsound.patches.soundcloud.player.trackTransitionsPatch
 import app.arsound.patches.soundcloud.player.vivoMusicCardPatch
 import app.arsound.patches.soundcloud.player.lyricsSearchPatch
@@ -200,6 +201,7 @@ val arsoundPlayerGroup = arsoundGroup(
         "скрытие всплывающих комментариев, обложка целиком в полноэкранном плеере, свайп строки очереди («играть следующим», «сохранить очередь»), поиск в лайках по тексту песни, «Играть следующим» по порядку нажатий, " +
         "зашифрованные треки больше не встают на паузу сами на телефоне, который потерял сохранённую лицензию.",
     streamCachePatch,
+    trackSwipePatch,
     drmLicenseGuardPatch,
     listeningStatsPatch,
     equalizerPatch,

@@ -8,6 +8,8 @@ import org.junit.Test;
 
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -18,6 +20,43 @@ public class SanitizingProxySelectorTest {
             InetSocketAddress.createUnresolved("127.0.0.1", 0);
     private static final InetSocketAddress WORKING_SYSTEM_PROXY =
             InetSocketAddress.createUnresolved("127.0.0.1", 7890);
+
+    @Test
+    public void oversizedSystemPortIsInvalidAndDoesNotBreakSelection() {
+        String host = System.getProperty("https.proxyHost");
+        String port = System.getProperty("https.proxyPort");
+        try {
+            System.setProperty("https.proxyHost", "127.0.0.1");
+            System.setProperty("https.proxyPort", "65536");
+            assertEquals(0, SanitizingProxySelector.systemProxyFromProperties().getPort());
+            System.setProperty("https.proxyPort", "65535");
+            assertEquals(65535, SanitizingProxySelector.systemProxyFromProperties().getPort());
+        } finally {
+            if (host == null) System.clearProperty("https.proxyHost");
+            else System.setProperty("https.proxyHost", host);
+            if (port == null) System.clearProperty("https.proxyPort");
+            else System.setProperty("https.proxyPort", port);
+        }
+    }
+
+    @Test
+    public void unreadableSystemPropertiesKeepTheWorkingDelegate() {
+        ProxySelector delegate = new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return Collections.singletonList(http("127.0.0.1", 7890));
+            }
+
+            @Override
+            public void connectFailed(URI uri, java.net.SocketAddress address, java.io.IOException failure) {
+            }
+        };
+        URI uri = URI.create("https://example.org");
+        SanitizingProxySelector selector = new SanitizingProxySelector(delegate, () -> {
+            throw new SecurityException();
+        }, null);
+        assertEquals(delegate.select(uri), selector.select(uri));
+    }
 
     private static Proxy http(String host, int port) {
         return new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port));

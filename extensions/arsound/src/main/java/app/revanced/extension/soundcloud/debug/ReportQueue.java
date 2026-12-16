@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -21,7 +22,8 @@ import java.util.Map;
 import app.revanced.extension.soundcloud.shared.AtomicFiles;
 
 /**
- * The reports waiting to be sent, one text file each in the app's own folder ({@code files/error-reports}):
+ * The reports waiting to be sent, one text file each in the app's own no-backup folder
+ * ({@code no_backup/error-reports}: a report is not worth restoring on another phone):
  * a small header of metadata, then the report itself. No Android, only files, so it is tested on the computer.
  * <p>
  * The state of a report (how many tries, when the next one) lives in its name, so a retry is a rename of a big file,
@@ -57,7 +59,6 @@ final class ReportQueue {
         final int attempts;
         final long nextAt;
         final String tag;
-        private Map<String, String> metadata;
 
         Entry(File file, long created, int attempts, long nextAt, String tag) {
             this.file = file;
@@ -79,13 +80,8 @@ final class ReportQueue {
         }
 
         File commentFile() {
-            return new File(baseFile().getPath() + COMMENT);
-        }
-
-        /** The metadata lines of the header; empty when the file is not one of ours. */
-        Map<String, String> metadata() {
-            if (metadata == null) metadata = readMetadata(baseFile());
-            return metadata;
+            // Keep the original sidecar name, including for reports retried by older versions.
+            return new File(file.getParentFile(), name(created, 0, 0, tag) + COMMENT);
         }
 
         String comment() {
@@ -126,33 +122,63 @@ final class ReportQueue {
         }
 
         /**
-         * Shortens a report the server refused as too large to half of its text, at a line break.
+         * Shortens a report the server refused as too large to half of its text, at a line break. Streamed:
+         * a report can be tens of megabytes and is not held in memory.
          *
          * @return False when it is already too short to cut, or the file could not be written.
          */
         boolean cutInHalf(File claimed) {
+            File temporary = new File(claimed.getParentFile(), claimed.getName() + ".tmp");
             try {
-                byte[] all = readBytes(claimed);
-                int start = bodyStart(all);
-                int body = all.length - start;
-                if (body < 256 * 1024) return false;
-                int keep = start + body / 2;
-                while (keep > start && all[keep - 1] != '\n') keep--;
-                if (keep <= start) return false;
-                File temporary = new File(claimed.getParentFile(), claimed.getName() + ".tmp");
-                try (FileOutputStream out = new FileOutputStream(temporary)) {
-                    out.write(all, 0, keep);
-                    out.write("\n[cut: the report was too large and is shortened]\n"
-                            .getBytes(StandardCharsets.UTF_8));
+                long header = 0;
+                try (InputStream in = new FileInputStream(claimed)) {
+                    StringBuilder line = new StringBuilder();
+                    int value;
+                    while ((value = in.read()) >= 0) {
+                        header++;
+                        if (value == '\n') {
+                            if ("----".contentEquals(line)) break;
+                            line.setLength(0);
+                        } else {
+                            line.append((char) value);
+                        }
+                    }
                 }
-                // The file is ours alone (claimed), so it may go before the move, which replaces nothing then.
-                if (!claimed.delete()) {
+                final long body = claimed.length() - header;
+                if (header <= 0 || body < 256 * 1024) return false;
+                final long keep = header + body / 2;
+                long lastNewline = header;
+                try (InputStream in = new FileInputStream(claimed);
+                     OutputStream out = new FileOutputStream(temporary)) {
+                    byte[] buffer = new byte[8192];
+                    long written = 0;
+                    int count;
+                    while (written < keep && (count = in.read(buffer, 0, (int) Math.min(buffer.length, keep - written))) > 0) {
+                        for (int i = 0; i < count; i++) {
+                            if (buffer[i] == '\n') lastNewline = written + i + 1;
+                        }
+                        out.write(buffer, 0, count);
+                        written += count;
+                    }
+                }
+                if (lastNewline <= header) {
+                    // No line break to cut at: nothing to send.
                     //noinspection ResultOfMethodCallIgnored
                     temporary.delete();
                     return false;
                 }
-                return temporary.renameTo(claimed);
+                try (RandomAccessFile file = new RandomAccessFile(temporary, "rw")) {
+                    file.setLength(lastNewline);
+                    file.seek(lastNewline);
+                    file.write("\n[cut: the report was too large and is shortened]\n"
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                // The file is ours alone (claimed), and the smaller one takes its place in one step.
+                AtomicFiles.replace(temporary, claimed);
+                return true;
             } catch (Exception ex) {
+                //noinspection ResultOfMethodCallIgnored
+                temporary.delete();
                 return false;
             }
         }
@@ -234,12 +260,16 @@ final class ReportQueue {
 
     /** The reports waiting, oldest first. A report being sent by another process is left out. */
     List<Entry> entries() {
+        return entries(false);
+    }
+
+    List<Entry> entries(boolean includeSending) {
         File[] files = directory.listFiles();
         List<Entry> entries = new ArrayList<>();
         if (files == null) return entries;
         for (File file : files) {
             Entry entry = parse(file);
-            if (entry != null && !entry.isSending()) entries.add(entry);
+            if (entry != null && (includeSending || !entry.isSending())) entries.add(entry);
         }
         Collections.sort(entries, (first, second) -> first.created != second.created
                 ? Long.compare(first.created, second.created)
@@ -254,19 +284,24 @@ final class ReportQueue {
     /**
      * Reports claimed by a process that died mid-send are put back: their claim is older than
      * {@code olderThanMs} (the claim sets the file's time to now).
+     * @return The earliest remaining claim deadline, or zero when none remain.
      */
-    void recoverStale(long olderThanMs) {
+    long recoverStale(long now, long olderThanMs) {
         File[] files = directory.listFiles();
-        if (files == null) return;
-        long now = System.currentTimeMillis();
+        if (files == null) return 0;
+        long next = 0;
         for (File file : files) {
             Entry entry = parse(file);
             if (entry == null || !entry.isSending()) continue;
-            if (now - file.lastModified() < olderThanMs) continue;
-            File target = new File(directory, name(entry.created, entry.attempts, now, entry.tag));
-            //noinspection ResultOfMethodCallIgnored
-            file.renameTo(target);
+            long deadline = file.lastModified() + olderThanMs;
+            if (deadline <= now) {
+                File target = new File(directory, name(entry.created, entry.attempts, now, entry.tag));
+                if (file.renameTo(target) || !file.exists()) continue;
+                deadline = now + olderThanMs;
+            }
+            if (next == 0 || deadline < next) next = deadline;
         }
+        return next;
     }
 
     /** Drafts of dialogs that were left (the app closed while one was open) are removed. */
@@ -290,14 +325,14 @@ final class ReportQueue {
         for (File file : files) {
             String name = file.getName();
             if (name.startsWith(PREFIX) || name.startsWith(DRAFT_PREFIX)
-                    || name.equals(ErrorReports.CRASH_SEEN)) {
+                    || name.equals(UptimeQueue.RETRY_STATE) || name.equals(ErrorReports.CRASH_SEEN)) {
                 //noinspection ResultOfMethodCallIgnored
                 file.delete();
             }
         }
     }
 
-    private static Map<String, String> readMetadata(File file) {
+    static Map<String, String> readMetadata(File file) {
         Map<String, String> metadata = new LinkedHashMap<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 new FileInputStream(file), StandardCharsets.UTF_8))) {

@@ -10,6 +10,8 @@ public final class BoolSettings {
 
     /** Off by default. If the context is not yet available, it stays off as well. */
     public static final BoolSetting TELEMETRY_ENABLED = new BoolSetting(Settings.TELEMETRY_ENABLED, false);
+    /** Activity logs are enabled until the user turns them off on this installation. */
+    public static final BoolSetting UPTIME_LOGS = new BoolSetting(Settings.UPTIME_LOGS, Settings.UPTIME_LOGS_DEFAULT, true);
     /** Sends error reports to the developer's server. Off by default: nothing leaves the phone without the user's yes. */
     public static final BoolSetting ERROR_REPORTS_ENABLED = new BoolSetting(Settings.ERROR_REPORTS_ENABLED, false);
     /** On by default, the offer screen cannot load its prices outside of Google Play anyway. */

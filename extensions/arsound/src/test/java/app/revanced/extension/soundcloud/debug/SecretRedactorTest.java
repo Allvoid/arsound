@@ -69,6 +69,20 @@ public class SecretRedactorTest {
     }
 
     @Test
+    public void activityLogCredentialsAreMasked() {
+        String masked = SecretRedactor.redact("Authorization: Basic PRIVATE\nhttp://person:pass@host?token=PRIVATE");
+        assertFalse(masked.contains("PRIVATE"));
+        assertFalse(masked.contains("person"));
+    }
+
+    @Test
+    public void apiKeyHeadersAndEscapedJsonAreMasked() {
+        assertEquals("X-API-Key: <redacted>", SecretRedactor.redact("X-API-Key: 4f9a-1b2c"));
+        assertEquals("{\\\"access_token\\\":\\\"<redacted>\\\",\\\"expires_in\\\":3600}",
+                SecretRedactor.redact("{\\\"access_token\\\":\\\"2-293-abc\\\",\\\"expires_in\\\":3600}"));
+    }
+
+    @Test
     public void ordinaryTextIsKept() {
         String line = "OAuth authentication failed, code=404 for https://api.soundcloud.com/me?limit=5";
         assertEquals(line, SecretRedactor.redact(line));

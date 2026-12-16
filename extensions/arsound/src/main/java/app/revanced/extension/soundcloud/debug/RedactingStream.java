@@ -10,8 +10,7 @@ import java.nio.charset.StandardCharsets;
  * crash can hold a day of the playback log, but what is kept in the queue and sent must stay bounded.
  * <p>
  * One line at a time matters: {@link SecretRedactor} hides a cookie to the end of its line, and the account name is
- * hidden by {@link Masks}. A line longer than {@link #MAX_LINE_BYTES} is cut into parts so the memory stays bounded
- * too.
+ * hidden by {@link Masks}. Oversized lines are discarded whole so a fragment cannot escape redaction.
  * <p>
  * Pure, no Android: tested on the computer.
  */
@@ -20,7 +19,7 @@ final class RedactingStream extends OutputStream {
         String redact(String line);
     }
 
-    /** A line longer than this is redacted and written in parts. */
+    /** A line longer than this is skipped. */
     private static final int MAX_LINE_BYTES = 64 * 1024;
 
     private final OutputStream out;
@@ -29,6 +28,7 @@ final class RedactingStream extends OutputStream {
     private final ByteArrayOutputStream line = new ByteArrayOutputStream();
     private long written;
     private boolean cut;
+    private boolean skipping;
 
     /**
      * @param maxBytes The most bytes written after redaction, or 0 for no limit.
@@ -42,43 +42,41 @@ final class RedactingStream extends OutputStream {
     @Override
     public void write(int value) throws IOException {
         if (cut) return;
-        if (value == '\n') {
-            flushLine(true);
-            return;
+        if ((value & 0xff) == '\n') {
+            flushLine();
+        } else if (!skipping) {
+            if (line.size() == MAX_LINE_BYTES) skipping = true;
+            else line.write(value);
         }
-        line.write(value);
-        if (line.size() >= MAX_LINE_BYTES) flushLine(false);
     }
 
     @Override
     public void write(byte[] bytes, int offset, int length) throws IOException {
-        int start = offset;
         int end = offset + length;
-        for (int index = offset; index < end; index++) {
-            if (bytes[index] == '\n') {
-                line.write(bytes, start, index - start);
-                flushLine(true);
-                start = index + 1;
-            } else if (line.size() + (index - start) + 1 >= MAX_LINE_BYTES) {
-                line.write(bytes, start, index - start + 1);
-                flushLine(false);
-                start = index + 1;
+        while (!cut && offset < end) {
+            int start = offset;
+            while (offset < end && bytes[offset] != '\n') offset++;
+            int count = offset - start;
+            if (count > MAX_LINE_BYTES - line.size()) skipping = true;
+            if (!skipping) line.write(bytes, start, count);
+            if (offset < end) {
+                flushLine();
+                offset++;
             }
         }
-        line.write(bytes, start, end - start);
     }
 
     /** Writes the last line, which may have no line break, and flushes. */
     void finish() throws IOException {
-        if (line.size() > 0) flushLine(true);
+        if (skipping || line.size() > 0) flushLine();
         out.flush();
     }
 
-    /** @param complete True when the line ended (a line break is added), false when it is only a part of one. */
-    private void flushLine(boolean complete) throws IOException {
-        String text = new String(line.toByteArray(), StandardCharsets.UTF_8);
+    private void flushLine() throws IOException {
+        String text = skipping ? "[skipped: line longer than 64 KiB]" : line.toString("UTF-8");
         line.reset();
-        writeRedacted(complete ? text + "\n" : text);
+        skipping = false;
+        writeRedacted(text + "\n");
     }
 
     private void writeRedacted(String text) throws IOException {

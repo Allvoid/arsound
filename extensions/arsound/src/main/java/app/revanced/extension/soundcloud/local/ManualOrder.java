@@ -105,15 +105,26 @@ final class ManualOrder {
                 }
             }
         }
+        return parseOrder(value);
+    }
+
+    static List<String> parseOrder(String value) {
+        // Android 17 can append XML indentation to a preference ending in a newline.
         List<String> order = new ArrayList<>();
-        for (String urn : value.split("\n")) if (!urn.isEmpty()) order.add(urn);
+        for (String line : value.split("\n")) {
+            String urn = line.trim();
+            if (!urn.isEmpty()) order.add(urn);
+        }
         return order;
     }
 
     /** Saves the urns as the order, first to last. */
     void save(List<?> urns) {
         StringBuilder order = new StringBuilder();
-        for (Object urn : urns) order.append(urn).append('\n');
+        for (Object urn : urns) {
+            if (order.length() > 0) order.append('\n');
+            order.append(urn);
+        }
         synchronized (pending) {
             pending.put(key, order.toString());
             if (flushPosted) return;

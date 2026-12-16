@@ -20,7 +20,7 @@ final class RegionHintText {
     }
 
     static String title(boolean russian) {
-        return russian ? "Недоступно в вашей стране" : "Not available in your country";
+        return russian ? "Почему трек недоступен" : "Why this track is unavailable";
     }
 
     /** Where the settings of Arsound are, as the first run of the app tells it. */
@@ -34,19 +34,24 @@ final class RegionHintText {
         String path = settingsPath(russian);
         if (russian) {
             return new Paragraph[]{
-                    new Paragraph("", "Так SoundCloud помечает трек, когда считает, что ваш аккаунт или подключение "
-                            + "из России или из другой страны, где у него есть блокировки. У других слушателей "
-                            + "тот же трек может играть. Чтобы метка пропала:"),
-                    new Paragraph("1. Включите VPN.",
-                            "Выберите страну, где SoundCloud работает без ограничений, например Германию или Нидерланды, "
-                                    + "и подождите пару секунд, пока соединение установится."),
-                    new Paragraph("2. Очистите кэш.",
+                    new Paragraph("", "Трек с пометкой Go+, надписью «Недоступно в вашей стране» или серой подложкой "
+                            + "ограничен самим SoundCloud. Причина зависит от пометки:"),
+                    new Paragraph("1. Треки Go+ не обходятся.",
+                            "Если на обложке значок Go+ и трек выделен серым, целиком он играет только с платной "
+                                    + "подпиской SoundCloud Go+ (без неё доступен лишь 30-секундный отрывок). Обойти "
+                                    + "это в приложении нельзя — можно найти этот же трек в поиске на вкладке «Arsound»."),
+                    new Paragraph("2. Для заблокированных по стране — включите VPN.",
+                            "Если трек недоступен в вашей стране (или выделен серым без Go+), значит SoundCloud "
+                                    + "считает, что ваш аккаунт или подключение из России или другой страны с "
+                                    + "блокировками. Включите VPN с другой страной (например, Германией или Нидерландами) "
+                                    + "и подождите пару секунд."),
+                    new Paragraph("3. Очистите кэш.",
                             "Иначе SoundCloud помнит старые блокировки. Откройте настройки Arsound (" + path
                                     + "), раздел «Обновления и данные», кнопка «Сбросить данные SoundCloud». "
                                     + "SoundCloud перезапустится и заново загрузит библиотеку, поэтому нужен интернет. "
                                     + "Вход в аккаунт, настройки Arsound, скачанные и импортированные треки и порядок "
                                     + "плейлистов останутся."),
-                    new Paragraph("3. Закройте дорогу российскому IP.",
+                    new Paragraph("4. Закройте дорогу российскому IP.",
                             "В настройках Arsound откройте раздел «Сеть» и включите «Не выходить в сеть с IP выбранных "
                                     + "стран» (Россия отмечена по умолчанию). Когда VPN выключен или отвалился, "
                                     + "Arsound не будет обращаться к SoundCloud с российского IP, и аккаунт не "
@@ -54,18 +59,23 @@ final class RegionHintText {
             };
         }
         return new Paragraph[]{
-                new Paragraph("", "This is how SoundCloud marks a track when it decides that your account or "
-                        + "connection is from Russia or from another country where it has blocks. The same track may "
-                        + "play for other listeners. To make the label go away:"),
-                new Paragraph("1. Turn on a VPN.",
-                        "Pick a country where SoundCloud works without limits, for example Germany or the "
-                                + "Netherlands, and give the connection a few seconds."),
-                new Paragraph("2. Clear the cache.",
+                new Paragraph("", "A track with a Go+ badge, a \"Not available in your country\" label, or a grey "
+                        + "background is restricted by SoundCloud itself. The reason depends on the mark:"),
+                new Paragraph("1. Go+ tracks cannot be bypassed.",
+                        "Tracks with a Go+ badge and grey background play in full only with a paid SoundCloud Go+ "
+                                + "subscription (without one only a 30-second preview is available). You can find the "
+                                + "same track in Search under the \"Arsound\" tab."),
+                new Paragraph("2. For region-blocked tracks, turn on a VPN.",
+                        "If a track is unavailable in your country (or greyed out without Go+), SoundCloud thinks your "
+                                + "account or connection is from Russia or another restricted country. Pick a country "
+                                + "where SoundCloud works without limits, such as Germany or the Netherlands, and wait "
+                                + "a few seconds."),
+                new Paragraph("3. Clear the cache.",
                         "Otherwise SoundCloud remembers the old blocks. Open the Arsound settings (" + path
                                 + "), the \"Updates and data\" section, the \"Reset SoundCloud data\" button. SoundCloud "
                                 + "restarts and downloads your library again, so a connection is needed. Your login, "
                                 + "Arsound settings, downloaded and imported tracks and playlist order stay."),
-                new Paragraph("3. Shut the door on a Russian IP.",
+                new Paragraph("4. Shut the door on a Russian IP.",
                         "In the Arsound settings open the \"Network\" section and turn on \"Stay offline on IPs of "
                                 + "chosen countries\" (Russia is ticked by default). While the VPN is off or has "
                                 + "dropped, Arsound does not contact SoundCloud from a Russian IP, so the account "
@@ -95,14 +105,14 @@ final class RegionHintText {
     }
 
     static String settingTitle(boolean russian) {
-        return russian ? "Подсказка у «Недоступно в вашей стране»" : "Hint for \"Not available in your country\"";
+        return russian ? "Подсказка у недоступных и Go+ треков" : "Hint on unavailable and Go+ tracks";
     }
 
     static String settingDescription(boolean russian) {
         return russian
-                ? "Рядом с этой пометкой у трека стоит значок «?»: нажмите на него, и Arsound объяснит, почему "
+                ? "У недоступных, серых и Go+ треков стоит значок «?»: нажмите на него, и Arsound объяснит, почему "
                 + "трек недоступен и что делать. Выключено — значков нет."
-                : "A \"?\" stands next to that label on a track: tap it and Arsound explains why the track is not "
-                + "available and what to do. Off means no icons.";
+                : "A \"?\" stands on unavailable, greyed-out, and Go+ tracks: tap it and Arsound explains why the "
+                + "track is unavailable and what to do. Off means no icons.";
     }
 }

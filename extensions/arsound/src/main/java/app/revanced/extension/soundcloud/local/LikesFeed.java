@@ -2,6 +2,8 @@ package app.revanced.extension.soundcloud.local;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
@@ -9,15 +11,14 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Rx;
 
 /**
- * The first page of "Your likes" as one live list: the rows of the database with the imported files placed among
+ * A page of "Your likes" as one live list: the rows of the database with the imported files placed among
  * them. It follows the database as SoundCloud's own list does, and {@link #refresh} redraws it when the imported
  * files change, which the database knows nothing about.
  */
 final class LikesFeed {
     private final Object relay;
-    private final LikePlacement placement;
-    private final Supplier<List<Object>> imported;
-    private final IntConsumer onFirstDraw;
+    private final Function<List<Object>, LikeDateOrder.PageResult<Object>> composer;
+    private final BiConsumer<Integer, Integer> onFirstDraw;
 
     private boolean drawn;
     /** The latest rows of the database, kept apart so a redraw does not add the imported files twice. */
@@ -29,9 +30,20 @@ final class LikesFeed {
      */
     LikesFeed(ClassLoader loader, LikePlacement placement, Supplier<List<Object>> imported, IntConsumer onFirstDraw)
             throws Exception {
+        this(loader, rows -> {
+            List<Object> files = imported.get();
+            return new LikeDateOrder.PageResult<>(placement.place(files, rows), files.size());
+        }, (dbCount, importedCount) -> onFirstDraw.accept(importedCount));
+    }
+
+    /**
+     * @param composer    Composes the database rows of this page with the imported files that belong on it.
+     * @param onFirstDraw Told (databaseRowCount, importedCount) when the page is first drawn.
+     */
+    LikesFeed(ClassLoader loader, Function<List<Object>, LikeDateOrder.PageResult<Object>> composer,
+              BiConsumer<Integer, Integer> onFirstDraw) throws Exception {
         this.relay = Rx.newRelay(loader);
-        this.placement = placement;
-        this.imported = imported;
+        this.composer = composer;
         this.onFirstDraw = onFirstDraw;
     }
 
@@ -65,11 +77,11 @@ final class LikesFeed {
     }
 
     private List<Object> compose() {
-        List<Object> files = imported.get();
+        LikeDateOrder.PageResult<Object> result = composer.apply(stored);
         if (!drawn) {
             drawn = true;
-            onFirstDraw.accept(files.size());
+            onFirstDraw.accept(stored.size(), result.importedPlaced);
         }
-        return placement.place(files, stored);
+        return result.items;
     }
 }

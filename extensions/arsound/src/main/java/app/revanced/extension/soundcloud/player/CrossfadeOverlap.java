@@ -12,6 +12,7 @@ import android.os.SystemClock;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
@@ -83,8 +84,8 @@ public final class CrossfadeOverlap {
     private static long handoffRefUptime;
     private static boolean handoffRequested, handoffMeasurePending;
     /** ExoPlayer that took over; its position says when its sound really starts. */
-    private static WeakReference<Object> exoPlayer = new WeakReference<>(null);
-    private static Method exoPositionGetter;
+    private static volatile WeakReference<Object> exoPlayer = new WeakReference<>(null);
+    private static volatile Method exoPositionGetter;
     /** The position ExoPlayer was handed over at; -1 when nothing was handed over. */
     private static long handoffAtPosition = -1;
     /** STATE_READY came: the wait for the first sound is then bounded by the position poll, not by a timer. */
@@ -648,7 +649,7 @@ public final class CrossfadeOverlap {
         // The position may only be read on the thread the player lives on (Media3 checks it and throws on
         // another one), so it is asked there and the answer comes back here to decide.
         playerHandler().post(() -> {
-            final long position = exoPosition();
+            final long position = exoPosition(exoPlayer.get());
             handler().post(() -> onPositionPolled(startedAt, position));
         });
     }
@@ -693,24 +694,33 @@ public final class CrossfadeOverlap {
     }
 
     /** The position of ExoPlayer in ms, or -1 when it cannot be read. It is the player object onPlay was given. */
-    private static long exoPosition() {
-        Object owner = exoPlayer.get();
+    static long exoPosition(Object owner) {
         if (owner == null) return -1;
         try {
             Method getter = exoPositionGetter;
-            if (getter == null) {
-                for (Method method : owner.getClass().getMethods()) {
-                    if (method.getParameterTypes().length == 0
+            if (getter == null || !getter.getDeclaringClass().isInstance(owner)) {
+                // Subclasses implement the abstract factory. Only the base class owns the lazy getter.
+                Class<?> base = owner.getClass();
+                while (base != null && !base.getName().equals("com.soundcloud.android.exoplayer.BaseExoPlayer")) {
+                    base = base.getSuperclass();
+                }
+                if (base == null) return -1;
+                getter = null;
+                for (Method method : base.getDeclaredMethods()) {
+                    int modifiers = method.getModifiers();
+                    if (!Modifier.isAbstract(modifiers) && !Modifier.isStatic(modifiers)
+                            && method.getParameterTypes().length == 0
                             && method.getReturnType().getName().equals("androidx.media3.exoplayer.ExoPlayer")) {
+                        if (getter != null) return -1;
                         getter = method;
-                        break;
                     }
                 }
                 if (getter == null) return -1;
+                getter.setAccessible(true);
                 exoPositionGetter = getter;
             }
             Object exo = getter.invoke(owner);
-            return ((Number) exo.getClass().getMethod("getCurrentPosition").invoke(exo)).longValue();
+            return ((Number) getter.getReturnType().getMethod("getCurrentPosition").invoke(exo)).longValue();
         } catch (Throwable ex) {
             return -1;
         }

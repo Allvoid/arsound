@@ -1,6 +1,7 @@
 package app.arsound.patches.soundcloud.region
 
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
+import app.arsound.patches.soundcloud.misc.hooks.wrapEveryReturn
 import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
@@ -8,6 +9,8 @@ import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.instructions
+import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
@@ -58,6 +61,43 @@ private val BytecodePatchContext.geoBlockedBannerMethod by gettingFirstMethodDec
     name("a")
     returnType("V")
     parameterTypes("Landroidx/compose/runtime/Composer;", "I")
+}
+
+/** Builds a track's MetaLabel.ViewState in lists (10 params: TrackAccess is p2). */
+private val BytecodePatchContext.trackMetaLabelsFullMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/uievo/statemappers/MetaLabelsKt;")
+    parameterTypes(
+        "Lcom/soundcloud/android/foundation/domain/tracks/TrackItem;",
+        "Z", "Lcom/soundcloud/android/foundation/domain/tracks/TrackAccess;",
+        "Z", "Z", "Z", "Z", "Z", "Lcom/soundcloud/android/image/ImageUrlBuilder;", "I",
+    )
+    returnType("Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;")
+    instructions(
+        method { name == "getOfflineState" && definingClass.endsWith("/TrackItem;") },
+    )
+}
+
+/** Builds a track's MetaLabel.ViewState in compact lists (3 params: TrackAccess is p1). */
+private val BytecodePatchContext.trackMetaLabelsCompactMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/uievo/statemappers/MetaLabelsKt;")
+    parameterTypes(
+        "Lcom/soundcloud/android/foundation/domain/tracks/TrackItem;",
+        "Lcom/soundcloud/android/foundation/domain/tracks/TrackAccess;",
+        "Lcom/soundcloud/android/image/ImageUrlBuilder;",
+    )
+    returnType("Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;")
+}
+
+/** Converts MetaLabel.ViewState into the list of MetaLabelType items for both Compose and XML views. */
+private val BytecodePatchContext.buildMetaLabelsMethod by gettingFirstMethodDeclaratively {
+    definingClass(META_LABEL_UTILS_CLASS)
+    name("a")
+    parameterTypes(
+        "Lcom/soundcloud/android/ui/components/labels/MetaLabelBuilder;",
+        "Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;",
+        "Landroid/content/Context;",
+    )
+    returnType("Ljava/util/List;")
 }
 
 /** The register of the value a call returns, from the `move-result-object` right after the call. */
@@ -142,6 +182,36 @@ val regionHintPatch = bytecodePatch {
             addInstructions(
                 endRowIndex,
                 "invoke-static { v$composerRegister }, $EXTENSION_CLASS_DESCRIPTOR->bannerBadge(Landroidx/compose/runtime/Composer;)V",
+            )
+        }
+
+        // Remember Go+ (UPSELLABLE) and greyed-out unavailable (BLOCKED / NOT_FOR_SALE) tracks even when
+        // SoundCloud does not emit the "Not available in your country" lock label.
+        trackMetaLabelsFullMethod.apply {
+            addInstructions(0, "invoke-static/range { p2 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V")
+            wrapEveryReturn(
+                Opcode.RETURN_OBJECT,
+                "$EXTENSION_CLASS_DESCRIPTOR->rememberTrackAccess(Ljava/lang/Object;)Ljava/lang/Object;",
+                castTo = "Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;",
+                useRange = true,
+            )
+        }
+        trackMetaLabelsCompactMethod.apply {
+            addInstructions(0, "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V")
+            wrapEveryReturn(
+                Opcode.RETURN_OBJECT,
+                "$EXTENSION_CLASS_DESCRIPTOR->rememberTrackAccess(Ljava/lang/Object;)Ljava/lang/Object;",
+                castTo = "Lcom/soundcloud/android/ui/components/labels/MetaLabel\$ViewState;",
+                useRange = true,
+            )
+        }
+        buildMetaLabelsMethod.apply {
+            addInstructions(0, "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onBuildLabelsStart(Ljava/lang/Object;)V")
+            wrapEveryReturn(
+                Opcode.RETURN_OBJECT,
+                "$EXTENSION_CLASS_DESCRIPTOR->onBuildLabelsEnd(Ljava/lang/Object;)Ljava/lang/Object;",
+                castTo = "Ljava/util/List;",
+                useRange = true,
             )
         }
     }

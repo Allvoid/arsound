@@ -29,12 +29,26 @@ public class RedactingStreamTest {
     }
 
     @Test
-    public void aLongLineIsKeptWhole() throws Exception {
-        StringBuilder longLine = new StringBuilder();
-        for (int index = 0; index < 100_000; index++) longLine.append('a');
-        String text = write(longLine.toString(), 0);
-        assertEquals(100_001, text.length());
-        assertEquals('\n', text.charAt(text.length() - 1));
+    public void oversizedLinesNeverExposeNamesOrValuesAcrossWrites() throws Exception {
+        int limit = 64 * 1024;
+        String prefix = new String(new char[limit]).replace('\0', 'a');
+        assertEquals(prefix + "\n", write(prefix, 0));
+        for (String line : new String[]{"Cookie: " + prefix + "testTail", prefix.substring(3) + "Cookie: testTail"}) {
+            byte[] data = (line + "\nnext\n" + line).getBytes(StandardCharsets.UTF_8);
+            for (boolean single : new boolean[]{true, false}) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                RedactingStream stream = new RedactingStream(out, SecretRedactor::redact, 0);
+                if (single) {
+                    for (byte value : data) stream.write(value);
+                } else {
+                    stream.write(data, 0, limit);
+                    stream.write(data, limit, data.length - limit);
+                }
+                stream.finish();
+                String note = "[skipped: line longer than 64 KiB]\n";
+                assertEquals(note + "next\n" + note, out.toString("UTF-8"));
+            }
+        }
     }
 
     @Test

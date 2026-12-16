@@ -15,8 +15,9 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.HttpURLConnection;
@@ -570,16 +571,20 @@ public final class DownloadTrackPatch {
             return new String[]{String.valueOf(code), null};
         }
 
-        StringBuilder body = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                body.append(line);
-                // A proxy or a broken server that answers without end must not fill the memory of the phone.
-                if (body.length() > MAX_API_BYTES) throw new java.io.IOException("The API answer is too big");
-            }
+        try (InputStream input = connection.getInputStream()) {
+            return new String[]{String.valueOf(code), readApiBody(input)};
         }
-        return new String[]{String.valueOf(code), body.toString()};
+    }
+
+    static String readApiBody(InputStream input) throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        ByteArrayOutputStream body = new ByteArrayOutputStream(buffer.length);
+        int count;
+        while ((count = input.read(buffer, 0, Math.min(buffer.length, MAX_API_BYTES - body.size() + 1))) != -1) {
+            if (count > MAX_API_BYTES - body.size()) throw new IOException("The API answer is too big");
+            body.write(buffer, 0, count);
+        }
+        return body.toString("UTF-8");
     }
 
     /**
@@ -1941,8 +1946,10 @@ public final class DownloadTrackPatch {
         // file (thousands of keys) is not copied again while it has not changed.
         final long version = preferences instanceof BatchedPreferences
                 ? ((BatchedPreferences) preferences).version() : -1;
-        java.util.Map<String, String> cached = fileNameCache;
-        if (cached != null && version >= 0 && version == fileNameCacheVersion) return cached;
+        // The map and the version it was read at are one immutable snapshot: a pair of fields could mix
+        // a new version with the old map on another thread.
+        FileNameSnapshot cached = fileNameCache;
+        if (cached != null && version >= 0 && version == cached.version) return cached.names;
         java.util.Map<String, String> result = new java.util.HashMap<>();
         for (java.util.Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
             if (entry.getKey().startsWith(TRACK_FILE_PREFIX) && entry.getValue() instanceof String) {
@@ -1950,13 +1957,21 @@ public final class DownloadTrackPatch {
             }
         }
         java.util.Map<String, String> frozen = java.util.Collections.unmodifiableMap(result);
-        fileNameCache = frozen;
-        fileNameCacheVersion = version;
+        fileNameCache = new FileNameSnapshot(frozen, version);
         return frozen;
     }
 
-    private static volatile java.util.Map<String, String> fileNameCache;
-    private static volatile long fileNameCacheVersion = -1;
+    private static final class FileNameSnapshot {
+        final java.util.Map<String, String> names;
+        final long version;
+
+        FileNameSnapshot(java.util.Map<String, String> names, long version) {
+            this.names = names;
+            this.version = version;
+        }
+    }
+
+    private static volatile FileNameSnapshot fileNameCache;
 
     public static Set<String> getDownloadedTrackIds() {
         return new HashSet<>(getDownloadedTracks());

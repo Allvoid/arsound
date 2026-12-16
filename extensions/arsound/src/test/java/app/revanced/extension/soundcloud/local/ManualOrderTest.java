@@ -11,6 +11,13 @@ public class ManualOrderTest {
     private static final List<String> SAVED = Arrays.asList("b", "a");
 
     @Test
+    public void preferenceIndentationAfterRestartIsNotAnItem() {
+        assertEquals(SAVED, ManualOrder.parseOrder("b\na\n    "));
+        assertEquals(SAVED, ManualOrder.parseOrder("b\na"));
+        assertEquals(SAVED, ManualOrder.parseOrder("b\r\n  \na\n"));
+    }
+
+    @Test
     public void arrangedItemsFollowTheSavedOrder() {
         ManualOrder order = new ManualOrder("k", ManualOrder.Unknown.LAST);
         assertEquals(Arrays.asList("b", "a"), order.sort(Arrays.asList("a", "b"), SAVED, item -> item));

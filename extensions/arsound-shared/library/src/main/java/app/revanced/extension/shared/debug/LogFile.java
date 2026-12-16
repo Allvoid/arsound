@@ -94,7 +94,17 @@ public final class LogFile {
         try {
             // Formatted on the single writer thread: SimpleDateFormat breaks when threads share it.
             long now = System.currentTimeMillis();
-            writer.execute(() -> write(TIME.format(new Date(now)) + " " + level + " " + tag + ": " + message + "\n"));
+            // Logger also sends every line to PlaybackLog when the timeline is enabled.
+            PlaybackLog.Upload sink = PlaybackLog.enabled ? null : PlaybackLog.upload;
+            writer.execute(() -> {
+                if (sink != null && sink == PlaybackLog.upload) {
+                    try {
+                        sink.append(now, level + "/" + tag, message);
+                    } catch (RuntimeException | LinkageError ignored) {
+                    }
+                }
+                write(TIME.format(new Date(now)) + " " + level + " " + tag + ": " + message + "\n");
+            });
         } catch (Exception ignored) {
         }
     }

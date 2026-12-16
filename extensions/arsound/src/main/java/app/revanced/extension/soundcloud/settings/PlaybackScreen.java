@@ -176,14 +176,16 @@ final class PlaybackScreen extends SectionScreen {
         ).icon("volume").brief(text("Следующий трек начинается в тот же миг, когда кончился текущий.",
                 "The next track starts the moment the current one ends.")));
         list.addView(ui.createChoiceRow(text("Загружать следующий трек заранее", "Load the next track ahead"),
-                text("Пока играет трек, следующий из облака скачивается целиком во временную папку, поэтому "
+                text("По Wi-Fi плеер заранее загружает начало следующего HLS-трека. "
+                                + "Через 8 секунд он скачивает весь трек во временную папку, поэтому трек "
                                 + "начинается сразу и не прерывается на слабой сети. Скачанные и свои треки "
-                                + "уже на телефоне, их это не касается. По мобильной сети следующий трек грузится "
+                                + "уже на телефоне, их это не касается. По мобильной сети или при энергосбережении трек грузится "
                                 + "за полторы минуты до конца текущего, чтобы не тратить трафик на пропущенные треки. "
                                 + "Временные копии удаляются сами и не видны среди скачанных.",
-                        "While a track plays, the next one from the cloud is fetched whole into a temporary folder, "
+                        "On Wi-Fi the player preloads the start of the next HLS track. "
+                                + "After 8 seconds it fetches the whole next track into a temporary folder, "
                                 + "so it starts at once and does not stop on a weak network. Downloaded and imported "
-                                + "tracks are already on the phone and are left alone. On mobile data the next track "
+                                + "tracks are already on the phone and are left alone. On mobile data or with power saving on, the next track "
                                 + "is fetched a minute and a half before the current one ends, so skipped tracks cost "
                                 + "no data. The temporary copies delete themselves and are not shown as downloads."),
                 Settings.PRELOAD_NEXT, NextTrackPreload.ALWAYS,

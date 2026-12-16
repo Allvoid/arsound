@@ -40,7 +40,11 @@ public final class ImportedLikes {
     private static final Object LOCK = new Object();
     private static final LikeChoices CHOICES = new LikeChoices(new LikeChoicesPreferences());
     private static final LikesPaging PAGING = new LikesPaging();
-    private static final LikePlacement PLACEMENT = new ImportedOnTop();
+    /** Known creation timestamps of database likes seen on paged loads, used to place imported items in playItems. */
+    private static final Map<String, Long> LIKED_AT = new ConcurrentHashMap<>();
+    private static final int MAX_LIKED_AT = 5000;
+    /** Last detected sort mode per sort key, so playItems matches pagedLikes even if the sort enum is obfuscated. */
+    private static final Map<String, LikeDateOrder.Mode> SORT_MODES = new ConcurrentHashMap<>();
     /** Set while the original method runs for a hook, so the hook in it lets that call through. */
     private static final ThreadLocal<Boolean> CALLING_ORIGINAL = new ThreadLocal<>();
     private static final Map<String, Method> ORIGINALS = new ConcurrentHashMap<>();
@@ -57,24 +61,38 @@ public final class ImportedLikes {
 
     /**
      * {@code RoomLikesReadStorage.pagedLiveLoadTrackLikes(sort, query, offset, limit)}: a page of the likes.
-     * The first page gets the imported files; the later ones are moved back by their number.
+     * Imported files are merged at their chronological position instead of always being pinned on top;
+     * later pages shift their database offset back by the number of imported files placed on earlier pages.
      */
     public static Object pagedLikes(Object storage, Object sort, String query, int offset, int limit) {
         if (!isActive() || isCallingOriginal()) return null;
         try {
-            String list = sort + "|" + query;
-            if (offset > 0) {
-                int databaseOffset = PAGING.databaseOffset(list, offset);
+            String sortKey = String.valueOf(sort);
+            String list = sortKey + "|" + query;
+            int importedBefore = PAGING.importedBefore(list, offset);
+            int databaseOffset = PAGING.databaseOffset(list, offset);
+            if (offset > 0 && likedFiles().size() <= importedBefore) {
                 return databaseOffset == offset
                         ? null : callOriginal(storage, PAGED_LIKES, sort, query, databaseOffset, limit);
             }
 
             LikeObjects objects = objects(storage.getClass().getClassLoader());
-            LikesFeed feed = new LikesFeed(storage.getClass().getClassLoader(), PLACEMENT,
-                    () -> isActive() ? shownLikes(objects, query) : Collections.emptyList(),
-                    count -> PAGING.firstPage(list, count));
+            LikesFeed feed = new LikesFeed(
+                    storage.getClass().getClassLoader(),
+                    stored -> {
+                        rememberTimestamps(objects, stored);
+                        // A last page with 0-1 rows cannot tell the order: keep the mode found on earlier pages.
+                        LikeDateOrder.Mode mode = LikeDateOrder.detectMode(sort, stored,
+                                SORT_MODES.getOrDefault(sortKey, LikeDateOrder.Mode.NEWEST_FIRST),
+                                objects::likeCreatedAt);
+                        SORT_MODES.put(sortKey, mode);
+                        List<Object> files = isActive() ? shownLikes(objects, query) : Collections.emptyList();
+                        boolean isLastPage = stored.size() < limit;
+                        return LikeDateOrder.placePage(files, importedBefore, stored, isLastPage, mode, objects::likeCreatedAt);
+                    },
+                    (dbCount, importedCount) -> PAGING.page(list, offset, dbCount, importedCount));
             LikesFeeds.add(feed);
-            return feed.attach(callOriginal(storage, PAGED_LIKES, sort, query, offset, limit));
+            return feed.attach(callOriginal(storage, PAGED_LIKES, sort, query, databaseOffset, limit));
         } catch (Exception ex) {
             Logger.printException(() -> "Could not add imported files to the likes", ex);
             return null;
@@ -88,16 +106,32 @@ public final class ImportedLikes {
     public static Object playItems(Object storage, Object sort) {
         if (!isActive() || isCallingOriginal() || likedFiles().size() == 0) return null;
         try {
+            String sortKey = String.valueOf(sort);
             LikeObjects objects = objects(storage.getClass().getClassLoader());
             return Rx.mapSingle(callOriginal(storage, PLAY_ITEMS, sort), rows -> {
                 try {
                     // All files, not only the loaded ones: the queue plays them from the file.
                     List<Object> files = new ArrayList<>();
+                    List<Long> fileTimes = new ArrayList<>();
                     for (File file : likedFiles().all()) {
                         Object urn = objects.urn(file);
-                        if (urn != null) files.add(objects.playItem(urn));
+                        if (urn != null) {
+                            files.add(objects.playItem(urn));
+                            fileTimes.add(file.lastModified());
+                        }
                     }
-                    return PLACEMENT.place(files, new ArrayList<Object>((List<?>) rows));
+                    List<Object> stored = new ArrayList<>((List<?>) rows);
+                    List<Long> storedTimes = new ArrayList<>(stored.size());
+                    for (Object item : stored) {
+                        String urn = objects.playItemUrn(item);
+                        storedTimes.add(urn == null ? null : LIKED_AT.get(urn));
+                    }
+                    LikeDateOrder.Mode mode = SORT_MODES.get(sortKey);
+                    if (mode == null) {
+                        LikeDateOrder.Mode fromName = LikeDateOrder.modeFromSortName(sort);
+                        mode = fromName != null ? fromName : LikeDateOrder.Mode.NEWEST_FIRST;
+                    }
+                    return LikeDateOrder.placePlayItems(files, fileTimes, stored, storedTimes, mode);
                 } catch (Exception ex) {
                     Logger.printException(() -> "Could not queue imported files", ex);
                     return rows;
@@ -106,6 +140,16 @@ public final class ImportedLikes {
         } catch (Exception ex) {
             Logger.printException(() -> "Could not queue imported files", ex);
             return null;
+        }
+    }
+
+    private static void rememberTimestamps(LikeObjects objects, List<Object> stored) {
+        if (stored.isEmpty()) return;
+        if (LIKED_AT.size() > MAX_LIKED_AT) LIKED_AT.clear();
+        for (Object like : stored) {
+            String urn = objects.likeUrn(like);
+            long at = objects.likeCreatedAt(like);
+            if (urn != null && at > 0) LIKED_AT.put(urn, at);
         }
     }
 

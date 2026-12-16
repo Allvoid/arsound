@@ -42,10 +42,31 @@ final class ReportPost {
     private ReportPost() {
     }
 
+    static final class Cancellation {
+        volatile boolean cancelled;
+        volatile HttpURLConnection connection;
+
+        void cancel() {
+            cancelled = true;
+            HttpURLConnection current = connection;
+            if (current != null) current.disconnect();
+        }
+    }
+
     static Answer send(String url, Map<String, String> headers, byte[] body,
                        int connectTimeoutMs, int readTimeoutMs) throws IOException {
+        return send(url, headers, body, connectTimeoutMs, readTimeoutMs, null);
+    }
+
+    static Answer send(String url, Map<String, String> headers, byte[] body,
+                       int connectTimeoutMs, int readTimeoutMs, Cancellation cancellation) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
+            if (cancellation != null) {
+                cancellation.connection = connection;
+                if (cancellation.cancelled) throw new IOException("Upload cancelled");
+            }
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setConnectTimeout(connectTimeoutMs);
@@ -62,6 +83,7 @@ final class ReportPost {
             InputStream answer = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             return new Answer(code, retryAfter, answer == null ? "" : read(answer));
         } finally {
+            if (cancellation != null) cancellation.connection = null;
             connection.disconnect();
         }
     }

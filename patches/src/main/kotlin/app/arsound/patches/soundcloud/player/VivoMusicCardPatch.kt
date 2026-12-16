@@ -2,6 +2,7 @@ package app.arsound.patches.soundcloud.player
 
 import app.arsound.patches.soundcloud.misc.manifest.addApplicationComponent
 import app.arsound.patches.soundcloud.misc.manifest.appendElement
+import app.arsound.patches.soundcloud.misc.manifest.getOrCreateElement
 import app.revanced.patcher.patch.resourcePatch
 
 /**
@@ -18,8 +19,8 @@ val vivoMusicCardPatch = resourcePatch {
                 "uses-permission",
                 "android:name" to "android.permission.WRITE_SECURE_SETTINGS",
             )
-            // Lets Arsound see whether the vivo player is on the phone.
-            document.appendElement("manifest", "queries").appendChild(
+            // Lets Arsound see whether the vivo player is on the phone (shared with the sign-in help's queries).
+            document.getOrCreateElement("manifest", "queries").appendChild(
                 document.createElement("package").apply {
                     setAttribute("android:name", "com.vivo.musicwidgetmix")
                 },

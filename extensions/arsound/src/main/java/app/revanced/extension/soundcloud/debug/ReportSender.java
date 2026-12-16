@@ -1,107 +1,205 @@
 package app.revanced.extension.soundcloud.debug;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+
+import app.revanced.extension.soundcloud.network.FaultSimulation;
+import app.revanced.extension.soundcloud.network.RegionGuard;
+import app.revanced.extension.soundcloud.settings.Settings;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URLEncoder;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
 
-import app.revanced.extension.shared.Logger;
 
-/**
- * Sends the queued reports one by one, oldest first, and decides what each answer means:
- * 201 the report is accepted and goes; 429 wait as the server says; 403 the app key is wrong, so wait a day for an
- * update; 413 the report is too large, so it is cut in half and tried again; 5xx and no network - an exponential
- * pause; any other 4xx - the report itself is wrong and is dropped.
- */
+/** One serial pass over both queues. The first failed upload pauses the whole endpoint. */
 final class ReportSender {
     private static final int CONNECT_TIMEOUT_MS = 30_000;
     private static final int READ_TIMEOUT_MS = 30_000;
-    private static final long RETRY_MIN_MS = 60_000;
-    private static final long RETRY_MAX_MS = 6L * 60 * 60 * 1000;
-    private static final long BAD_KEY_PAUSE_MS = 24L * 60 * 60 * 1000;
-    private static final long DEFAULT_WAIT_MS = 15 * 60 * 1000;
+    static final long OFFLINE = -1;
     private static final long DAY_MS = 24L * 60 * 60 * 1000;
+    /** After a report was cut in half, try the smaller one again soon. */
+    private static final long RETRY_SOON_MS = 60_000;
     /** A report claimed longer ago than this belongs to a process that died mid-send. */
     private static final long CLAIM_STALE_MS = 15 * 60 * 1000;
-
-    /** One pass at a time in this process; other processes are kept apart by the claim in the file name. */
-    private static final Object PASS = new Object();
 
     private ReportSender() {
     }
 
-    /**
-     * Sends every report that is due.
-     *
-     * @return When the next one is due, or 0 when the queue is empty.
-     */
-    static long sendDue(Context context) {
-        synchronized (PASS) {
-            if (!ErrorReports.isConsentEnabled(context)) return 0;
-            ReportQueue queue = new ReportQueue(ErrorReports.queueDirectory(context));
-            queue.recoverStale(CLAIM_STALE_MS);
-            queue.deleteDraftsOlderThan(DAY_MS);
-            long next = 0;
-            for (ReportQueue.Entry entry : queue.entries()) {
-                if (!ErrorReports.isConsentEnabled(context)) return 0;
-                long now = System.currentTimeMillis();
-                if (entry.nextAt > now) {
-                    next = next == 0 ? entry.nextAt : Math.min(next, entry.nextAt);
-                    continue;
-                }
-                File claimed = entry.claim();
-                if (claimed == null) continue;
-                long retryAt = sendOne(context, entry, claimed);
-                if (retryAt > 0) next = next == 0 ? retryAt : Math.min(next, retryAt);
-            }
-            return next;
+    static boolean validated(NetworkCapabilities network) {
+        return network != null && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
+    static boolean offlineMode() {
+        return FaultSimulation.OFFLINE.equals(Settings.getDeveloperFaultMode()) || RegionGuard.blocksLastCountry();
+    }
+
+    private static boolean online(Context context) {
+        try {
+            if (offlineMode()) return false;
+            ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+            return manager != null && validated(manager.getNetworkCapabilities(manager.getActiveNetwork()));
+        } catch (RuntimeException | LinkageError ignored) {
+            return false;
         }
     }
 
-    /**
-     * @return When to try this report again, or 0 when it is done with (sent, or dropped).
-     */
-    private static long sendOne(Context context, ReportQueue.Entry entry, File claimed) {
-        long now = System.currentTimeMillis();
-        try {
-            ReportPost.Answer answer = post(context, entry, claimed);
-            switch (outcome(answer.code)) {
-                case SENT:
-                    entry.sent(claimed);
-                    Logger.printInfo(() -> "Error report: accepted by the server");
-                    return 0;
-                case RETRY: {
-                    long pause = pauseMs(answer.code, answer.retryAfterMs, entry.attempts);
-                    Logger.printInfo(() -> "Error report: answer " + answer.code + ", waiting " + pause / 1000 + " s");
-                    return retry(entry, claimed, now + pause);
-                }
-                case CUT:
-                    if (entry.cutInHalf(claimed)) {
-                        Logger.printInfo(() -> "Error report: too large, cut in half");
-                        return retry(entry, claimed, now + RETRY_MIN_MS);
-                    }
-                    entry.sent(claimed);
-                    return 0;
-                default:
-                    // 400 and the rest: the report itself is wrong, a new try sends the same wrong one.
-                    Logger.printInfo(() -> "Error report: dropped, the server answered " + answer);
-                    entry.sent(claimed);
-                    return 0;
-            }
-        } catch (IOException ex) {
-            Logger.printInfo(() -> "Error report: could not be sent, will retry: " + ex);
-            return retry(entry, claimed, now + backoff(entry.attempts + 1));
-        } catch (Throwable ex) {
-            Logger.printException(() -> "Error report: could not be sent", ex);
-            return retry(entry, claimed, now + backoff(entry.attempts + 1));
+    // Called only on ErrorReports' single sender thread.
+    static final class Schedule {
+        final long network;
+        final long maintenance;
+
+        Schedule(long network, long maintenance) {
+            this.network = network;
+            this.maintenance = maintenance;
         }
+    }
+
+    static Schedule sendDue(Context context) {
+        return sendDue(context, false);
+    }
+
+    /** [force] is the user's "Send now": entries in their pause are tried, and the uptime pause is skipped. */
+    static Schedule sendDue(Context context, boolean force) {
+        UptimeLogs active = UptimeLogs.current(context);
+        ReportQueue reports = ErrorReports.isConsentEnabled(context)
+                ? new ReportQueue(ErrorReports.queueDirectory(context)) : null;
+        UptimeQueue logs = active == null ? null : active.queue();
+        long network = sendDue(reports, logs, System::currentTimeMillis,
+                () -> online(context), (entry, claimed, uptime) -> {
+                    if (uptime ? UptimeLogs.current(context) != active || active.cancellation.cancelled
+                            : !ErrorReports.isConsentEnabled(context)) return null;
+                    return post(context, entry, claimed, uptime ? active.cancellation : null);
+                }, force);
+        return new Schedule(network, logs == null ? 0 : logs.maintenanceAt);
+    }
+
+    interface Transport {
+        ReportPost.Answer send(ReportQueue.Entry entry, File claimed, boolean uptime) throws IOException;
+    }
+
+    /** Returns the next deadline, OFFLINE when due but disconnected, or zero for an empty queue. */
+    static long sendDue(ReportQueue reports, UptimeQueue logs, LongSupplier clock,
+                        BooleanSupplier online, Transport transport) {
+        return sendDue(reports, logs, clock, online, transport, false);
+    }
+
+    /**
+     * As above. With [force] the per-report pause and the uptime pause are skipped: the user asked for it now.
+     */
+    static long sendDue(ReportQueue reports, UptimeQueue logs, LongSupplier clock,
+                        BooleanSupplier online, Transport transport, boolean force) {
+        ArrayList<ReportQueue.Entry> pending = new ArrayList<>();
+        long next = 0;
+        for (ReportQueue queue : new ReportQueue[]{reports, logs == null ? null : logs.queue}) {
+            if (queue == null) continue;
+            long claim = queue.recoverStale(clock.getAsLong(), CLAIM_STALE_MS);
+            if (claim > 0 && (next == 0 || claim < next)) next = claim;
+            queue.deleteDraftsOlderThan(DAY_MS);
+            if (logs != null && queue == logs.queue) logs.maintain(clock.getAsLong());
+            pending.addAll(queue.entries());
+        }
+        if (next != 0) return next; // wait for a claim left by an interrupted send
+        long blockedUntil = logs == null ? 0 : logs.blockedUntil;
+        // The retry file carries the cooldown over restarts. Try it before newer windows.
+        pending.sort((a, b) -> {
+            if ((a.attempts > 0) != (b.attempts > 0)) return a.attempts > 0 ? -1 : 1;
+            if (a.attempts > 0 && a.nextAt != b.nextAt) return Long.compare(b.nextAt, a.nextAt);
+            return Long.compare(a.created, b.created);
+        });
+        // A pause of one queue (a failed part, the retry file) wakes the sender but never holds the other
+        // queue back: a crash report must not wait days for the activity logs.
+        long reportsPause = 0;
+        long uptimePause = 0;
+        for (ReportQueue.Entry entry : pending) {
+            long now = clock.getAsLong();
+            boolean uptime = logs != null && logs.queue.directory().equals(entry.file.getParentFile());
+            if (uptime && !force && blockedUntil > now) {
+                uptimePause = soonest(uptimePause, blockedUntil);
+                continue;
+            }
+            // An expired log is deleted by maintain() above; if the file is still there, skip it for this pass.
+            if (uptime && entry.created + UptimeQueue.KEEP_MS <= now) continue;
+            if (!force && entry.nextAt > now) {
+                if (entry.attempts > 0) {
+                    if (uptime) uptimePause = soonest(uptimePause, entry.nextAt);
+                    else reportsPause = soonest(reportsPause, entry.nextAt);
+                } else {
+                    next = soonest(next, entry.nextAt);
+                }
+                continue;
+            }
+            if (!online.getAsBoolean()) return OFFLINE;
+            File claimed = uptime ? logs.claim(entry, now) : entry.claim();
+            if (claimed == null) return now + CLAIM_STALE_MS;
+            ReportPost.Answer answer;
+            try {
+                answer = transport.send(entry, claimed, uptime);
+            } catch (IOException | RuntimeException | LinkageError ignored) {
+                answer = new ReportPost.Answer(0, 0, "");
+            }
+            if (answer == null) {
+                // Disabled or cancelled during compression, before making a request: no penalty, and no wait for
+                // a network that is not the problem (an offline pass is caught by online() on the next entry).
+                entry.retry(claimed, entry.attempts, entry.nextAt);
+                continue;
+            }
+            if (answer.code == 201 && logs != null) logs.resetRetry();
+            long retry = finish(entry, claimed, uptime, answer, clock.getAsLong(),
+                    uptime && logs != null ? logs.carriedFailures : 0);
+            if (retry > 0) {
+                if (uptime) uptimePause = soonest(uptimePause, retry);
+                else reportsPause = soonest(reportsPause, retry);
+            }
+        }
+        return soonest(soonest(next, reportsPause), uptimePause);
+    }
+
+    /** The earlier of two deadlines, where zero means "none". */
+    private static long soonest(long a, long b) {
+        if (a == 0) return b;
+        if (b == 0) return a;
+        return Math.min(a, b);
+    }
+
+    static long finish(ReportQueue.Entry entry, File claimed, boolean uptime, ReportPost.Answer answer, long now, int carried) {
+        Outcome result = outcome(answer.code);
+        if (result == Outcome.SENT) {
+            entry.sent(claimed);
+            return 0;
+        }
+        // Uptime parts must survive a permanent rejection, byte for byte: only reports are dropped.
+        if (!uptime && result == Outcome.DROP) {
+            entry.sent(claimed);
+            return 0;
+        }
+        if (!uptime && result == Outcome.CUT) {
+            if (!entry.cutInHalf(claimed)) {
+                entry.sent(claimed);
+                return 0;
+            }
+            // The report is smaller now: try it again in a minute, not in two days.
+            long soon = now + RETRY_SOON_MS;
+            entry.retry(claimed, entry.attempts, soon);
+            return soon;
+        }
+        int failures = Math.min(Math.max(entry.attempts, uptime ? carried : 0), 2) + 1;
+        // The server said how long to wait: that wins over our own pause.
+        long deadline = now + (answer.retryAfterMs > 0 ? answer.retryAfterMs : backoff(failures));
+        entry.retry(claimed, failures, deadline);
+        return deadline;
     }
 
     /** What an answer of the server means for the report that was sent. */
@@ -119,37 +217,33 @@ final class ReportSender {
     static Outcome outcome(int code) {
         if (code == 201) return Outcome.SENT;
         if (code == 413) return Outcome.CUT;
-        if (code == 429 || code == 403 || code >= 500) return Outcome.RETRY;
+        if (code == 429 || code == 403 || code == 408 || code < 400 || code >= 500) return Outcome.RETRY;
         return Outcome.DROP;
     }
 
-    /** How long to wait before the next try of this answer. */
-    static long pauseMs(int code, long retryAfterMs, int attempts) {
-        if (code == 429) return Math.min(retryAfterMs > 0 ? retryAfterMs : DEFAULT_WAIT_MS, DAY_MS);
-        if (code == 403) return BAD_KEY_PAUSE_MS;
-        return backoff(attempts + 1);
-    }
-
-    private static long retry(ReportQueue.Entry entry, File claimed, long nextAt) {
-        entry.retry(claimed, entry.attempts + 1, nextAt);
-        return nextAt;
-    }
-
-    /** The pause before the next try: a minute, then twice as long each time, at most six hours. */
     static long backoff(int attempts) {
         if (attempts <= 0) return 0;
-        long delay = RETRY_MIN_MS << Math.min(attempts - 1, 20);
-        return Math.min(delay, RETRY_MAX_MS);
+        return (attempts >= 3 ? 7 : 2) * DAY_MS;
     }
 
-    private static ReportPost.Answer post(Context context, ReportQueue.Entry entry, File claimed)
+    private static ReportPost.Answer post(Context context, ReportQueue.Entry entry, File claimed, ReportPost.Cancellation cancellation)
             throws IOException {
-        Map<String, String> metadata = entry.metadata();
+        Map<String, String> headers = headers(entry, claimed);
+        headers.put("X-Install-Id", ErrorReports.installId(context));
+        if (cancellation != null) headers.put("X-Kind", "uptime");
+        byte[] body = gzipped(claimed);
+        if (!online(context) || (cancellation != null ? cancellation.cancelled : !ErrorReports.isConsentEnabled(context))) {
+            return null;
+        }
+        return ReportPost.send(ErrorReports.ENDPOINT, headers, body, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, cancellation);
+    }
+
+    static Map<String, String> headers(ReportQueue.Entry entry, File claimed) throws IOException {
+        Map<String, String> metadata = ReportQueue.readMetadata(claimed);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/gzip");
         headers.put("X-App", ErrorReports.APP);
         headers.put("X-App-Key", ErrorReports.APP_KEY);
-        headers.put("X-Install-Id", ErrorReports.installId(context));
         headers.put("X-Kind", value(metadata, "kind", "manual"));
         put(headers, "X-App-Version", metadata.get("version"));
         put(headers, "X-Build", metadata.get("build"));
@@ -157,8 +251,7 @@ final class ReportSender {
         put(headers, "X-Device", metadata.get("device"));
         String comment = entry.comment();
         if (!comment.isEmpty()) headers.put("X-Comment", URLEncoder.encode(comment, "UTF-8"));
-        byte[] body = gzipped(claimed);
-        return ReportPost.send(ErrorReports.ENDPOINT, headers, body, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+        return headers;
     }
 
     private static String value(Map<String, String> metadata, String key, String fallback) {
@@ -183,14 +276,33 @@ final class ReportSender {
     /** The text of the report, gzipped; the header of the queue file is not sent. */
     static byte[] gzipped(File report) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzip = new GZIPOutputStream(out);
-             InputStream in = new FileInputStream(report)) {
+        if ("gzip".equals(ReportQueue.readMetadata(report).get("encoding"))) {
+            copyBody(report, out);
+        } else {
+            writeGzip(report, out);
+        }
+        return out.toByteArray();
+    }
+
+    // Keep the destination open for fsync before atomic publication.
+    static void writeGzip(File source, OutputStream destination) throws IOException {
+        try (GZIPOutputStream gzip = new GZIPOutputStream(new java.io.FilterOutputStream(destination) {
+            @Override public void close() throws IOException { flush(); }
+            @Override public void write(byte[] bytes, int off, int len) throws IOException {
+                out.write(bytes, off, len);
+            }
+        }, 16 * 1024)) {
+            copyBody(source, gzip);
+        }
+    }
+
+    private static void copyBody(File source, OutputStream destination) throws IOException {
+        try (InputStream in = new FileInputStream(source)) {
             skipHeader(in);
             byte[] buffer = new byte[16 * 1024];
             int count;
-            while ((count = in.read(buffer)) > 0) gzip.write(buffer, 0, count);
+            while ((count = in.read(buffer)) > 0) destination.write(buffer, 0, count);
         }
-        return out.toByteArray();
     }
 
     private static void skipHeader(InputStream in) throws IOException {

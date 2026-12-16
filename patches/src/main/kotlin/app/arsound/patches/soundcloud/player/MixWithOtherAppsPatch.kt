@@ -7,7 +7,6 @@ import app.arsound.patches.soundcloud.misc.hooks.wrapEveryReturn
 import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
-import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.fieldReference
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
@@ -122,11 +121,14 @@ val mixWithOtherAppsPatch = bytecodePatch {
             addInstruction(abandonIndex + 1, "invoke-static {}, $AUDIO_FOCUS_GUARD->onAbandon()V")
         }
 
-        // The guard learns about every focus change (gain, loss, transient loss) from the app's listener.
-        audioFocusListenerMethod.addInstructions(
-            0,
-            "invoke-static { p1 }, $AUDIO_FOCUS_GUARD->onFocusChange(I)V",
-        )
+        // The synthetic listener also serves Media3. Only LocalPlayback owns the guarded request.
+        audioFocusListenerMethod.apply {
+            val localCast = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.CHECK_CAST && (this as? ReferenceInstruction)?.reference?.toString() ==
+                    "Lcom/soundcloud/android/playback/players/playback/local/LocalPlayback;"
+            }
+            addInstruction(localCast + 1, "invoke-static { p1 }, $AUDIO_FOCUS_GUARD->onFocusChange(I)V")
+        }
 
         // A STATE_ENDED event of a paused player is the echo of the track that already ended: it must not
         // trigger a second completion that skips the next track.

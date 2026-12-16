@@ -4,6 +4,7 @@ import static app.revanced.extension.soundcloud.shared.Lang.text;
 
 import android.widget.LinearLayout;
 
+import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.debug.ErrorReports;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 
@@ -50,17 +51,12 @@ final class ReportsScreen extends SectionScreen {
         list.addView(ui.createSubHeading(text("Отчёты об ошибках", "Error reports")));
         list.addView(ui.createToggleRow(
                 text("Отправлять отчёты об ошибках", "Send error reports"),
-                text("По умолчанию выключено: без вашего согласия ничего не отправляется и не ставится в очередь. "
-                                + "С согласия приложение при сбое отправляет отчёт на arapplications.ru: журнал приложения, "
-                                + "сведения о телефоне и сети и ошибку, из-за которой оно закрылось. Ник и почта аккаунта, "
-                                + "токены, пароли и cookie скрываются перед отправкой. Неудачная отправка повторяется с "
-                                + "паузами (до нескольких часов), успешная удаляет отчёт из очереди. Выключение удаляет очередь.",
-                        "Off by default: nothing is sent or even queued without your consent. With it, the app sends a "
-                                + "report of a crash to arapplications.ru: the app's log, some facts about the phone and the "
-                                + "network, and the error that closed it. The account's name and e-mail, tokens, passwords "
-                                + "and cookies are hidden before sending. A failed sending is retried with pauses (up to "
-                                + "several hours), a successful one deletes the report from the queue. Turning this off "
-                                + "deletes the queue."),
+                text("Отчёты о сбоях выключены по умолчанию. Если включить, приложение отправит на arapplications.ru "
+                                + "журнал приложения, сведения о телефоне и сети и причину сбоя. Ник, почта, токены, пароли "
+                                + "и cookie скрываются. После подтверждения сервера отчёт удаляется. Выключение очищает очередь отчётов.",
+                        "Crash reports are off by default. When enabled, the app sends its log, device and network details "
+                                + "and the cause of the crash to arapplications.ru. Your username, email, tokens, passwords "
+                                + "and cookies are masked. Reports are deleted after confirmation. Turning this off clears pending reports."),
                 BoolSettings.ERROR_REPORTS_ENABLED,
                 (button, checked) -> {
                     if (checked) ErrorReports.onConsentGiven(activity);
@@ -73,21 +69,34 @@ final class ReportsScreen extends SectionScreen {
                         "Shows exactly what will be sent and lets you add a comment."),
                 view -> ReportDialog.show(ui)).icon("export"));
 
-        list.addView(ui.createActionRow(
+        ActionRow queueRow = ui.createActionRow(
                 text("Очередь отправки", "The sending queue"),
-                queuedText(),
-                view -> new ArsoundDialog(activity)
-                        .setTitle(text("Очередь отправки", "The sending queue"))
-                        .setMessage(queuedText() + " " + text(
-                                "Отправка повторяется при неудаче с паузами (до нескольких часов). Выключение переключателя выше удаляет очередь.",
-                                "A failed sending is retried with pauses (up to several hours). Turning the switch above off deletes the queue."))
-                        .setPositiveButton(text("Отправить сейчас", "Send now"), (dialog, which) -> ErrorReports.sendNow(activity))
-                        .setNegativeButton(text("Закрыть", "Close"), null)
-                        .show()).icon("update"));
+                text("Считаю…", "Counting…"),
+                view -> openQueue());
+        list.addView(queueRow.icon("update"));
+        // The queue is a folder: count it off the UI thread and fill the row when the number is there.
+        ui.fillInBackground(() -> {
+            int count = ErrorReports.queuedCount(activity);
+            Utils.runOnMainThread(() -> queueRow.description().setText(queuedText(count)));
+        });
     }
 
-    private String queuedText() {
-        int count = ErrorReports.queuedCount(activity);
+    private void openQueue() {
+        ui.fillInBackground(() -> {
+            int count = ErrorReports.queuedCount(activity);
+            Utils.runOnMainThread(() -> new ArsoundDialog(activity)
+                    .setTitle(text("Очередь отправки", "The sending queue"))
+                    .setMessage(queuedText(count) + " " + text(
+                            "Отправка только онлайн. После ошибки повтор через 48 часов, после трёх ошибок подряд — раз в неделю. Выключение очищает очередь отчётов.",
+                            "Uploads require internet access. Retries wait 48 hours, then a week after three consecutive failures. Turning this off clears pending reports."))
+                    .setPositiveButton(text("Отправить сейчас", "Send now"),
+                            (dialog, which) -> ErrorReports.sendNow(activity, true))
+                    .setNegativeButton(text("Закрыть", "Close"), null)
+                    .show());
+        });
+    }
+
+    private static String queuedText(int count) {
         return count == 0
                 ? text("Очередь пуста", "The queue is empty")
                 : text("Ждут отправки: ", "Waiting to be sent: ") + count;

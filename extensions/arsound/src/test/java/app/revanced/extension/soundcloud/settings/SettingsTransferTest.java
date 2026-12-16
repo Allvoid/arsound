@@ -617,4 +617,19 @@ public class SettingsTransferTest {
         TransferChanges changes = SettingsTransfer.plan(backup, new LinkedHashMap<>());
         assertFalse(changes.writes.get("arsound_local_additions").containsKey("additions"));
     }
+
+    @Test
+    public void consentStaysLocalEvenWithAnOlderBackup() throws Exception {
+        for (boolean local : new boolean[]{true, false}) {
+            for (String key : new String[]{Settings.ERROR_REPORTS_ENABLED, Settings.UPTIME_LOGS}) {
+                Map<String, Map<String, ?>> here = phone(SETTINGS, map(key, local, "crossfade", false));
+                assertFalse(SettingsTransfer.export(here, "1", "2026-12-12").json.contains(key));
+                TransferBackup old = SettingsTransfer.parse(fileWith(SETTINGS,
+                        "\"boolean\": {\"" + key + "\": " + !local + ", \"crossfade\": true}"));
+                TransferChanges changes = SettingsTransfer.plan(old, here);
+                assertEquals(map("crossfade", true), changes.writesOf(SETTINGS));
+                assertFalse(changes.removalsOf(SETTINGS).contains(key));
+            }
+        }
+    }
 }

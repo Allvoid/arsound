@@ -70,7 +70,7 @@ final class ReportBody {
         }
     }
 
-    private static RedactingStream.Redactor redactor(Context context) {
+    static RedactingStream.Redactor redactor(Context context) {
         AccountMask account = AccountMask.forContext(context);
         return line -> account.apply(SecretRedactor.redact(line));
     }

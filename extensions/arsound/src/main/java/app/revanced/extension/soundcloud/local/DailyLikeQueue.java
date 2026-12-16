@@ -115,6 +115,17 @@ public final class DailyLikeQueue {
         return current != null && !current.isEmpty();
     }
 
+    /**
+     * Whether the day's allowance is what stops the likes: the queue has tracks and nothing is left for today.
+     * False when the queue is empty, busy or offline, which are the other reasons a run gives nothing.
+     */
+    public static boolean limitReached() {
+        synchronized (LOCK) {
+            LikeQueueState current = load();
+            return current != null && !current.isEmpty() && current.allowance(moment()) == 0;
+        }
+    }
+
     /** The queue of the account signed in is dropped: the user does not want the rest of its likes. */
     public static boolean clear() {
         synchronized (LOCK) {
@@ -355,9 +366,9 @@ public final class DailyLikeQueue {
             Context context = Utils.getContext();
             if (context == null) return;
             Utils.runOnMainThread(() -> Toast.makeText(context,
-                    text("Дневной лимит лайков занят переносом треков: ваш лайк может не сохраниться. Перенесённые треки "
+                    text("Дневной лимит лайков занят очередью лайков: ваш лайк может не сохраниться. Треки из очереди "
                                     + "лайкаются по " + LikeQueueState.PER_DAY + " в день.",
-                            "The daily like limit is used by the track transfer: your like may not be kept. Transferred "
+                            "The daily like limit is used by the like queue: your like may not be kept. Queued "
                                     + "tracks are liked " + LikeQueueState.PER_DAY + " a day."),
                     Toast.LENGTH_LONG).show());
         } catch (Throwable ex) {

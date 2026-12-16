@@ -20,13 +20,13 @@ public class ReportSenderTest {
     public TemporaryFolder folder = new TemporaryFolder();
 
     @Test
-    public void thePauseDoublesUpToSixHours() {
+    public void weeklyFromThirdFailure() {
+        long day = 86_400_000L;
         assertEquals(0, ReportSender.backoff(0));
-        assertEquals(60_000, ReportSender.backoff(1));
-        assertEquals(120_000, ReportSender.backoff(2));
-        assertEquals(240_000, ReportSender.backoff(3));
-        assertEquals(6L * 60 * 60 * 1000, ReportSender.backoff(20));
-        assertEquals(6L * 60 * 60 * 1000, ReportSender.backoff(1000));
+        assertEquals(2 * day, ReportSender.backoff(1));
+        assertEquals(2 * day, ReportSender.backoff(2));
+        assertEquals(7 * day, ReportSender.backoff(3));
+        assertEquals(7 * day, ReportSender.backoff(1000));
     }
 
     @Test
@@ -49,15 +49,24 @@ public class ReportSenderTest {
     }
 
     @Test
-    public void thePauseFollowsTheAnswer() {
-        long day = 24L * 60 * 60 * 1000;
-        assertEquals(120_000, ReportSender.pauseMs(429, 120_000, 0));
-        // A busy server that does not say how long: a quarter of an hour, never more than a day.
-        assertEquals(15 * 60_000, ReportSender.pauseMs(429, 0, 0));
-        assertEquals(day, ReportSender.pauseMs(429, 7 * day, 0));
-        assertEquals(day, ReportSender.pauseMs(403, 0, 0));
-        assertEquals(60_000, ReportSender.pauseMs(503, 0, 0));
-        assertEquals(120_000, ReportSender.pauseMs(503, 0, 1));
+    public void aTransportFailureAndTimeoutAreRetried() {
+        assertEquals(ReportSender.Outcome.RETRY, ReportSender.outcome(0));
+        assertEquals(ReportSender.Outcome.RETRY, ReportSender.outcome(408));
+    }
+
+    @Test
+    public void theServerWaitIsUsedWhenItSaysOne() {
+        long day = 86_400_000L;
+        TempQueue queue = new TempQueue();
+        ReportQueue.Entry entry = queue.entry();
+        File claimed = entry.claim();
+        // A 429 with Retry-After: the server's number, not our own 48 hours.
+        long soon = ReportSender.finish(entry, claimed, false, new ReportPost.Answer(429, 60_000, ""), 1000, 0);
+        assertEquals(61_000, soon);
+        // Without one, the usual pause grows.
+        ReportQueue.Entry next = queue.entry();
+        assertEquals(1000 + 2 * day,
+                ReportSender.finish(next, next.claim(), false, new ReportPost.Answer(503, 0, ""), 1000, 0));
     }
 
     @Test
@@ -77,6 +86,73 @@ public class ReportSenderTest {
             int count;
             while ((count = in.read(buffer)) > 0) text.write(buffer, 0, count);
             assertEquals("the body\nwith two lines\n", text.toString("UTF-8"));
+        }
+    }
+
+    @Test
+    public void theFailureCountOfTheLogsStaysInTheirQueue() {
+        long day = 86_400_000L;
+        TempQueue queue = new TempQueue();
+        // An uptime part inherits the logs' carried failures: a week from three.
+        ReportQueue.Entry uptime = queue.entry();
+        assertEquals(1000 + 7 * day,
+                ReportSender.finish(uptime, uptime.claim(), true, new ReportPost.Answer(503, 0, ""), 1000, 3));
+        // A crash report does not: 48 hours, as its own first failure.
+        ReportQueue.Entry report = queue.entry();
+        assertEquals(1000 + 2 * day,
+                ReportSender.finish(report, report.claim(), false, new ReportPost.Answer(503, 0, ""), 1000, 3));
+    }
+
+    @Test
+    public void aCutReportIsTriedAgainSoonAndAnUptimePartIsNot() {
+        long day = 86_400_000L;
+        TempQueue queue = new TempQueue();
+        ReportQueue.Entry entry = queue.entry(300 * 1024);
+        // 413: the body is cut in half, so the smaller one is tried in a minute, not after 48 hours.
+        assertEquals(61_000,
+                ReportSender.finish(entry, entry.claim(), false, new ReportPost.Answer(413, 0, ""), 1000, 0));
+        // An uptime part is never cut (its bytes are kept): the usual pause.
+        ReportQueue.Entry part = queue.entry(300 * 1024);
+        assertEquals(1000 + 2 * day,
+                ReportSender.finish(part, part.claim(), true, new ReportPost.Answer(413, 0, ""), 1000, 0));
+        // A report too small to cut is dropped, not paused for days.
+        ReportQueue.Entry small = queue.entry(1024);
+        assertEquals(0,
+                ReportSender.finish(small, small.claim(), false, new ReportPost.Answer(413, 0, ""), 1000, 0));
+    }
+
+    /** A queue with reports in it, added one after another. */
+    private static final class TempQueue {
+        private final ReportQueue queue;
+        private int made;
+
+        TempQueue() {
+            try {
+                queue = new ReportQueue(java.nio.file.Files.createTempDirectory("report-sender").toFile());
+            } catch (java.io.IOException ex) {
+                throw new IllegalStateException(ex);
+            }
+        }
+
+        ReportQueue.Entry entry() {
+            return entry(5);
+        }
+
+        /** A report whose body is about [bytes] long, made of whole lines (so it can be cut at one). */
+        ReportQueue.Entry entry(int bytes) {
+            try {
+                File draft = queue.newDraft();
+                try (FileOutputStream out = new FileOutputStream(draft)) {
+                    ReportQueue.writeHeader(out, Collections.singletonMap("kind", "crash"));
+                    String line = new String(new char[79]).replace('\0', 'x') + "\n";
+                    for (int written = 0; written < bytes; written += line.length()) {
+                        out.write(line.getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+                return queue.publish(draft, "", "t" + (++made));
+            } catch (java.io.IOException ex) {
+                throw new IllegalStateException(ex);
+            }
         }
     }
 }

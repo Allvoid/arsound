@@ -635,18 +635,43 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
             return;
         }
         Map<String, Object> urns = new LinkedHashMap<>(selectedUrns);
+        int remoteCount = 0;
+        for (String urn : urns.keySet()) {
+            if (urn.startsWith("soundcloud:tracks:")) remoteCount++;
+        }
+        if (remoteCount > LikeQueueState.PER_DAY) {
+            int count = remoteCount;
+            new ArsoundDialog(context)
+                    .setTitle(text("Лайкнуть " + count + " треков?", "Like " + count + " tracks?"))
+                    .setMessage(text(
+                            "SoundCloud ограничивает лайки (примерно " + LikeQueueState.PER_DAY + " в сутки) и при "
+                                    + "превышении блокирует их на день. До " + LikeQueueState.PER_DAY
+                                    + " треков пролайкаются сейчас, остальные — автоматически в следующие дни.",
+                            "SoundCloud limits likes (about " + LikeQueueState.PER_DAY + " a day) and blocks liking "
+                                    + "for a day when exceeded. Up to " + LikeQueueState.PER_DAY
+                                    + " tracks will be liked now, the rest automatically on the following days."))
+                    .setPositiveButton(text("В очередь", "Queue"), (d, w) -> startLikeSelected(context, urns))
+                    .setNegativeButton(text("Отмена", "Cancel"), null)
+                    .show();
+            return;
+        }
+        startLikeSelected(context, urns);
+    }
+
+    private void startLikeSelected(Context context, Map<String, Object> urns) {
         reorder.exitMode();
         Toasts.showLong(context, text("Лайкаю треки: " + urns.size() + "…", "Liking " + urns.size() + " tracks…"));
+        Context appContext = context.getApplicationContext();
         Utils.runOnBackgroundThread(() -> {
             int liked = 0;
             int already = 0;
             int failed = 0;
+            int queued = 0;
+            int remoteLikedNow = 0;
+            boolean remoteNotReady = false;
+            boolean alreadyQueued = false;
             try {
                 List<String> remote = new ArrayList<>();
-                for (String urn : urns.keySet()) {
-                    if (urn.startsWith("soundcloud:tracks:")) remote.add(urn);
-                }
-                Set<String> existing = remote.isEmpty() ? null : SoundCloudLikes.alreadyLiked(remote);
                 for (Map.Entry<String, Object> entry : urns.entrySet()) {
                     String urn = entry.getKey();
                     if (Urns.isLocalFile(entry.getValue())) {
@@ -658,39 +683,84 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
                         if (file != null && ImportedLikes.likedFiles().contains(file)) already++;
                         else if (file != null && ImportedLikes.setLiked(file, true)) liked++;
                         else failed++;
-                        continue;
-                    }
-                    if (!urn.startsWith("soundcloud:tracks:")) {
-                        failed++;
-                        continue;
-                    }
-                    if (existing != null && existing.contains(urn)) {
-                        already++;
-                        continue;
-                    }
-                    Throwable err = SoundCloudLikes.like(urn);
-                    if (err == null) {
-                        liked++;
+                    } else if (urn.startsWith("soundcloud:tracks:")) {
+                        remote.add(urn);
                     } else {
                         failed++;
-                        Logger.printInfo(() -> "Multi-select like failed for " + urn + ": " + err);
                     }
                 }
+                if (!remote.isEmpty()) {
+                    if (!SoundCloudLikes.isReady()) {
+                        remoteNotReady = true;
+                        failed += remote.size();
+                    } else {
+                        Set<String> existing = SoundCloudLikes.alreadyLiked(remote);
+                        List<String> toLike = new ArrayList<>();
+                        for (String urn : remote) {
+                            if (existing != null && existing.contains(urn)) already++;
+                            else toLike.add(urn);
+                        }
+                        if (!toLike.isEmpty()) {
+                            queued = DailyLikeQueue.enqueue(toLike, existing == null ? Collections.emptySet() : existing);
+                            if (queued == 0) {
+                                if (DailyLikeQueue.hasQueue()) alreadyQueued = true;
+                                else failed += toLike.size();
+                            } else {
+                                Set<String> ours = new LinkedHashSet<>(toLike);
+                                int[] given = {0};
+                                DailyLikeQueue.runBatch(urn -> {
+                                    if (ours.contains(urn)) given[0]++;
+                                });
+                                remoteLikedNow = given[0];
+                                liked += remoteLikedNow;
+                            }
+                        }
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
             } catch (Exception ex) {
                 Logger.printException(() -> "Multi-select like failed", ex);
-                Toasts.showLongOnMainThread(context.getApplicationContext(),
+                Toasts.showLongOnMainThread(appContext,
                         text("Не удалось поставить лайки", "Could not like the tracks"));
                 return;
             }
             HeartRefresh.emitAgain();
-            int l = liked;
-            int a = already;
-            int f = failed;
-            String msg = f == 0
-                    ? text("Лайкнуто: " + l + (a > 0 ? " (уже в лайках: " + a + ")" : ""),
-                    "Liked: " + l + (a > 0 ? " (already liked: " + a + ")" : ""))
-                    : text("Лайкнуто: " + l + ", ошибок: " + f, "Liked: " + l + ", failed: " + f);
-            Toasts.showLongOnMainThread(context.getApplicationContext(), msg);
+            int remaining = Math.max(0, queued - remoteLikedNow);
+            String msg;
+            if (remoteNotReady && liked == 0) {
+                msg = text("Сервис лайков ещё не готов, попробуйте чуть позже",
+                        "Like service is not ready yet, try again shortly");
+            } else if (remaining > 0) {
+                final boolean limit = DailyLikeQueue.limitReached();
+                if (liked > 0) {
+                    msg = text("Лайкнуто сейчас: " + liked + ". Ещё " + remaining + " в очереди"
+                                    + (limit ? " — по " + LikeQueueState.PER_DAY + " в сутки" : ""),
+                            "Liked now: " + liked + ". " + remaining + " more queued"
+                                    + (limit ? " — " + LikeQueueState.PER_DAY + " a day" : ""));
+                } else if (limit) {
+                    msg = text("Дневной лимит (" + LikeQueueState.PER_DAY + "/сутки) уже выбран. "
+                                    + remaining + " треков в очереди — пролайкаются позже",
+                            "Daily limit (" + LikeQueueState.PER_DAY + "/day) reached. "
+                                    + remaining + " tracks queued for later");
+                } else {
+                    // Not the limit: no network, or the like service is busy with another run.
+                    msg = text("Сейчас лайкнуть не получилось (нет сети или сервис занят): "
+                                    + remaining + " треков остались в очереди",
+                            "Could not like now (offline or the service is busy): "
+                                    + remaining + " tracks stay queued");
+                }
+            } else if (alreadyQueued && liked == 0) {
+                msg = text("Эти треки уже в очереди лайков", "These tracks are already in the like queue");
+            } else if (failed == 0) {
+                msg = text("Лайкнуто: " + liked + (already > 0 ? " (уже в лайках: " + already + ")" : ""),
+                        "Liked: " + liked + (already > 0 ? " (already liked: " + already + ")" : ""));
+            } else {
+                msg = text("Лайкнуто: " + liked + ", ошибок: " + failed,
+                        "Liked: " + liked + ", failed: " + failed);
+            }
+            Toasts.showLongOnMainThread(appContext, msg);
         });
     }
 

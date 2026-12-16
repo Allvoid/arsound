@@ -236,6 +236,7 @@ public final class NetworkPatch {
                     throw ex;
                 }
                 LikeWrites.watch(host, path, request, response);
+                CloudFrontBlock.watch(host, path, response);
                 return response;
             } catch (InvocationTargetException ex) {
                 throw unwrap(ex.getCause());

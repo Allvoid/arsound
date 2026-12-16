@@ -9,6 +9,7 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
+import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.returnType
@@ -19,6 +20,16 @@ import app.arsound.patches.soundcloud.misc.settings.settingsPatch
 
 private const val EXTENSION_CLASS_DESCRIPTOR =
     "Lapp/revanced/extension/soundcloud/player/StreamCache;"
+
+private const val PRELOADER = "Lcom/soundcloud/android/exoplayer/DefaultExoPlayerPreloader;"
+private const val PRELOAD_ITEM = "Lcom/soundcloud/android/playback/core/PreloadItem;"
+
+private val BytecodePatchContext.preloadStreamMethod by gettingFirstMethodDeclaratively {
+    definingClass(PRELOADER)
+    name("b")
+    parameterTypes("Lcom/soundcloud/android/playback/core/PreloadItem;")
+    returnType("Lio/reactivex/rxjava3/core/Single;")
+}
 
 /** Size of the stream cache: 120 MB in ad countries, 500 MB elsewhere. */
 private val BytecodePatchContext.cacheSizeMethod by gettingFirstMethodDeclaratively {
@@ -65,6 +76,27 @@ val streamCachePatch = bytecodePatch {
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
 
     apply {
+        // SoundCloud preloads only the progressive alternative. Use the same candidate and
+        // cache factory for the HLS stream actually selected by BaseExoPlayer.
+        preloadStreamMethod.apply {
+            val instructions = implementation!!.instructions.toList()
+            // The stream of the item being preloaded: preloadItem.A0(), not a method of the preloader.
+            // (An interface call: the exact opcode is invoke-interface.)
+            val index = instructions.indexOfFirst {
+                it.methodReference?.name == "A0" && it.methodReference?.definingClass == PRELOAD_ITEM
+            }
+            if (index < 0) throw PatchException("Missing progressive preload")
+            // p0 and p1 are contiguous, so a ranged call needs no scratch register: no assumptions
+            // about which registers are dead here, and it works when the parameters are above v15.
+            // HlsStartPreload finds the provider field by its type (its name is obfuscated).
+            addInstructions(
+                index,
+                """
+                    invoke-static/range { p0 .. p1 }, Lapp/revanced/extension/soundcloud/player/HlsStartPreload;->onPreload(Ljava/lang/Object;Ljava/lang/Object;)V
+                """,
+            )
+        }
+
         // A size set by the user replaces the default one; the size is a long, so the guard returns it from a pair.
         cacheSizeMethod.insertGuard(
             "invoke-static { }, $EXTENSION_CLASS_DESCRIPTOR->hasCustomSize()Z",

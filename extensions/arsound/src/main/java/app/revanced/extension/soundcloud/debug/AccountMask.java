@@ -7,8 +7,6 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.List;
 
-import app.revanced.extension.shared.Logger;
-
 /**
  * Hides the signed-in SoundCloud account in a report: its name (as Android keeps it, and the short name shown in the
  * app) and its e-mail. A report is read by a person, and the account name says who the user is even when every token
@@ -40,9 +38,8 @@ final class AccountMask {
                 add(mask.names, shownName(account.name));
                 add(mask.emails, manager.getUserData(account, EMAIL));
             }
-        } catch (Exception ex) {
-            // No account read is still a report worth sending; the other masks stay.
-            Logger.printException(() -> "Error report: could not read the account to hide it", ex);
+        } catch (Exception ignored) {
+            // Never call Logger here: it can show a toast and re-enter this log.
         }
         return mask;
     }

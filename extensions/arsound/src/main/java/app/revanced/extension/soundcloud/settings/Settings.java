@@ -17,6 +17,8 @@ import app.revanced.extension.shared.Utils;
 public final class Settings {
     private static final String PREFERENCES_NAME = "revanced_soundcloud";
 
+    public static final boolean UPTIME_LOGS_DEFAULT = true;
+    public static final String UPTIME_LOGS = "uptime_logs_enabled";
     public static final String TELEMETRY_ENABLED = "telemetry_enabled";
 
     /** Sends error reports to the developer's server, only with the user's consent. Off by default. */

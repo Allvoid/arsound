@@ -30,6 +30,8 @@ public class ReportQueueTest {
         metadata.put("kind", "crash");
         metadata.put("version", "1.3.6");
         metadata.put("device", "Test Phone");
+        metadata.put("os", "17");
+        metadata.put("build", "123");
         try (FileOutputStream out = new FileOutputStream(draft)) {
             ReportQueue.writeHeader(out, metadata);
             out.write(body.getBytes(StandardCharsets.UTF_8));
@@ -49,8 +51,8 @@ public class ReportQueueTest {
         ReportQueue.Entry entry = queue.publish(draft(queue, "line one\nline two\n"), "my comment", "tag1");
         assertNotNull(entry);
         assertEquals(1, queue.count());
-        assertEquals("crash", entry.metadata().get("kind"));
-        assertEquals("1.3.6", entry.metadata().get("version"));
+        assertEquals("crash", ReportQueue.readMetadata(entry.file).get("kind"));
+        assertEquals("1.3.6", ReportQueue.readMetadata(entry.file).get("version"));
         assertEquals("my comment", entry.comment());
         assertEquals("line one\nline two\n", body(entry.baseFile()));
     }
@@ -145,5 +147,39 @@ public class ReportQueueTest {
         assertEquals(0, queue.count());
         File[] left = queue.directory().listFiles();
         assertTrue(left == null || left.length == 0);
+    }
+
+    @Test
+    public void aFreshlyListedReportSuppliesHeadersAfterClaim() throws Exception {
+        ReportQueue queue = queue();
+        queue.publish(draft(queue, "body"), "my comment", "tag1");
+        ReportQueue.Entry entry = queue.entries().get(0);
+        Map<String, String> headers = ReportSender.headers(entry, entry.claim());
+        assertEquals("crash", headers.get("X-Kind"));
+        assertEquals("1.3.6", headers.get("X-App-Version"));
+        assertEquals("123", headers.get("X-Build"));
+        assertEquals("17", headers.get("X-OS"));
+        assertEquals("Test Phone", headers.get("X-Device"));
+        assertEquals("my+comment", headers.get("X-Comment"));
+    }
+
+    @Test
+    public void retryAndRestartKeepTheCommentAndScheduleRecovery() throws Exception {
+        ReportQueue queue = queue();
+        ReportQueue.Entry entry = queue.publish(draft(queue, "body"), "note", "tag1");
+        entry.retry(entry.claim(), 1, 123);
+        ReportQueue.Entry retry = queue.entries().get(0);
+        assertEquals("note", retry.comment());
+        File claimed = retry.claim();
+        long start = claimed.lastModified();
+        long timeout = 15 * 60_000;
+        ReportQueue restarted = new ReportQueue(queue.directory());
+        assertEquals(start + timeout, restarted.recoverStale(start + 60_000, timeout));
+        assertEquals(0, restarted.count());
+        assertEquals(0, restarted.recoverStale(start + timeout, timeout));
+        ReportQueue.Entry recovered = restarted.entries().get(0);
+        assertEquals("note", recovered.comment());
+        recovered.sent(recovered.claim());
+        assertEquals(0, queue.directory().list().length);
     }
 }

@@ -20,7 +20,7 @@ public final class SecretRedactor {
      */
     private static final String SECRET_NAMES =
             "access_token|refresh_token|id_token|oauth_token|auth_token|client_secret|code_verifier|password"
-                    + "|session_id|sessionid|sc_session|po_token|pot"
+                    + "|session_id|sessionid|sc_session|po_token|pot|token|api_key|api_sig|session_key|sk|secret"
                     + "|track_authorization|Policy|Signature|Key-Pair-Id";
 
     /** The sign-in callback addresses: everything after the question mark (or the hash) is the code or the token. */
@@ -39,6 +39,19 @@ public final class SecretRedactor {
     private static final Pattern COOKIE = Pattern.compile(
             "\\b((?:Set-)?Cookie\\s*:\\s*)[^\\r\\n]+", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern CREDENTIAL_HEADER = Pattern.compile(
+            "\\b((?:Proxy-)?Authorization\\s*:\\s*(?:(?:OAuth|Bearer|Basic|Token)\\s+)?)[^\\s,;]+",
+            Pattern.CASE_INSENSITIVE);
+    /** {@code X-API-Key: abc} (Wallhaven): a key in a header of its own. */
+    private static final Pattern API_KEY_HEADER = Pattern.compile(
+            "\\b((?:X-)?API-Key\\s*:\\s*)[^\\s,;]+", Pattern.CASE_INSENSITIVE);
+    /** {@code \"access_token\":\"abc\"}: JSON inside a JSON string or a log line, where every quote is escaped. */
+    private static final Pattern ESCAPED_JSON_FIELD = Pattern.compile(
+            "(\\\\\"(?:" + SECRET_NAMES + ")\\\\\"\\s*:\\s*\\\\\")(?:[^\"\\\\]|\\\\.)*?(\\\\\")",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern USER_INFO = Pattern.compile(
+            "(\\b[a-z][a-z0-9+.-]*://)[^\\s/?#\"']+@", Pattern.CASE_INSENSITIVE);
+
     private SecretRedactor() {
     }
 
@@ -46,7 +59,11 @@ public final class SecretRedactor {
         String result = AUTH_CALLBACK.matcher(text).replaceAll("$1?" + MASK);
         result = PARAMETER.matcher(result).replaceAll("$1" + MASK);
         result = JSON_FIELD.matcher(result).replaceAll("$1" + MASK);
+        result = ESCAPED_JSON_FIELD.matcher(result).replaceAll("$1" + MASK + "$2");
         result = AUTHORIZATION.matcher(result).replaceAll("$1 " + MASK);
+        result = CREDENTIAL_HEADER.matcher(result).replaceAll("$1" + MASK);
+        result = API_KEY_HEADER.matcher(result).replaceAll("$1" + MASK);
+        result = USER_INFO.matcher(result).replaceAll("$1" + MASK + "@");
         return COOKIE.matcher(result).replaceAll("$1" + MASK);
     }
 }
