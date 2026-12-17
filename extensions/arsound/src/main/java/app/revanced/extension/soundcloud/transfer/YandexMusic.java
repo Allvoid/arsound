@@ -6,16 +6,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-import app.revanced.extension.soundcloud.network.StreamText;
+import app.revanced.extension.shared.requests.HttpCall;
 import app.revanced.extension.soundcloud.transfer.TransferSource.NotAvailableException;
 import app.revanced.extension.soundcloud.transfer.TransferSource.SignInExpiredException;
 
@@ -270,51 +268,28 @@ final class YandexMusic {
             // "Stop" works between the requests: a long list is read in dozens of them, and a request ignores it.
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Transfer stopped");
             if (attempt > 0) pause(attempt * 1_500L);
-            HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
             try {
-                connection.setConnectTimeout(10_000);
-                connection.setReadTimeout(20_000);
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setRequestProperty("Accept-Language", text("ru", "en"));
-                if (token != null) connection.setRequestProperty("Authorization", "OAuth " + token);
-                if (form != null) {
-                    connection.setRequestMethod("POST");
-                    connection.setDoOutput(true);
-                    connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-                    try (OutputStream out = connection.getOutputStream()) {
-                        out.write(form.getBytes(StandardCharsets.UTF_8));
-                    }
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Accept", "application/json");
+                headers.put("Accept-Language", text("ru", "en"));
+                if (token != null) headers.put("Authorization", "OAuth " + token);
+                if (form != null) headers.put("Content-Type", "application/x-www-form-urlencoded");
+                // The shared request: timeouts, headers, the bounded body and the connection closed on every path.
+                HttpCall.Answer answer = HttpCall.send(API + path, form == null ? "GET" : "POST", headers,
+                        form == null ? null : form.getBytes(StandardCharsets.UTF_8), 10_000, 20_000, true);
+                if (answer.code == 200) return answer.body;
+                if (answer.code == 401 && token != null) throw new SignInExpiredException("Yandex token expired");
+                if (answer.code == 400 || answer.code == 403 || answer.code == 404 || answer.code == 401) {
+                    throw new NotAvailableException("Yandex Music answered HTTP " + answer.code + " for " + path);
                 }
-                int code = connection.getResponseCode();
-                if (code == 200) {
-                    try (InputStream in = connection.getInputStream()) {
-                        return StreamText.readUtf8(in);
-                    }
-                }
-                drain(connection);
-                if (code == 401 && token != null) throw new SignInExpiredException("Yandex token expired");
-                if (code == 400 || code == 403 || code == 404 || code == 401) {
-                    throw new NotAvailableException("Yandex Music answered HTTP " + code + " for " + path);
-                }
-                failure = new IOException("Yandex Music answered HTTP " + code + " for " + path);
+                failure = new IOException("Yandex Music answered HTTP " + answer.code + " for " + path);
             } catch (NotAvailableException | SignInExpiredException ex) {
                 throw ex;
             } catch (IOException ex) {
                 failure = ex;
-            } finally {
-                connection.disconnect();
             }
         }
         throw failure;
-    }
-
-    private static void drain(HttpURLConnection connection) {
-        try (InputStream error = connection.getErrorStream()) {
-            if (error != null) while (error.read() != -1) {
-                // Nothing to keep.
-            }
-        } catch (IOException ignored) {
-        }
     }
 
     private static void pause(long ms) throws IOException {

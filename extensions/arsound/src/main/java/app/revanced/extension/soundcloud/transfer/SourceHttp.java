@@ -1,15 +1,11 @@
 package app.revanced.extension.soundcloud.transfer;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InterruptedIOException;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-import app.revanced.extension.soundcloud.network.StreamText;
+import app.revanced.extension.shared.requests.HttpCall;
 
 /** The POST requests of the VK and YouTube Music sources: tried three times, "Stop" honoured between the tries. */
 final class SourceHttp {
@@ -29,53 +25,30 @@ final class SourceHttp {
     /** The body of a 200 answer. */
     static String post(String url, Map<String, String> headers, String contentType, String body) throws IOException {
         IOException failure = null;
+        Map<String, String> withType = new java.util.HashMap<>(headers);
+        withType.put("Content-Type", contentType);
         for (int attempt = 0; attempt < 3; attempt++) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Transfer stopped");
             if (attempt > 0) pause(attempt * 1_500L);
-            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
             try {
-                connection.setConnectTimeout(10_000);
-                connection.setReadTimeout(20_000);
-                connection.setRequestMethod("POST");
-                // A redirect would carry the session's cookies and headers to wherever it leads.
-                connection.setInstanceFollowRedirects(false);
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", contentType);
-                for (Map.Entry<String, String> header : headers.entrySet()) {
-                    connection.setRequestProperty(header.getKey(), header.getValue());
+                // The shared request; no redirect is followed: it would carry the session's cookies and headers
+                // to wherever it leads.
+                HttpCall.Answer answer = HttpCall.send(url, "POST", withType, body.getBytes(StandardCharsets.UTF_8),
+                        10_000, 20_000, false);
+                if (answer.code == 200) return answer.body;
+                if (answer.code >= 300 && answer.code < 400) throw new StatusException(answer.code, url);
+                if (answer.code >= 400 && answer.code < 500 && answer.code != 408 && answer.code != 429) {
+                    throw new StatusException(answer.code, url);
                 }
-                try (OutputStream out = connection.getOutputStream()) {
-                    out.write(body.getBytes(StandardCharsets.UTF_8));
-                }
-                int code = connection.getResponseCode();
-                if (code == 200) {
-                    try (InputStream in = connection.getInputStream()) {
-                        return StreamText.readUtf8(in);
-                    }
-                }
-                drain(connection);
-                if (code >= 300 && code < 400) throw new StatusException(code, url);
-                if (code >= 400 && code < 500 && code != 408 && code != 429) throw new StatusException(code, url);
-                failure = new IOException("HTTP " + code + " for " + url);
+                failure = new IOException("HTTP " + answer.code + " for " + url);
             } catch (StatusException ex) {
                 throw ex;
             } catch (IOException ex) {
                 if (ex instanceof InterruptedIOException && Thread.currentThread().isInterrupted()) throw ex;
                 failure = ex;
-            } finally {
-                connection.disconnect();
             }
         }
         throw failure;
-    }
-
-    private static void drain(HttpURLConnection connection) {
-        try (InputStream error = connection.getErrorStream()) {
-            if (error != null) while (error.read() != -1) {
-                // Nothing to keep.
-            }
-        } catch (IOException ignored) {
-        }
     }
 
     static void pause(long ms) throws InterruptedIOException {
