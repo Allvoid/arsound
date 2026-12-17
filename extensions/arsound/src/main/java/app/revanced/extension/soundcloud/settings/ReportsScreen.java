@@ -84,15 +84,20 @@ final class ReportsScreen extends SectionScreen {
     private void openQueue() {
         ui.fillInBackground(() -> {
             int count = ErrorReports.queuedCount(activity);
-            Utils.runOnMainThread(() -> new ArsoundDialog(activity)
-                    .setTitle(text("Очередь отправки", "The sending queue"))
-                    .setMessage(queuedText(count) + " " + text(
-                            "Отправка только онлайн. После ошибки повтор через 48 часов, после трёх ошибок подряд — раз в неделю. Выключение очищает очередь отчётов.",
-                            "Uploads require internet access. Retries wait 48 hours, then a week after three consecutive failures. Turning this off clears pending reports."))
-                    .setPositiveButton(text("Отправить сейчас", "Send now"),
-                            (dialog, which) -> ErrorReports.sendNow(activity, true))
-                    .setNegativeButton(text("Закрыть", "Close"), null)
-                    .show());
+            Utils.runOnMainThread(() -> {
+                // The count takes a moment: the settings screen may be closing by now, and a dialog on a
+                // finished activity is a BadTokenException.
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                new ArsoundDialog(activity)
+                        .setTitle(text("Очередь отправки", "The sending queue"))
+                        .setMessage(queuedText(count) + " " + text(
+                                "Отправка только онлайн. После ошибки повтор через 48 часов, после трёх ошибок подряд — раз в неделю. Выключение очищает очередь отчётов.",
+                                "Uploads require internet access. Retries wait 48 hours, then a week after three consecutive failures. Turning this off clears pending reports."))
+                        .setPositiveButton(text("Отправить сейчас", "Send now"),
+                                (dialog, which) -> ErrorReports.sendNow(activity, true))
+                        .setNegativeButton(text("Закрыть", "Close"), null)
+                        .show();
+            });
         });
     }
 
