@@ -54,26 +54,30 @@ final class DeezerApi {
 
     private static JSONObject get(String path) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(15_000);
-        connection.setRequestProperty("User-Agent", "Arsound");
-        int code = connection.getResponseCode();
-        InputStream stream = code / 100 == 2 ? connection.getInputStream() : connection.getErrorStream();
-        String body = "";
-        if (stream != null) {
-            try (InputStream input = stream) {
-                body = StreamText.readUtf8(input);
-            }
-        }
-        JSONObject json;
         try {
-            json = body.isEmpty() ? new JSONObject() : new JSONObject(body);
-        } catch (JSONException ex) {
-            throw new IOException("Deezer sent a reply that is not JSON, HTTP " + code);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            connection.setRequestProperty("User-Agent", "Arsound");
+            int code = connection.getResponseCode();
+            InputStream stream = code / 100 == 2 ? connection.getInputStream() : connection.getErrorStream();
+            String body = "";
+            if (stream != null) {
+                try (InputStream input = stream) {
+                    body = StreamText.readUtf8(input);
+                }
+            }
+            JSONObject json;
+            try {
+                json = body.isEmpty() ? new JSONObject() : new JSONObject(body);
+            } catch (JSONException ex) {
+                throw new IOException("Deezer sent a reply that is not JSON, HTTP " + code);
+            }
+            // Deezer answers 200 with an "error" object for a wrong request.
+            if (json.has("error")) throw new IOException("Deezer error: " + json.optJSONObject("error"));
+            if (code / 100 != 2) throw new IOException("Deezer HTTP " + code);
+            return json;
+        } finally {
+            connection.disconnect();  // also on the error paths and on a timeout
         }
-        // Deezer answers 200 with an "error" object for a wrong request.
-        if (json.has("error")) throw new IOException("Deezer error: " + json.optJSONObject("error"));
-        if (code / 100 != 2) throw new IOException("Deezer HTTP " + code);
-        return json;
     }
 }
