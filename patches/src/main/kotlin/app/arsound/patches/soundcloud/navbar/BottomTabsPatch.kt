@@ -169,6 +169,9 @@ val bottomTabsPatch = bytecodePatch {
             val count = implementation!!.instructions.withIndex().firstOrNull { (index, instruction) ->
                 instruction.opcode == Opcode.CONST_4 &&
                     (instruction as NarrowLiteralInstruction).narrowLiteral == STOCK_STACKS &&
+                    // Bounds before the look-ahead: a const/4 near the end would throw IndexOutOfBounds
+                    // instead of the PatchException below.
+                    index + 2 < implementation!!.instructions.size &&
                     getInstruction(index + 1).opcode == Opcode.IF_GE &&
                     getInstruction(index + 2).let {
                         it.opcode == Opcode.NEW_INSTANCE && (it as ReferenceInstruction).reference.toString() == "Ljava/util/Stack;"

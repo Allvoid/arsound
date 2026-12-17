@@ -80,6 +80,10 @@ private fun Method.findInstructionIndexFromToString(fieldName: String): Int {
         fieldSetOpcode == MOVE_RESULT_WIDE ||
         fieldSetOpcode == MOVE_RESULT_OBJECT
     ) {
+        if (fieldSetIndex == 0 || !getInstruction(fieldSetIndex - 1).opcode.name.startsWith("INVOKE")) {
+            // A move-result must follow its call: without this the caller got index -1 or another instruction.
+            throw IllegalArgumentException("A move-result without its call before it in: $this")
+        }
         fieldSetIndex--
     }
 
@@ -682,10 +686,8 @@ fun Method.cloneMutableAndPreserveParameters() =
  * **Fingerprint match indexes will be increased positively by [numberOfParameterRegistersLogical]**.
  */
 fun Method.cloneMutableAndPreserveParameters(mutableClassDef : MutableClassDef) : MutableMethod {
-    check (!AccessFlags.STATIC.isSet(accessFlags) || parameters.isNotEmpty()) {
-        "Static methods have no parameter registers to preserve"
-    }
-
+    // No check on static methods: their parameters are p0.. just the same, and a static method with no
+    // parameters needs no extra register at all (the old check refused exactly that harmless case).
     val clonedMethod = cloneMutable(
         additionalRegisters = numberOfParameterRegisters
     )
