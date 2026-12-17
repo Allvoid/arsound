@@ -10,8 +10,10 @@ public class PcmConverterTest {
         short[] stereo = {16384, 0, -32768, 32767};
         float[] mono = new float[2];
         PcmConverter.monoFromShorts(stereo, 2, 2, mono);
-        assertEquals(0.25f, mono[0], 1e-4f);
-        assertEquals(-0.0000076f, mono[1], 1e-4f);
+        // The sum of the channels over 32768 per channel: (16384 + 0) / 65536, (-32768 + 32767) / 65536.
+        // The old tolerance of 1e-4 passed for 0.0 and for half the value as well.
+        assertEquals(0.25f, mono[0], 1e-9f);
+        assertEquals(-1f / 65536f, mono[1], 1e-9f);
     }
 
     @Test

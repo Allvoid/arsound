@@ -171,7 +171,7 @@ public class AccountVaultTest {
     }
 
     @Test
-    public void aListOverTheLimitStillRefreshesItsOwnCopiesButRefusesANewOne() {
+    public void aListOverTheLimitStillRefreshesItsOwnCopiesAndTakesANewOne() {
         List<SavedAccount> accounts = new ArrayList<>();
         for (int i = 0; i < 12; i++) accounts.add(account("u-" + i, "" + i, "t", i));
         List<SavedAccount> renewed = AccountVault.upsert(accounts, account("u-5", "5", "fresh", 99));

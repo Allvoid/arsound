@@ -5,13 +5,18 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
-import java.nio.file.Files;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 public class WidgetLogTest {
-    private static File directory() throws Exception {
-        return Files.createTempDirectory("widget-log").toFile();
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    /** Deleted after each test by the rule (a directory in %TEMP% stayed for ever before). */
+    private File directory() throws Exception {
+        return folder.newFolder();
     }
 
     @Test

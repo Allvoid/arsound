@@ -173,7 +173,8 @@ public class SoftEffectsTest {
         for (int rate : new int[]{8000, 22050, 44100, 48000, 96000}) {
             Biquad band = new Biquad();
             band.setChannels(1);
-            if (!band.peaking(1000, 6, 1.0, rate)) continue;
+            // Asserted, not skipped: a peaking() that refused every rate would leave the loop checking nothing.
+            assertTrue("rate " + rate, band.peaking(1000, 6, 1.0, rate));
             assertEquals("rate " + rate, Math.pow(10, 6 / 20.0), band.magnitudeAt(1000, rate), 0.02);
         }
     }

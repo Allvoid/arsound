@@ -10,13 +10,23 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 public class WaveBatchTest {
+    private Locale before;
+
     @Before
     public void english() {
+        before = Locale.getDefault();
         Locale.setDefault(Locale.ENGLISH);
+    }
+
+    @After
+    public void restoreLocale() {
+        // The JVM is shared with the other classes: the locale is put back, as LangTest does.
+        if (before != null) Locale.setDefault(before);
     }
 
     @Test

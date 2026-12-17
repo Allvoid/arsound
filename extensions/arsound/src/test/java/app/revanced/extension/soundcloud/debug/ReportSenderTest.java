@@ -57,7 +57,7 @@ public class ReportSenderTest {
     @Test
     public void theServerWaitIsUsedWhenItSaysOne() {
         long day = 86_400_000L;
-        TempQueue queue = new TempQueue();
+        TempQueue queue = new TempQueue(folder);
         ReportQueue.Entry entry = queue.entry();
         File claimed = entry.claim();
         // A 429 with Retry-After: the server's number, not our own 48 hours.
@@ -92,7 +92,7 @@ public class ReportSenderTest {
     @Test
     public void theFailureCountOfTheLogsStaysInTheirQueue() {
         long day = 86_400_000L;
-        TempQueue queue = new TempQueue();
+        TempQueue queue = new TempQueue(folder);
         // An uptime part inherits the logs' carried failures: a week from three.
         ReportQueue.Entry uptime = queue.entry();
         assertEquals(1000 + 7 * day,
@@ -106,7 +106,7 @@ public class ReportSenderTest {
     @Test
     public void aCutReportIsTriedAgainSoonAndAnUptimePartIsNot() {
         long day = 86_400_000L;
-        TempQueue queue = new TempQueue();
+        TempQueue queue = new TempQueue(folder);
         ReportQueue.Entry entry = queue.entry(300 * 1024);
         // 413: the body is cut in half, so the smaller one is tried in a minute, not after 48 hours.
         assertEquals(61_000,
@@ -123,7 +123,7 @@ public class ReportSenderTest {
 
     @Test
     public void sendNowSkipsAnOpenWindowButForcesRetriesAndSendsCrashes() throws Exception {
-        TempQueue reports = new TempQueue();
+        TempQueue reports = new TempQueue(folder);
         UptimeQueue logs = new UptimeQueue(folder.newFolder(), Collections.singletonMap("kind", "uptime"), 100);
         logs.append(100, "retry");
         long now = 100 + UptimeQueue.WINDOW_MS;
@@ -140,7 +140,7 @@ public class ReportSenderTest {
 
     @Test
     public void lostClaimDoesNotBlockAnotherReadyReport() {
-        TempQueue reports = new TempQueue();
+        TempQueue reports = new TempQueue(folder);
         reports.entry();
         reports.entry();
         boolean[] first = {true};
@@ -157,7 +157,7 @@ public class ReportSenderTest {
 
     @Test
     public void eachQueuePausesOnItsFirstFailure() throws Exception {
-        TempQueue reports = new TempQueue();
+        TempQueue reports = new TempQueue(folder);
         reports.entry();
         reports.entry();
         UptimeQueue logs = new UptimeQueue(folder.newFolder(), Collections.singletonMap("kind", "uptime"), 100);
@@ -176,7 +176,7 @@ public class ReportSenderTest {
 
     @Test
     public void offlineDuringLastCompressionStillWatchesForNetwork() {
-        TempQueue reports = new TempQueue();
+        TempQueue reports = new TempQueue(folder);
         reports.entry();
         boolean[] online = {true};
         assertEquals(ReportSender.OFFLINE, ReportSender.sendDue(reports.queue, null, System::currentTimeMillis,
@@ -205,9 +205,9 @@ public class ReportSenderTest {
         private final ReportQueue queue;
         private int made;
 
-        TempQueue() {
+        TempQueue(TemporaryFolder folder) {
             try {
-                queue = new ReportQueue(java.nio.file.Files.createTempDirectory("report-sender").toFile());
+                queue = new ReportQueue(folder.newFolder());
             } catch (java.io.IOException ex) {
                 throw new IllegalStateException(ex);
             }
