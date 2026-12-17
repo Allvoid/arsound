@@ -14,6 +14,8 @@ final class CacheSize {
     /** The part of {@link #bytes} that is pictures: the catalogue's and the covers kept for playing offline. */
     private static volatile long imageBytes;
     private static long countedAt;
+    /** Grows when the caches are emptied, so a count that was running then does not publish its old total. */
+    private static final java.util.concurrent.atomic.AtomicLong generation = new java.util.concurrent.atomic.AtomicLong();
 
     private CacheSize() {
     }
@@ -39,10 +41,14 @@ final class CacheSize {
     private static void count() {
         long now = SystemClock.elapsedRealtime();
         if (bytes < 0 || now - countedAt > FRESH_MS) {
+            long seen = generation.get();
             long images = StreamCache.otherCachesBytes();
+            long used = StreamCache.usedBytes() + images;
             imageBytes = images;
-            bytes = StreamCache.usedBytes() + images;
             countedAt = now;
+            bytes = used;
+            // The caches may have been emptied while they were counted: that answer is old already.
+            if (generation.get() != seen) bytes = -1;
         }
     }
 
@@ -51,6 +57,7 @@ final class CacheSize {
      * thread (the "Clear cache" row), which would wait there for a count under way to walk the whole cache folder.
      */
     static void forget() {
+        generation.incrementAndGet();
         bytes = -1;
     }
 }
