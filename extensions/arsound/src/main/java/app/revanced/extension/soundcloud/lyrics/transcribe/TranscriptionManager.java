@@ -255,10 +255,9 @@ public final class TranscriptionManager {
         return store().latest(urn, durationMs);
     }
 
-    /** Whether the last recognition of the track heard nothing, so it is not tried again unasked. Reads files. */
+    /** Whether the last recognition of the track heard nothing, so it is not tried again unasked. The first ask reads files. */
     public static boolean failedBefore(String urn) {
-        Transcript last = store().latestTry(urn);
-        return last != null && last.state == Transcript.State.FAILED;
+        return store().failedBefore(urn);
     }
 
     public static boolean isInstalled(AsrModel model) {

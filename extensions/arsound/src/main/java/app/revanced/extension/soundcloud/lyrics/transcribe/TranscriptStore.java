@@ -23,9 +23,25 @@ final class TranscriptStore {
     private static final int MAX_NAME = 80;
 
     private final File directory;
+    /**
+     * The last "the recognition failed" answer per track. The lyrics page asks at every bind, and the answer
+     * is two or three file reads: kept until the store of that track changes (guarded by this).
+     */
+    private final java.util.Map<String, Boolean> failedBefore = new java.util.HashMap<>();
 
     TranscriptStore(File directory) {
         this.directory = directory;
+    }
+
+    /** Whether the newest try of the track failed. The first ask reads the files, the rest are answered from memory. */
+    synchronized boolean failedBefore(String urn) {
+        Boolean known = failedBefore.get(urn);
+        if (known != null) return known;
+        Transcript last = latestTry(urn);
+        boolean failed = last != null && last.state == Transcript.State.FAILED;
+        if (failedBefore.size() > 4096) failedBefore.clear();  // a long session over many tracks
+        failedBefore.put(urn, failed);
+        return failed;
     }
 
     /** The transcript of a track made with a model, in any state; null if there is none or the file is no good. */
@@ -85,12 +101,14 @@ final class TranscriptStore {
         File target = file(transcript.urn, transcript.modelId);
         AtomicFiles.write(new File(directory, target.getName() + ".tmp"), target,
                 TranscriptCodec.encode(transcript).getBytes(StandardCharsets.UTF_8));
+        failedBefore.remove(transcript.urn);  // its answer is old now
         if (transcript.isDone()) app.revanced.extension.soundcloud.lyrics.LyricsSearch.onSaved(transcript.urn, transcript.lines);
     }
 
     synchronized void delete(String urn, String modelId) {
         //noinspection ResultOfMethodCallIgnored
         file(urn, modelId).delete();
+        failedBefore.remove(urn);
     }
 
     /**
@@ -121,6 +139,7 @@ final class TranscriptStore {
     }
 
     synchronized void clear() {
+        failedBefore.clear();
         app.revanced.extension.soundcloud.lyrics.LyricsSearch.invalidate();
         File[] files = directory.listFiles();
         if (files == null) return;
