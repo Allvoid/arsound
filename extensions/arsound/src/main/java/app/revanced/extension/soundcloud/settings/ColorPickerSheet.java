@@ -69,6 +69,8 @@ final class ColorPickerSheet {
     private boolean writingField;
     private boolean ready;
     private boolean finished;
+    /** A frame is already posted to bring the note and the live drawing up to date. */
+    private boolean livePosted;
     /** Whether the note was shown by itself once; after that the badge opens it. */
     private boolean badgeHinted;
     private ThemeSheet sheet;
@@ -246,21 +248,12 @@ final class ColorPickerSheet {
 
     /** Draws what depends on the colour: the disc, the badge, the note, the ring on a swatch, and tells the screen. */
     private void refresh() {
+        // The cheap parts follow the finger at once.
         GradientDrawable disc = new GradientDrawable();
         disc.setShape(GradientDrawable.OVAL);
         disc.setColor(Color.parseColor(current));
         disc.setStroke(Math.max(1, dp(1)), 0x55808080);
         dot.setBackground(disc);
-
-        String warning = ready ? listener.note(current) : null;
-        note.setText(warning == null ? "" : warning);
-        badge.setVisibility(warning == null ? View.INVISIBLE : View.VISIBLE);
-        if (warning == null) note.setVisibility(View.GONE);
-        else if (note.getVisibility() == View.GONE && !badgeHinted) {
-            // The first time a colour is changed, the note shows by itself; afterwards the badge opens it.
-            note.setVisibility(View.VISIBLE);
-            badgeHinted = true;
-        }
 
         String presetName = null;
         for (ColorPreset preset : presets) if (preset.hex.equalsIgnoreCase(current)) presetName = preset.name;
@@ -268,7 +261,25 @@ final class ColorPickerSheet {
                 : text("Готовые цвета · ", "Ready colours · ") + presetName);
         mark(recentGrid);
         mark(presetGrid);
-        if (ready) listener.onLive(current);
+
+        // The note and the live drawing each build a whole theme: at most once a frame, however many moves of
+        // the finger come in between.
+        if (livePosted) return;
+        livePosted = true;
+        activity.getWindow().getDecorView().postOnAnimation(() -> {
+            livePosted = false;
+            if (finished || !ready) return;
+            String warning = listener.note(current);
+            note.setText(warning == null ? "" : warning);
+            badge.setVisibility(warning == null ? View.INVISIBLE : View.VISIBLE);
+            if (warning == null) note.setVisibility(View.GONE);
+            else if (note.getVisibility() == View.GONE && !badgeHinted) {
+                // The first time a colour is changed, the note shows by itself; afterwards the badge opens it.
+                note.setVisibility(View.VISIBLE);
+                badgeHinted = true;
+            }
+            listener.onLive(current);
+        });
     }
 
     private void mark(SwatchGrid grid) {
