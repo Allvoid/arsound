@@ -199,8 +199,9 @@ class FreeRegisterProvider internal constructor(
  * is encountered, then the lowest unused register is returned.
  *
  * This method should work for all situations including inserting at a branch statement,
- * but this may not work if the index is at or just before a switch statement or if the branch
- * paths have no common free registers.
+ * but this may not work if the index is at or just before a switch statement, if the branch
+ * paths have no common free registers, or if the index is inside a try block: the registers
+ * that the exception handler may read are not followed.
  *
  * If you need multiple free registers, then instead use [Method.getFreeRegisterProvider].
  *
@@ -230,8 +231,9 @@ fun Method.findFreeRegister(
  * is encountered, then the lowest unused register is returned.
  *
  * This method should work for all situations including inserting at a branch statement,
- * but this may not work if the index is at or just before a switch statement or if the branch
- * paths have no common free registers.
+ * but this may not work if the index is at or just before a switch statement, if the branch
+ * paths have no common free registers, or if the index is inside a try block: the registers
+ * that the exception handler may read are not followed.
  *
  * If you need multiple free registers, then instead use [Method.getFreeRegisterProvider].
  *
