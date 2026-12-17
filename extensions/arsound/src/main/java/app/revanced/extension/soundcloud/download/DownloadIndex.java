@@ -372,7 +372,10 @@ public final class DownloadIndex {
     }
 
     private static void diagnose(String trackId, Ref ref) {
-        if (trackId == null || !diagnosed.add(trackId + '/' + ref.name)) return;
+        if (trackId == null) return;
+        // Only a throttle of the log: a bounded set is enough, and a new line after a clear costs nothing.
+        if (diagnosed.size() > 4096) diagnosed.clear();
+        if (!diagnosed.add(trackId + '/' + ref.name)) return;
         try {
             File file = ref.location().file(ref.name);
             MediaSnapshot listed = snapshot;
