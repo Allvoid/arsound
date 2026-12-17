@@ -37,12 +37,15 @@ final class ThemeEffectStrip extends HorizontalScrollView {
     private static final class Tile {
         final String effectId;
         final FrameLayout cell;
+        /** Null on the "no animation" tile, and when the animations are off. */
+        final ThemeEffect effect;
         final GradientDrawable swatch = new GradientDrawable();
         final GradientDrawable dot = new GradientDrawable();
 
-        Tile(String effectId, FrameLayout cell) {
+        Tile(String effectId, FrameLayout cell, ThemeEffect effect) {
             this.effectId = effectId;
             this.cell = cell;
+            this.effect = effect;
         }
     }
 
@@ -77,7 +80,7 @@ final class ThemeEffectStrip extends HorizontalScrollView {
 
         FrameLayout cell = new FrameLayout(ui.activity);
         cell.setPadding(ui.dp(3), ui.dp(3), ui.dp(3), ui.dp(3));
-        Tile tile = new Tile(effectId, cell);
+        Tile tile = new Tile(effectId, cell, effect);
         tile.swatch.setCornerRadius(ui.dp(14));
         tile.swatch.setStroke(Math.max(1, ui.dp(1)), 0x33888888);
         tile.dot.setShape(GradientDrawable.OVAL);
@@ -105,6 +108,40 @@ final class ThemeEffectStrip extends HorizontalScrollView {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ui.dp(CELL_DP), ViewGroup.LayoutParams.WRAP_CONTENT);
         item.setLayoutParams(params);
         return item;
+    }
+
+    @Override
+    protected void onScrollChanged(int left, int top, int oldLeft, int oldTop) {
+        super.onScrollChanged(left, top, oldLeft, oldTop);
+        updateVisible();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        updateVisible();
+    }
+
+    /**
+     * Only the tiles on screen animate. A ThemeEffect schedules a frame on every draw while it is visible, and the
+     * children of a scrolling row are all "visible", even when they are out of sight: without this, opening the
+     * screen ran every shipped theme's animation at 30 frames a second.
+     */
+    private void updateVisible() {
+        final int width = getWidth();
+        if (width <= 0) return;
+        for (Tile tile : tiles) {
+            if (tile.effect == null) continue;
+            int left = 0;
+            View view = tile.cell;
+            while (view != null && view != this) {
+                left += view.getLeft();
+                android.view.ViewParent parent = view.getParent();
+                view = parent instanceof View ? (View) parent : null;
+            }
+            final boolean onScreen = view == this && left < getScrollX() + width && left + tile.cell.getWidth() > getScrollX();
+            tile.effect.setVisible(onScreen, false);
+        }
     }
 
     /** Shows the user's colours in the tiles and rings the chosen one. */

@@ -180,8 +180,21 @@ public final class AccountSheet {
     static View avatar(Activity activity, SavedAccount account, int accent) {
         View view = new View(activity) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final Bitmap picture = load(AccountAvatars.file(activity, account));
+            private Bitmap picture;  // touched on the main thread only; decoded off it, below
             private Bitmap rounded;
+
+            {
+                // Decoding a picture is disk work: not in the constructor of a row, on the main thread.
+                final File file = AccountAvatars.file(activity, account);
+                Utils.runOnBackgroundThread(() -> {
+                    final Bitmap loaded = load(file);
+                    if (loaded == null) return;
+                    Utils.runOnMainThread(() -> {
+                        picture = loaded;
+                        invalidate();
+                    });
+                });
+            }
 
             @Override
             protected void onDraw(Canvas canvas) {
