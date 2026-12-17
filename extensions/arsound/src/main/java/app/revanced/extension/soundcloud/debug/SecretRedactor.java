@@ -35,6 +35,9 @@ public final class SecretRedactor {
     /** {@code Authorization: OAuth 2-123...}; a real token has a digit, which keeps ordinary words ("OAuth flow") out. */
     private static final Pattern AUTHORIZATION = Pattern.compile(
             "\\b(Bearer|OAuth)\\s+(?=[A-Za-z0-9._~+/=-]*\\d)[A-Za-z0-9._~+/=-]{8,}", Pattern.CASE_INSENSITIVE);
+    /** A token with no digit at all (not every service has one): long enough to be a token, not a word of a sentence. */
+    private static final Pattern AUTHORIZATION_LONG = Pattern.compile(
+            "\\b(Bearer|OAuth)\\s+([A-Za-z0-9._~+/=-]{20,})", Pattern.CASE_INSENSITIVE);
     /** {@code Cookie: a=b; c=d} and {@code Set-Cookie: ...}: the whole value, to the end of the line. */
     private static final Pattern COOKIE = Pattern.compile(
             "\\b((?:Set-)?Cookie\\s*:\\s*)[^\\r\\n]+", Pattern.CASE_INSENSITIVE);
@@ -61,6 +64,7 @@ public final class SecretRedactor {
         result = JSON_FIELD.matcher(result).replaceAll("$1" + MASK);
         result = ESCAPED_JSON_FIELD.matcher(result).replaceAll("$1" + MASK + "$2");
         result = AUTHORIZATION.matcher(result).replaceAll("$1 " + MASK);
+        result = AUTHORIZATION_LONG.matcher(result).replaceAll("$1 " + MASK);
         result = CREDENTIAL_HEADER.matcher(result).replaceAll("$1" + MASK);
         result = API_KEY_HEADER.matcher(result).replaceAll("$1" + MASK);
         result = USER_INFO.matcher(result).replaceAll("$1" + MASK + "@");

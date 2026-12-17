@@ -40,6 +40,8 @@ public class SecretRedactorTest {
     public void authorizationHeadersAreMasked() {
         assertEquals("Authorization: OAuth <redacted>", SecretRedactor.redact("Authorization: OAuth 2-293456-77-abcdef"));
         assertEquals("Bearer <redacted>", SecretRedactor.redact("Bearer eyJhbGciOi1JIUzI1NiJ9"));
+        // A long token with no digit at all is still a token.
+        assertEquals("Bearer <redacted>", SecretRedactor.redact("Bearer abcdefghijklmnopqrstuvwx"));
     }
 
     @Test
