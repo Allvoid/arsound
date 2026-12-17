@@ -33,6 +33,8 @@ final class LyricsHttp {
     private static final long REQUEST_GAP_MS = 300;
     private static final int MAX_ATTEMPTS = 3;
     private static final long MAX_RETRY_WAIT_MS = 3_000;
+    /** A lyrics answer is small; a longer one is refused rather than read into memory whole. */
+    private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
 
     private static final Object PACE = new Object();
     private static long lastRequest;
@@ -148,7 +150,11 @@ final class LyricsHttp {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             byte[] buffer = new byte[8192];
             int count;
-            while ((count = input.read(buffer)) > 0) output.write(buffer, 0, count);
+            while ((count = input.read(buffer)) > 0) {
+                // A server (or a redirect it followed) can send any size: the body is capped, not trusted.
+                if (output.size() + count > MAX_BODY_BYTES) throw new IOException("The answer is too large");
+                output.write(buffer, 0, count);
+            }
             return output.toString(StandardCharsets.UTF_8.name());
         }
     }

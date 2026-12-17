@@ -67,9 +67,11 @@ public class Requester {
      * @see #parseString(HttpURLConnection)
      */
     public static String parseStringAndDisconnect(HttpURLConnection connection) throws IOException {
-        String result = parseString(connection);
-        connection.disconnect();
-        return result;
+        try {
+            return parseString(connection);
+        } finally {
+            connection.disconnect();  // also when the read fails: the connection would stay open
+        }
     }
 
     /**
@@ -93,9 +95,11 @@ public class Requester {
      * @see #parseErrorString(HttpURLConnection)
      */
     public static String parseErrorStringAndDisconnect(HttpURLConnection connection) throws IOException {
-        String result = parseErrorString(connection);
-        connection.disconnect();
-        return result;
+        try {
+            return parseErrorString(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
@@ -115,9 +119,11 @@ public class Requester {
      * @see #parseJSONObject(HttpURLConnection)
      */
     public static JSONObject parseJSONObjectAndDisconnect(HttpURLConnection connection) throws JSONException, IOException {
-        JSONObject object = parseJSONObject(connection);
-        connection.disconnect();
-        return object;
+        try {
+            return parseJSONObject(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     /**
@@ -137,9 +143,11 @@ public class Requester {
      * @see #parseJSONArray(HttpURLConnection)
      */
     public static JSONArray parseJSONArrayAndDisconnect(HttpURLConnection connection) throws JSONException, IOException  {
-        JSONArray array = parseJSONArray(connection);
-        connection.disconnect();
-        return array;
+        try {
+            return parseJSONArray(connection);
+        } finally {
+            connection.disconnect();
+        }
     }
 
 }

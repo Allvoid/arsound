@@ -231,11 +231,17 @@ public final class DownloadProgress {
         recountAndRedraw(RECOUNT_MS);
     }
 
+    /** One count at a time: the flag is cleared first (a change during the count asks for another one), so a
+     *  second count may already be queued and must wait for the first instead of running beside it. */
+    private static final Object RECOUNT_LOCK = new Object();
+
     private static final Runnable RECOUNT = () -> Utils.runOnBackgroundThread(() -> {
         // Cleared first: a change made while this counts asks for another count.
         recountQueued.set(false);
-        app.revanced.extension.soundcloud.local.PlaylistTracks.recountAll();
-        DownloadsScreen.refresh();
+        synchronized (RECOUNT_LOCK) {
+            app.revanced.extension.soundcloud.local.PlaylistTracks.recountAll();
+            DownloadsScreen.refresh();
+        }
         Utils.runOnMainThread(() -> redrawLists(resumed.get()));
     });
 

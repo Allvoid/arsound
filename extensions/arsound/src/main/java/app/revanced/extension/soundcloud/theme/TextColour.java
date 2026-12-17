@@ -59,7 +59,9 @@ public final class TextColour {
 
     private static boolean isHex(String value) {
         if (value == null || value.length() != 7 || value.charAt(0) != '#') return false;
-        for (int i = 1; i < 7; i++) if (Character.digit(value.charAt(i), 16) < 0) return false;
+        // ASCII digits only, as Color.parseColor documents: Character.digit would take fullwidth and other
+        // Unicode digits too, which no colour text is written with.
+        for (int i = 1; i < 7; i++) if (!CustomTheme.isHexDigit(value.charAt(i))) return false;
         return true;
     }
 }

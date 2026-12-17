@@ -112,6 +112,11 @@ public final class DownloadsScreen {
      * but lets the screen ask Arsound anew.
      */
     public static void refresh() {
+        if (!Utils.isCurrentlyOnMainThread()) {
+            // The Rx subject must be fed from one thread (the main one), as SoundCloud feeds it.
+            Utils.runOnMainThread(DownloadsScreen::refresh);
+            return;
+        }
         Object provider = offlinePropertiesProvider;
         if (provider == null) return;
         try {

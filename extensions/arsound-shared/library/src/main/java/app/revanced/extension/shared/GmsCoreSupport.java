@@ -78,28 +78,31 @@ public class GmsCoreSupport {
                         "https://api.github.com",
                         new Route(GET, "/repos/revanced/gmscore/releases/latest")
                 );
-                connection.setConnectTimeout(5000);
-                connection.setReadTimeout(5000);
+                try {
+                    connection.setConnectTimeout(5000);
+                    connection.setReadTimeout(5000);
 
-                int responseCode = connection.getResponseCode();
-                if (responseCode != 200) {
-                    Logger.printDebug(() -> "GitHub API returned status code: " + responseCode);
-                    return null;
+                    int responseCode = connection.getResponseCode();
+                    if (responseCode != 200) {
+                        Logger.printDebug(() -> "GitHub API returned status code: " + responseCode);
+                        return null;
+                    }
+
+                    // Parse the response
+                    JSONObject releaseData = Requester.parseJSONObject(connection);
+                    String tagName = releaseData.optString("tag_name", "");
+
+                    if (tagName.isEmpty()) {
+                        Logger.printDebug(() -> "No tag_name found in GitHub release data");
+                        return null;
+                    }
+
+                    if (tagName.startsWith("v")) tagName = tagName.substring(1);
+
+                    return tagName;
+                } finally {
+                    connection.disconnect();  // every way out, not only the successful one
                 }
-
-                // Parse the response
-                JSONObject releaseData = Requester.parseJSONObject(connection);
-                String tagName = releaseData.optString("tag_name", "");
-                connection.disconnect();
-
-                if (tagName.isEmpty()) {
-                    Logger.printDebug(() -> "No tag_name found in GitHub release data");
-                    return null;
-                }
-
-                if (tagName.startsWith("v")) tagName = tagName.substring(1);
-
-                return tagName;
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Failed to fetch latest GmsCore version from GitHub", ex);
                 return null;
@@ -347,9 +350,10 @@ public class GmsCoreSupport {
 
         private void checkIfDontKillMyAppSupportsManufacturer() {
             Utils.runOnBackgroundThread(() -> {
+                HttpURLConnection connection = null;
                 try {
                     final long start = System.currentTimeMillis();
-                    HttpURLConnection connection = Requester.getConnectionFromRoute(
+                    connection = Requester.getConnectionFromRoute(
                             DONT_KILL_MY_APP_URL, DONT_KILL_MY_APP_MANUFACTURER_API, BUILD_MANUFACTURER);
                     connection.setConnectTimeout(5000);
                     connection.setReadTimeout(5000);
@@ -363,6 +367,8 @@ public class GmsCoreSupport {
                     Logger.printInfo(() -> "Could not check if manufacturer is listed on DontKillMyApp: "
                             + BUILD_MANUFACTURER, ex);
                     dontKillMyAppManufacturerSupported = null;
+                } finally {
+                    if (connection != null) connection.disconnect();
                 }
             });
         }
