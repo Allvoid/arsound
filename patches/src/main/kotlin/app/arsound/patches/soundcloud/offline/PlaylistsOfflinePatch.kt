@@ -4,8 +4,10 @@ import app.arsound.patches.soundcloud.misc.hooks.GuardExit
 import app.arsound.patches.soundcloud.misc.hooks.hookConstructorEnd
 import app.arsound.patches.soundcloud.misc.hooks.insertGuard
 import app.arsound.patches.soundcloud.playlist.playlistScreenMethod
+import app.arsound.util.findFreeRegister
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.com.android.tools.smali.dexlib2.mutable.MutableMethod
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.ExternalLabel
 import app.revanced.patcher.extensions.addInstructionsWithLabels
@@ -55,12 +57,18 @@ private fun MutableMethod.detachPlaylistSync() {
     // new-instance v6, CompletableFromSingle; invoke-direct {v6, v5}; goto :goto_0
     val waitRegister = getInstruction<OneRegisterInstruction>(syncIndex).registerA
     val gotoIndex = syncIndex + 2
+    // A scratch register the control flow itself says is written before it is read (v9 was taken as free
+    // by hand), and never the register that holds the Completable that goes on.
+    val scratch = findFreeRegister(gotoIndex, waitRegister)
+    if (waitRegister > 15 || scratch > 15) {
+        throw PatchException("detachPlaylistSync: registers v$waitRegister/v$scratch are above the 4-bit range")
+    }
     addInstructionsWithLabels(
         gotoIndex,
         """
             invoke-static { v$waitRegister }, $OFFLINE_FIRST_DESCRIPTOR->detachPlaylistSync(Ljava/lang/Object;)Z
-            move-result v9
-            if-eqz v9, :wait
+            move-result v$scratch
+            if-eqz v$scratch, :wait
             sget-object v$waitRegister, Lio/reactivex/rxjava3/internal/operators/completable/CompletableEmpty;->a:Lio/reactivex/rxjava3/internal/operators/completable/CompletableEmpty;
         """,
         ExternalLabel("wait", getInstruction(gotoIndex)),
