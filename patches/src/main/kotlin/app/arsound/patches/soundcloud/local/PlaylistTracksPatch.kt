@@ -5,6 +5,7 @@ import app.arsound.patches.soundcloud.misc.hooks.hookConstructorEnd
 import app.arsound.patches.soundcloud.misc.hooks.insertGuard
 import app.arsound.patches.soundcloud.playlist.playlistScreenMethod
 import app.arsound.util.indexOfFirstInstructionOrThrow
+import app.arsound.util.registersUsed
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
@@ -173,6 +174,13 @@ internal val playlistTracksPatch = bytecodePatch {
             val scratch = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction>(scratchIndex).registerA
             if (scratch == listRegister || scratch == trackRegister) {
                 throw PatchException("Register collision in $name: scratch v$scratch overlaps minus arguments v$listRegister/v$trackRegister")
+            }
+            // The scratch is written again by the iget-object at scratchIndex: nothing in between may read it,
+            // or the value written here would be lost (or its old value used).
+            for (i in minusIndex + 1 until scratchIndex) {
+                if (getInstruction(i).registersUsed.contains(scratch)) {
+                    throw PatchException("Register collision in $name: scratch v$scratch is read before it is written again")
+                }
             }
             val holderClass = definingClass
             addInstructions(
