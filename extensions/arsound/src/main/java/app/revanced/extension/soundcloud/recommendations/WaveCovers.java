@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory;
 import android.util.LruCache;
 import android.widget.ImageView;
 
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
@@ -20,6 +19,7 @@ import java.util.concurrent.Executors;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.network.RegionGuard;
+import app.revanced.extension.soundcloud.network.StreamText;
 
 /**
  * The small covers of the tracks the wave played, for {@link WavePage}: SoundCloud's own 100-pixel picture of each, read
@@ -98,16 +98,7 @@ final class WaveCovers {
             if (connection.getResponseCode() != 200) return null;
             byte[] bytes;
             try (InputStream in = connection.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buffer = new byte[16 * 1024];
-                int read;
-                int total = 0;
-                while ((read = in.read(buffer)) != -1) {
-                    total += read;
-                    if (total > MAX_BYTES) return null;
-                    out.write(buffer, 0, read);
-                }
-                bytes = out.toByteArray();
+                bytes = StreamText.readBytes(in, MAX_BYTES);  // an answer past the limit ends in the catch below
             }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;

@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory;
 import android.util.LruCache;
 import android.widget.ImageView;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -20,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.network.RegionGuard;
+import app.revanced.extension.soundcloud.network.StreamText;
 
 /**
  * The covers and avatars of the Arsound search rows and pages. Kept in memory by size, read on threads of their own,
@@ -148,13 +148,7 @@ final class SearchCovers {
         connection.setConnectTimeout(15_000);
         connection.setReadTimeout(20_000);
         try (InputStream input = connection.getInputStream()) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16 * 1024];
-            for (int read; (read = input.read(buffer)) != -1; ) {
-                output.write(buffer, 0, read);
-                if (output.size() > MAX_BYTES) throw new IOException("Not a cover: over " + MAX_BYTES + " bytes");
-            }
-            return output.toByteArray();
+            return StreamText.readBytes(input, MAX_BYTES);
         } finally {
             connection.disconnect();
         }
