@@ -43,7 +43,7 @@ public final class LogFile {
 
     private static final SimpleDateFormat TIME = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
 
-    private static Boolean enabled;
+    private static volatile Boolean enabled;  // read from any thread that logs
 
     /**
      * Guards against logging about logging: reading the context logs an error while the app is still

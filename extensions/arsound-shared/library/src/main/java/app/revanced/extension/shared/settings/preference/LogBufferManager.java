@@ -25,6 +25,8 @@ public final class LogBufferManager {
 
     private static final Deque<String> logBuffer = new ConcurrentLinkedDeque<>();
     private static final AtomicInteger logBufferByteSize = new AtomicInteger();
+    /** Kept beside the deque: {@link Deque#size()} of a concurrent deque walks all of it, on every log line. */
+    private static final AtomicInteger logBufferCount = new AtomicInteger();
 
     /**
      * Appends a log message to the internal buffer if debugging is enabled.
@@ -41,9 +43,10 @@ public final class LogBufferManager {
         // a setting will crash the app.
         logBuffer.addLast(message);
         int newSize = logBufferByteSize.addAndGet(message.length());
+        int count = logBufferCount.incrementAndGet();
 
         // Remove oldest entries if over the log size limits.
-        while (newSize > BUFFER_MAX_BYTES || logBuffer.size() > BUFFER_MAX_SIZE) {
+        while (newSize > BUFFER_MAX_BYTES || count > BUFFER_MAX_SIZE) {
             String removed = logBuffer.pollFirst();
             if (removed == null) {
                 // Thread race of two different calls to this method, and the other thread won.
@@ -51,6 +54,7 @@ public final class LogBufferManager {
             }
 
             newSize = logBufferByteSize.addAndGet(-removed.length());
+            count = logBufferCount.decrementAndGet();
         }
     }
 
@@ -93,6 +97,7 @@ public final class LogBufferManager {
             String removed = logBuffer.pollFirst();
             if (removed != null) {
                 logBufferByteSize.addAndGet(-removed.length());
+                logBufferCount.decrementAndGet();
             }
         }
     }
