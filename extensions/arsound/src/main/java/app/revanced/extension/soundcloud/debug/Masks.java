@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
 final class Masks {
     /** Shorter words are kept: a two-letter name would hide ordinary words of the log. */
     private static final int MIN_LENGTH = 3;
+    /** The last pattern built: the words change when the account does, not from line to line of a log. */
+    private static String cachedKey;
+    private static Pattern cachedPattern;
 
     private Masks() {
     }
@@ -30,13 +33,21 @@ final class Masks {
         }
         if (sorted.isEmpty()) return text;
         sorted.sort((first, second) -> second.length() - first.length());
-        StringBuilder alternation = new StringBuilder();
-        for (String value : sorted) {
-            if (alternation.length() > 0) alternation.append('|');
-            alternation.append(Pattern.quote(value));
+        return patternFor(sorted).matcher(text).replaceAll(Matcher.quoteReplacement(replacement));
+    }
+
+    private static Pattern patternFor(List<String> sorted) {
+        final String key = String.join("\u0000", sorted);  // sorted and without repeats: the same words give the same key
+        synchronized (Masks.class) {
+            if (key.equals(cachedKey) && cachedPattern != null) return cachedPattern;
+            StringBuilder alternation = new StringBuilder();
+            for (String value : sorted) {
+                if (alternation.length() > 0) alternation.append('|');
+                alternation.append(Pattern.quote(value));
+            }
+            cachedPattern = Pattern.compile(alternation.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            cachedKey = key;
+            return cachedPattern;
         }
-        return Pattern.compile(alternation.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
-                .matcher(text)
-                .replaceAll(Matcher.quoteReplacement(replacement));
     }
 }

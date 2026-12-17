@@ -99,9 +99,10 @@ final class ResumableDownload {
             }
         }
         if (partial.length() != expectedSize) {
+            long got = partial.length();  // read before the delete: after it the length is always 0
             //noinspection ResultOfMethodCallIgnored
             partial.delete();
-            throw new IOException("The size of " + target.getName() + " is " + partial.length() + ", not " + expectedSize);
+            throw new IOException("The size of " + target.getName() + " is " + got + ", not " + expectedSize);
         }
         if (!sha256.equals(hashOf(partial))) {
             //noinspection ResultOfMethodCallIgnored

@@ -118,6 +118,15 @@ final class LyricsFileImport {
         return done;
     }
 
+    /**
+     * The page let go of the song (another track, or the page closed): its answer, if one ever comes, is not shown
+     * any more, and the wait does not keep the page alive. The words are kept on the phone all the same.
+     */
+    static void release(TrackInfo track) {
+        if (waiting == null) return;
+        if (track == null || waitingFor == null || waitingFor.urn.equals(track.urn)) forget();
+    }
+
     private static void forget() {
         waiting = null;
         waitingFor = null;

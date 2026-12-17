@@ -38,6 +38,12 @@ final class CoverDownloader {
     private static final Map<String, Long> failedAt = new ConcurrentHashMap<>();
     private static volatile long networkFailedAt;
 
+    /** Remembers a failed cover, keeping the map small: entries past their retry time no longer block anything. */
+    private static void rememberFailure(String url, long now) {
+        if (failedAt.size() > 512) failedAt.entrySet().removeIf(entry -> now - entry.getValue() >= RETRY_AFTER_MS);
+        failedAt.put(url, now);
+    }
+
     private CoverDownloader() {
     }
 
@@ -82,16 +88,16 @@ final class CoverDownloader {
             if (code != 200) {
                 Logger.printInfo(() -> "Widget: cover answered " + code + ": " + url);
                 if (code >= 400 && code < 500 && code != 408 && code != 429) CoverFiles.markMiss(miss);
-                else failedAt.put(url, System.currentTimeMillis());
+                else rememberFailure(url, System.currentTimeMillis());
                 return false;
             }
             if (!copyBody(response, part)) {
-                failedAt.put(url, System.currentTimeMillis());
+                rememberFailure(url, System.currentTimeMillis());
                 return false;
             }
             if (!CoverFiles.isPicture(part)) {
                 Logger.printInfo(() -> "Widget: the download is not a picture: " + CoverFiles.describe(part.getPath()));
-                failedAt.put(url, System.currentTimeMillis());
+                rememberFailure(url, System.currentTimeMillis());
                 return false;
             }
             if (!part.renameTo(target)) return false;
@@ -105,7 +111,7 @@ final class CoverDownloader {
             Throwable cause = ex instanceof InvocationTargetException && ex.getCause() != null ? ex.getCause() : ex;
             Logger.printInfo(() -> "Widget: could not download the cover " + url + ": " + cause);
             long failedNow = System.currentTimeMillis();
-            failedAt.put(url, failedNow);
+            rememberFailure(url, failedNow);
             if (cause instanceof java.io.IOException) networkFailedAt = failedNow;
             return false;
         } finally {

@@ -104,6 +104,7 @@ final class LyricsAi implements TranscriptionManager.Listener {
     /** The page lets go of the song (another track, or the page closes): the work goes on, but nobody is told. */
     void release() {
         TranscriptionManager.detach(this);
+        LyricsFileImport.release(info);
         info = null;
     }
 
@@ -151,7 +152,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
      * them like any words of the user's own, with the times of the file rather than the aligner's.
      */
     void importFile(final TrackInfo track) {
-        info = track;
+        // Not `info = track`: a tap on the fading offer of the track just swiped away must not bring it back.
+        if (!stillOn(track)) return;
         LyricsFileImport.start(panel.getContext(), track, new LyricsFileImport.Done() {
             @Override
             public void imported(Lyrics lyrics) {
@@ -240,8 +242,9 @@ final class LyricsAi implements TranscriptionManager.Listener {
      * with the track (times by the words the network heard, or spread over the track) and kept; the page then shows it.
      */
     void pasteDialog(final TrackInfo track) {
-        // The dialog is for the song on the page: the words it saves are shown on this page, so the page is this song.
-        info = track;
+        // The dialog is for the song on the page: the words it saves are shown on this page, so the page must still be
+        // this song (not the one just swiped away).
+        if (!stillOn(track)) return;
         final Context context = panel.getContext();
         Utils.runOnBackgroundThread(() -> {
             final String before = PastedLyrics.rawText(track);

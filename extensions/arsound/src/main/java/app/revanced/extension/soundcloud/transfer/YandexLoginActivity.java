@@ -108,10 +108,19 @@ public final class YandexLoginActivity extends Activity {
         }
     }
 
+    /** Yandex's own pages only: any other page loaded in this window could carry such a fragment too. */
+    private static boolean isYandex(Uri url) {
+        String host = url.getHost();
+        if (host == null) return false;
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        return host.equals("yandex.ru") || host.endsWith(".yandex.ru");
+    }
+
     /** @return True if the address carried the token (or a refusal) and the page must not be opened. */
     private boolean takeToken(Uri url) {
         String fragment = url.getEncodedFragment();
-        if (done || fragment == null || !fragment.contains("access_token=") && !fragment.contains("error=")) return false;
+        if (done || fragment == null || !isYandex(url)
+                || !fragment.contains("access_token=") && !fragment.contains("error=")) return false;
         done = true;
         Uri values = Uri.parse("arsound://token?" + fragment);
         String token = values.getQueryParameter("access_token");

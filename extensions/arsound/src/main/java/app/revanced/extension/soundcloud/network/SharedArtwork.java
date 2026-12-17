@@ -154,7 +154,11 @@ final class SharedArtwork {
         lookUp(response);
         if (codeField.getInt(response) != 200) return null;
         Object responseBody = bodyField.get(response);
-        if (responseBody == null || (long) contentLength.invoke(responseBody) > MAX_BYTES) return null;
+        if (responseBody == null) return null;
+        long length = (long) contentLength.invoke(responseBody);
+        // No length (-1) is not read either: bytes() would take the whole body into memory with no limit,
+        // and a body read here in part could not be given back untouched to the caller.
+        if (length < 0 || length > MAX_BYTES) return null;
         entry.mediaType = contentType.invoke(responseBody);
         // Reading the whole body also completes the loader's own disk cache entry.
         return (byte[]) bytes.invoke(responseBody);

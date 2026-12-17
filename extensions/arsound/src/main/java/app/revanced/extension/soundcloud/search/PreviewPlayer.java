@@ -76,7 +76,10 @@ final class PreviewPlayer {
     }
 
     private static void start(Context context, int current, OtherSource.PartSource source) {
-        if (current != token) return;
+        if (current != token) {
+            source.close();  // the start was dropped: nothing else holds the stream now
+            return;
+        }
         MediaPlayer created = null;
         try {
             created = new MediaPlayer();

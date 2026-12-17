@@ -42,6 +42,8 @@ public final class TrackTitleResolver {
      */
     private static final String NOT_FOUND = "not_found";
     private static final long NOT_FOUND_RETRY_MS = 3L * 24 * 60 * 60 * 1000;
+    /** The kept titles are a cache: past this many, the oldest inserted go first. */
+    private static final int MAX_TITLES = 20_000;
 
     private TrackTitleResolver() {
     }
@@ -74,11 +76,14 @@ public final class TrackTitleResolver {
 
         boolean changed = false;
         if (!missing.isEmpty()) {
+            // One removeAll at the end: removing from the ArrayList inside the loop shifted the rest each time.
+            Set<String> found = new HashSet<>();
             for (Map.Entry<String, String[]> stored : storedTitles(missing).entrySet()) {
                 putTitle(titles, stored.getKey(), stored.getValue()[0], stored.getValue()[1]);
-                missing.remove(stored.getKey());
+                found.add(stored.getKey());
                 changed = true;
             }
+            if (!found.isEmpty()) missing.removeAll(found);
         }
         List<String> ids = new ArrayList<>();
         for (String urn : missing) {
@@ -115,6 +120,10 @@ public final class TrackTitleResolver {
             }
         }
         if (changed && preferences != null) {
+            // Both kept maps are bounded: a "not found" mark past its retry time changes nothing any more, and
+            // the titles are a cache, the oldest ones going first when it is long.
+            dropOlderThan(notFound, now - NOT_FOUND_RETRY_MS);
+            dropOldest(titles, MAX_TITLES);
             preferences.edit().putString(TITLES, titles.toString()).putString(NOT_FOUND, notFound.toString()).apply();
         }
 
@@ -144,6 +153,28 @@ public final class TrackTitleResolver {
         } catch (Exception ex) {
             return new JSONObject();
         }
+    }
+
+    /** Drops the marked entries older than {@code before}: they no longer change a decision. */
+    private static void dropOlderThan(JSONObject marked, long before) {
+        List<String> gone = new ArrayList<>();
+        for (java.util.Iterator<String> keys = marked.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            if (marked.optLong(key, 0) < before) gone.add(key);
+        }
+        for (String key : gone) marked.remove(key);
+    }
+
+    /** Keeps the cache bounded, dropping the entries inserted first (a JSONObject keeps that order). */
+    private static void dropOldest(JSONObject titles, int most) {
+        int excess = titles.length() - most;
+        if (excess <= 0) return;
+        List<String> gone = new ArrayList<>();
+        for (java.util.Iterator<String> keys = titles.keys(); keys.hasNext() && excess > 0; ) {
+            gone.add(keys.next());
+            excess--;
+        }
+        for (String key : gone) titles.remove(key);
     }
 
     /** Kept as SoundCloud gives them: the title and the uploader. */

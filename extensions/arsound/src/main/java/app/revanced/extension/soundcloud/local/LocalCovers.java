@@ -449,6 +449,11 @@ public final class LocalCovers {
         long[] known = coverFileChecks.get(address);
         if (known != null && now - known[0] < COVER_FILE_CHECK_MS) return known[1] != 0;
         boolean exists = new File(Uri.parse(address).getPath()).isFile();
+        if (coverFileChecks.size() > 4096) {
+            // Old answers are no longer fresh: dropping them keeps the map from growing for the process's life.
+            long stale = now - COVER_FILE_CHECK_MS;
+            coverFileChecks.entrySet().removeIf(entry -> entry.getValue()[0] < stale);
+        }
         coverFileChecks.put(address, new long[]{now, exists ? 1 : 0});
         return exists;
     }

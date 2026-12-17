@@ -206,6 +206,16 @@ public final class Settings {
         }
     }
 
+    public static int getInt(String key, int defaultValue) {
+        SharedPreferences preferences = preferences();
+        if (preferences == null) return defaultValue;
+        try {
+            return preferences.getInt(key, defaultValue);
+        } catch (ClassCastException ex) {
+            return defaultValue;
+        }
+    }
+
     public static void putLong(String key, long value) {
         SharedPreferences preferences = preferences();
         if (preferences != null) preferences.edit().putLong(key, value).apply();
@@ -497,9 +507,9 @@ public final class Settings {
 
     /** Delay added to every HTTP request. Only active while developer mode is on. */
     public static int getDeveloperNetworkDelaySeconds() {
-        SharedPreferences preferences = preferences();
-        if (preferences == null || !preferences.getBoolean(DEVELOPER_MODE, false)) return 0;
-        return preferences.getInt(DEVELOPER_NETWORK_DELAY, 0);
+        // The guarded reads: a hand-edited settings file with another type must not make every request throw.
+        if (!getBoolean(DEVELOPER_MODE, false)) return 0;
+        return getInt(DEVELOPER_NETWORK_DELAY, 0);
     }
 
     public static void setDeveloperNetworkDelaySeconds(int seconds) {
@@ -514,9 +524,8 @@ public final class Settings {
 
     /** The simulated network fault ({@code FaultSimulation} modes). Only active while developer mode is on. */
     public static String getDeveloperFaultMode() {
-        SharedPreferences preferences = preferences();
-        if (preferences == null || !preferences.getBoolean(DEVELOPER_MODE, false)) return "none";
-        return preferences.getString(DEVELOPER_FAULT_MODE, "none");
+        if (!getBoolean(DEVELOPER_MODE, false)) return "none";
+        return getString(DEVELOPER_FAULT_MODE, "none");
     }
 
     public static void setDeveloperFaultMode(String mode) {
@@ -531,10 +540,11 @@ public final class Settings {
      * whole seconds of the earlier versions still counts until a value in milliseconds is set.
      */
     public static long getDeveloperRequestDelayMs() {
+        if (!getBoolean(DEVELOPER_MODE, false)) return 0;
         SharedPreferences preferences = preferences();
-        if (preferences == null || !preferences.getBoolean(DEVELOPER_MODE, false)) return 0;
-        if (preferences.contains(DEVELOPER_REQUEST_DELAY_MS)) return preferences.getLong(DEVELOPER_REQUEST_DELAY_MS, 0);
-        return preferences.getInt(DEVELOPER_NETWORK_DELAY, 0) * 1000L;
+        if (preferences == null) return 0;
+        if (preferences.contains(DEVELOPER_REQUEST_DELAY_MS)) return getLong(DEVELOPER_REQUEST_DELAY_MS, 0);
+        return getInt(DEVELOPER_NETWORK_DELAY, 0) * 1000L;
     }
 
     public static void setDeveloperRequestDelayMs(long milliseconds) {

@@ -110,7 +110,8 @@ public final class BottomTabs {
             for (int i = 0; i < tabs.size(); i++) {
                 NavigationModel.Target tab = tabs.get(i);
                 placed.add(keyOf(tab));
-                MenuItem button = menu.findItem(i);
+                // By position: i is an index of the list, and a menu item's ID is not its position.
+                MenuItem button = i < menu.size() ? menu.getItem(i) : null;
                 if (button != null && placementOf(tab) == TabOrder.Placement.HIDDEN) button.setVisible(false);
             }
             keys = placed;
@@ -136,8 +137,9 @@ public final class BottomTabs {
         if (!isNewLaunch(appliedFor.get(), intent)) return;
         String wanted = TabChoice.start();
         if (wanted.isEmpty() || !launchedFromLauncher(navigationBar)) return;
-        int id = placed.indexOf(wanted);
-        MenuItem start = id < 0 ? null : menu.findItem(id);
+        int index = placed.indexOf(wanted);
+        // By position, not by ID: the ID of a menu item is not its index in the bar.
+        MenuItem start = index < 0 || index >= menu.size() ? null : menu.getItem(index);
         if (start == null || !start.isVisible()) return;
 
         CharSequence title = start.getTitle();
