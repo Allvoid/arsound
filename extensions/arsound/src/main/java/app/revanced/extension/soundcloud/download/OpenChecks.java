@@ -46,7 +46,13 @@ final class OpenChecks {
         if (known != null && now - known[0] < GOOD_FOR_MS) return known[1] == 1;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // Before the check starts: the check must not be overwritten by the guess when it is quick.
-            if (known == null) openChecks.put(key, new long[]{now, 1});
+            if (known == null) {
+                if (openChecks.size() > 4096) {
+                    // An answer past GOOD_FOR_MS is not read any more: it is dropped instead of kept for the process's life.
+                    openChecks.entrySet().removeIf(entry -> now - entry.getValue()[0] >= GOOD_FOR_MS);
+                }
+                openChecks.put(key, new long[]{now, 1});
+            }
             if (openChecking.add(key)) {
                 Utils.runOnBackgroundThread(() -> {
                     try {

@@ -352,6 +352,10 @@ public final class DownloadIndex {
             if (missed != null && now - missed < OpenChecks.GOOD_FOR_MS) continue;
             DownloadLocation.Row row = location.lookUp(context, name);
             if (row == null || !OpenChecks.canOpen(context, row.uri)) {
+                if (missingLookups.size() > 4096) {
+                    // Entries past their freshness are no longer read: dropping them keeps the map small.
+                    missingLookups.entrySet().removeIf(entry -> now - entry.getValue() >= OpenChecks.GOOD_FOR_MS);
+                }
                 missingLookups.put(key, now);
                 continue;
             }
