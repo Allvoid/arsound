@@ -38,6 +38,8 @@ public final class LyricsSearch {
 
     private static volatile Map<String, String> texts = new ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicBoolean LOADING = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Grows when the texts are cleared: a reload that began before does not publish what it read. */
+    private static final java.util.concurrent.atomic.AtomicLong GENERATION = new java.util.concurrent.atomic.AtomicLong();
     /** Saves made while a reload runs: the reload puts them into its new map instead of losing them. */
     private static final Map<String, String> SAVED_WHILE_LOADING = new ConcurrentHashMap<>();
     private static volatile long loadedAt;
@@ -61,8 +63,13 @@ public final class LyricsSearch {
 
     /** The stored texts were deleted (the user cleared them): they are read again at the next search. */
     public static void invalidate() {
-        texts = new ConcurrentHashMap<>();
-        loadedAt = 0;
+        GENERATION.incrementAndGet();
+        synchronized (SAVED_WHILE_LOADING) {
+            // Under the lock of the reload's swap: a save made for the cleared texts is not put back by it.
+            texts = new ConcurrentHashMap<>();
+            SAVED_WHILE_LOADING.clear();
+            loadedAt = 0;
+        }
         clearMarks();
     }
 
@@ -81,6 +88,8 @@ public final class LyricsSearch {
         if (!LOADING.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             long start = System.currentTimeMillis();
+            // A clear during this reload (invalidate) makes what was read before it useless: it is not published.
+            final long generation = GENERATION.get();
             // No clear at the start: the map is emptied by the swap below while LOADING is still true, so it is
             // empty whenever no load runs, and a save that came just after the start is not thrown away here.
             Map<String, String> fresh = new ConcurrentHashMap<>();
@@ -98,8 +107,10 @@ public final class LyricsSearch {
             // Texts saved while this ran stay: they are taken under the same lock as the swap, and no save can
             // land in the old map after it (LOADING is cleared inside the lock).
             synchronized (SAVED_WHILE_LOADING) {
-                fresh.putAll(SAVED_WHILE_LOADING);
-                texts = fresh;
+                if (GENERATION.get() == generation) {
+                    fresh.putAll(SAVED_WHILE_LOADING);
+                    texts = fresh;
+                }  // else the texts were cleared meanwhile: the empty map of invalidate stays
                 SAVED_WHILE_LOADING.clear();
                 LOADING.set(false);
             }
