@@ -1,7 +1,7 @@
 package app.revanced.extension.soundcloud.search;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
@@ -133,10 +133,16 @@ final class BotGuardData {
     }
 
     private static String findFirstString(Object arrayOrNull) {
-        if (!(arrayOrNull instanceof Object[])) {
+        // The one JSON parser gives lists for arrays (the old one gave Object[]): both are taken.
+        final Iterable<?> values;
+        if (arrayOrNull instanceof Object[]) {
+            values = java.util.Arrays.asList((Object[]) arrayOrNull);
+        } else if (arrayOrNull instanceof Iterable) {
+            values = (Iterable<?>) arrayOrNull;
+        } else {
             return null;
         }
-        for (Object o : (Object[]) arrayOrNull) {
+        for (Object o : values) {
             if (o instanceof String) {
                 return (String) o;
             }
@@ -178,151 +184,23 @@ final class BotGuardData {
     }
 
     /**
-     * A minimal recursive-descent JSON array parser: the botguard Create/GenerateIT responses are
-     * simple (possibly nested) JSON arrays of strings/numbers/nulls, so a full JSON library is
-     * unnecessary here.
+     * The botguard answers are JSON arrays: read by the one JSON parser of the package
+     * ({@link SimpleJsonParser}) instead of a second parser of its own.
      */
     private static final class JsonArrayParser {
-        private final String s;
-        private int pos;
-
-        private JsonArrayParser(String s) {
-            this.s = s;
-        }
-
         static Object[] parseArray(String json) throws PoTokenWebView.PoTokenException {
-            JsonArrayParser parser = new JsonArrayParser(json.trim());
-            Object value = parser.parseValue();
-            return asArray(value);
+            try {
+                return asArray(new SimpleJsonParser(json.trim()).parse());
+            } catch (IOException ex) {
+                throw new PoTokenWebView.PoTokenException(ex.getMessage());
+            }
         }
 
         static Object[] asArray(Object value) throws PoTokenWebView.PoTokenException {
-            if (!(value instanceof Object[])) {
+            if (!(value instanceof List)) {
                 throw new PoTokenWebView.PoTokenException("Expected JSON array");
             }
-            return (Object[]) value;
-        }
-
-        private Object parseValue() throws PoTokenWebView.PoTokenException {
-            skipWhitespace();
-            if (pos >= s.length()) {
-                throw new PoTokenWebView.PoTokenException("Unexpected end of JSON");
-            }
-            char c = s.charAt(pos);
-            if (c == '[') {
-                return parseArrayValue();
-            } else if (c == '"') {
-                return parseString();
-            } else if (c == 'n' && s.startsWith("null", pos)) {
-                pos += 4;
-                return null;
-            } else if (c == 't' && s.startsWith("true", pos)) {
-                pos += 4;
-                return Boolean.TRUE;
-            } else if (c == 'f' && s.startsWith("false", pos)) {
-                pos += 5;
-                return Boolean.FALSE;
-            } else {
-                return parseNumber();
-            }
-        }
-
-        private Object[] parseArrayValue() throws PoTokenWebView.PoTokenException {
-            List<Object> list = new ArrayList<>();
-            pos++; // consume '['
-            skipWhitespace();
-            if (pos < s.length() && s.charAt(pos) == ']') {
-                pos++;
-                return list.toArray();
-            }
-            while (true) {
-                list.add(parseValue());
-                skipWhitespace();
-                if (pos >= s.length()) {
-                    throw new PoTokenWebView.PoTokenException("Unterminated JSON array");
-                }
-                char c = s.charAt(pos);
-                if (c == ',') {
-                    pos++;
-                } else if (c == ']') {
-                    pos++;
-                    break;
-                } else {
-                    throw new PoTokenWebView.PoTokenException("Malformed JSON array");
-                }
-            }
-            return list.toArray();
-        }
-
-        private String parseString() throws PoTokenWebView.PoTokenException {
-            pos++; // consume opening quote
-            StringBuilder sb = new StringBuilder();
-            while (pos < s.length()) {
-                char c = s.charAt(pos++);
-                if (c == '"') {
-                    return sb.toString();
-                }
-                if (c == '\\') {
-                    if (pos >= s.length()) {
-                        break;
-                    }
-                    char esc = s.charAt(pos++);
-                    switch (esc) {
-                        case '"':
-                            sb.append('"');
-                            break;
-                        case '\\':
-                            sb.append('\\');
-                            break;
-                        case '/':
-                            sb.append('/');
-                            break;
-                        case 'n':
-                            sb.append('\n');
-                            break;
-                        case 'r':
-                            sb.append('\r');
-                            break;
-                        case 't':
-                            sb.append('\t');
-                            break;
-                        case 'b':
-                            sb.append('\b');
-                            break;
-                        case 'f':
-                            sb.append('\f');
-                            break;
-                        case 'u':
-                            String hex = s.substring(pos, pos + 4);
-                            pos += 4;
-                            sb.append((char) Integer.parseInt(hex, 16));
-                            break;
-                        default:
-                            sb.append(esc);
-                    }
-                } else {
-                    sb.append(c);
-                }
-            }
-            throw new PoTokenWebView.PoTokenException("Unterminated JSON string");
-        }
-
-        private Number parseNumber() {
-            int start = pos;
-            while (pos < s.length() && (Character.isDigit(s.charAt(pos)) || "+-.eE".indexOf(s.charAt(pos)) >= 0)) {
-                pos++;
-            }
-            String numStr = s.substring(start, pos);
-            if (numStr.contains(".") || numStr.contains("e") || numStr.contains("E")) {
-                return Double.parseDouble(numStr);
-            }
-            return Long.parseLong(numStr);
-        }
-
-        private void skipWhitespace() {
-            while (pos < s.length() && Character.isWhitespace(s.charAt(pos))) {
-                pos++;
-            }
+            return ((List<?>) value).toArray();
         }
     }
 }
