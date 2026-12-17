@@ -1,10 +1,12 @@
 package app.arsound.patches.soundcloud.misc.playservices
 
 import app.arsound.util.findInstructionIndicesReversed
+import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.removeInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.patch.BytecodePatchContext
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -28,8 +30,15 @@ val playServicesDialogPatch = bytecodePatch {
                         .endsWith("GoogleApiAvailability;->showErrorDialogFragment(Landroid/app/Activity;II)Z")
             }
             check(calls.isNotEmpty()) { "No Google Play services dialog found" }
-            // The calls' results are not used, so they go without anything in their place. Last first: indices stay.
-            calls.forEach { removeInstruction(it) }
+            // Last first: indices stay. A call whose result is used cannot simply go: the move-result left
+            // behind would not verify (a new version of the app could use it).
+            for (index in calls) {
+                if (index + 1 < implementation!!.instructions.size &&
+                    getInstruction(index + 1).opcode.name.startsWith("MOVE_RESULT")) {
+                    throw PatchException("The result of the Play services dialog call is used: not removing it")
+                }
+                removeInstruction(index)
+            }
         }
     }
 }

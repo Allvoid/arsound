@@ -104,7 +104,9 @@ val feedMuteIconPatch = bytecodePatch {
             }
             val fillRead = indexOfFirstInstructionOrThrow(valueRead) { methodReference?.name == "floatValue" } + 1
             val fill = getInstruction<OneRegisterInstruction>(fillRead).registerA
-            removeInstructions(valueRead, fillRead - valueRead)
+            // The move-result at fillRead goes too (+1): a move-result that does not follow its invoke does
+            // not verify. What is left from valueRead is the const below.
+            removeInstructions(valueRead, fillRead - valueRead + 1)
             replaceInstruction(valueRead, "const v$fill, $FROZEN_FILL")
 
             val transition = indexOfFirstInstructionOrThrow {
@@ -115,7 +117,8 @@ val feedMuteIconPatch = bytecodePatch {
             } + 1
             val animation = getInstruction<OneRegisterInstruction>(animationSet).registerA
             val label = transition - 1 // The name of the transition is set right before it.
-            removeInstructions(label, animationSet - label)
+            // animationSet is the move-result of the call: it goes with it (+1), or it would not verify.
+            removeInstructions(label, animationSet - label + 1)
             replaceInstruction(label, "const/4 v$animation, 0x0") // Only moved on from here, no longer read.
         }
     }

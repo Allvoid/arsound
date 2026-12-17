@@ -134,9 +134,10 @@ val themePatch = bytecodePatch {
         // The picture behind a page title takes its opacity from HeaderArtwork (zero hides it): the constant 1f
         // is replaced by the call, its result goes into the same register.
         appBarPictureMethod.apply {
-            // 1.0f (0x3f80 in the high 16 bits), not just any CONST_HIGH16.
+            // 1.0f, not just any CONST_HIGH16. (narrowLiteral of a const/high16 is the whole 32-bit value,
+            // the 16 bits shifted up: 0x3f800000, as the smali shows it.)
             val index = indexOfFirstInstructionOrThrow {
-                opcode == Opcode.CONST_HIGH16 && (this as NarrowLiteralInstruction).narrowLiteral == 0x3f80
+                opcode == Opcode.CONST_HIGH16 && (this as NarrowLiteralInstruction).narrowLiteral == 0x3f800000
             }
             val register = getInstruction<OneRegisterInstruction>(index).registerA
             // The resource id is the last parameter, an int: the method's last register.
