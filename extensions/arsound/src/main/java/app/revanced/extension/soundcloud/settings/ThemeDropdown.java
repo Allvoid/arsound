@@ -8,6 +8,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -27,10 +28,35 @@ import app.revanced.extension.soundcloud.theme.ThemeEffect;
 final class ThemeDropdown {
     private final ReVancedSettingsActivity activity;
     private final SettingsUi ui;
+    /** The animated tiles of the list, and the views they are drawn in (parallel lists). */
+    private final List<ThemeEffect> effects = new ArrayList<>();
+    private final List<View> tiles = new ArrayList<>();
+    /** Kept to be removed again: a method reference made twice is not the same object. */
+    private final ViewTreeObserver.OnScrollChangedListener scrollListener = this::updateVisible;
 
     ThemeDropdown(SettingsUi ui) {
         this.ui = ui;
         this.activity = ui.activity;
+    }
+
+    /**
+     * Starts or stops each tile's animation by whether the tile is inside the window. A ThemeEffect schedules a
+     * frame on every draw while it is visible, and every child of a scrolling page counts as visible.
+     */
+    private void updateVisible() {
+        if (effects.isEmpty()) return;
+        final View root = tiles.get(0).getRootView();
+        final int height = root.getHeight();
+        final int[] at = new int[2];
+        for (int i = 0; i < effects.size(); i++) {
+            final View tile = tiles.get(i);
+            boolean on = false;
+            if (height > 0 && tile.isShown()) {
+                tile.getLocationInWindow(at);
+                on = at[1] < height && at[1] + tile.getHeight() > 0;
+            }
+            effects.get(i).setVisible(on, false);
+        }
     }
 
     /** One entry of the theme list: the original look has no theme object. */
@@ -109,7 +135,24 @@ final class ThemeDropdown {
             options.addView(option);
         }
         card.addView(options);
-        header.setOnClickListener(v -> ui.foldOptions(options, chevron, options.getVisibility() != View.VISIBLE));
+        header.setOnClickListener(v -> {
+            ui.foldOptions(options, chevron, options.getVisibility() != View.VISIBLE);
+            updateVisible();  // the unfolded rows start animating only if they are on screen
+        });
+        // The page scrolls: what leaves the window stops animating, what comes back starts again.
+        card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View view) {
+                view.getViewTreeObserver().addOnScrollChangedListener(scrollListener);
+                view.post(ThemeDropdown.this::updateVisible);  // after the layout: before it there is no height
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View view) {
+                view.getViewTreeObserver().removeOnScrollChangedListener(scrollListener);
+                for (ThemeEffect effect : effects) effect.setVisible(false, false);
+            }
+        });
         return card;
     }
 
@@ -147,6 +190,10 @@ final class ThemeDropdown {
         View tile = new View(activity);
         tile.setBackground(layers);
         tile.setClipToOutline(true);
+        if (effect != null) {
+            effects.add(effect);
+            tiles.add(tile);
+        }
         LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(ui.dp(52), ui.dp(52));
         tileParams.rightMargin = ui.dp(14);
         row.addView(tile, tileParams);
