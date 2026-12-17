@@ -140,33 +140,37 @@ final class YouTubeWebPlayer {
     private static JSONObject postPlayerRequest(JSONObject body, String version, String visitorData, String cookies) throws Exception {
         HttpURLConnection connection = (HttpURLConnection)
                 new URL(MUSIC_ORIGIN + "/youtubei/v1/player?prettyPrint=false").openConnection();
-        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
-        connection.setDoOutput(true);
-        connection.setRequestMethod("POST");
-        connection.setRequestProperty("Content-Type", "application/json");
-        connection.setRequestProperty("User-Agent", DESKTOP_USER_AGENT);
-        connection.setRequestProperty("Origin", MUSIC_ORIGIN);
-        connection.setRequestProperty("X-Origin", MUSIC_ORIGIN);
-        connection.setRequestProperty("X-YouTube-Client-Name", "67");
-        connection.setRequestProperty("X-YouTube-Client-Version", version);
-        if (visitorData != null) connection.setRequestProperty("X-Goog-Visitor-Id", visitorData);
-        if (cookies != null) {
-            connection.setRequestProperty("X-Goog-AuthUser", "0");
-            connection.setRequestProperty("Cookie", cookies);
-            connection.setRequestProperty("Authorization", YouTubeSession.authorization(cookies, MUSIC_ORIGIN));
-        }
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        final int code = connection.getResponseCode();
-        final InputStream answer = code < 400 ? connection.getInputStream() : connection.getErrorStream();
-        if (answer == null) {
-            // A refusal with no body at all (a proxy, a limit): told as the status instead of a null stream.
-            throw new java.io.IOException("YouTube answered HTTP " + code);
-        }
-        try (InputStream input = answer) {
-            return new JSONObject(StreamText.readUtf8(input));
+        try {
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setDoOutput(true);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("User-Agent", DESKTOP_USER_AGENT);
+            connection.setRequestProperty("Origin", MUSIC_ORIGIN);
+            connection.setRequestProperty("X-Origin", MUSIC_ORIGIN);
+            connection.setRequestProperty("X-YouTube-Client-Name", "67");
+            connection.setRequestProperty("X-YouTube-Client-Version", version);
+            if (visitorData != null) connection.setRequestProperty("X-Goog-Visitor-Id", visitorData);
+            if (cookies != null) {
+                connection.setRequestProperty("X-Goog-AuthUser", "0");
+                connection.setRequestProperty("Cookie", cookies);
+                connection.setRequestProperty("Authorization", YouTubeSession.authorization(cookies, MUSIC_ORIGIN));
+            }
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            final int code = connection.getResponseCode();
+            final InputStream answer = code < 400 ? connection.getInputStream() : connection.getErrorStream();
+            if (answer == null) {
+                // A refusal with no body at all (a proxy, a limit): told as the status instead of a null stream.
+                throw new java.io.IOException("YouTube answered HTTP " + code);
+            }
+            try (InputStream input = answer) {
+                return new JSONObject(StreamText.readUtf8(input));
+            }
+        } finally {
+            connection.disconnect();  // also when a timeout or a refusal throws
         }
     }
 
@@ -183,13 +187,17 @@ final class YouTubeWebPlayer {
 
     private static MusicPage musicPage(String cookies) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(MUSIC_ORIGIN + "/").openConnection();
-        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
-        connection.setRequestProperty("User-Agent", DESKTOP_USER_AGENT);
-        if (cookies != null) connection.setRequestProperty("Cookie", cookies);
         String html;
-        try (InputStream input = connection.getInputStream()) {
-            html = StreamText.readUtf8(input);
+        try {
+            connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            connection.setReadTimeout(READ_TIMEOUT_MS);
+            connection.setRequestProperty("User-Agent", DESKTOP_USER_AGENT);
+            if (cookies != null) connection.setRequestProperty("Cookie", cookies);
+            try (InputStream input = connection.getInputStream()) {
+                html = StreamText.readUtf8(input);
+            }
+        } finally {
+            connection.disconnect();  // also when a timeout throws
         }
         String visitor = find(html, "VISITOR_DATA");
         String dataSync = find(html, "DATASYNC_ID");

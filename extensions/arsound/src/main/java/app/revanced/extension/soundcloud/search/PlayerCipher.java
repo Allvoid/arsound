@@ -519,7 +519,9 @@ public final class PlayerCipher {
             if (code < 200 || code >= 300) {
                 throw new IOException("HTTP " + code + " fetching " + url);
             }
-            return StreamText.readUtf8(connection.getInputStream());
+            try (java.io.InputStream input = connection.getInputStream()) {
+                return StreamText.readUtf8(input);  // the stream is closed, not only the connection
+            }
         } finally {
             connection.disconnect();
         }

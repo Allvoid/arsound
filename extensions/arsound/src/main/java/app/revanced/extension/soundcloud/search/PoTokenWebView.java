@@ -610,7 +610,12 @@ public final class PoTokenWebView {
                     }
 
                     int code = connection.getResponseCode();
-                    String body = code == 200 ? StreamText.readUtf8(connection.getInputStream()) : null;
+                    String body = null;
+                    if (code == 200) {
+                        try (java.io.InputStream input = connection.getInputStream()) {
+                            body = StreamText.readUtf8(input);  // closed, not only disconnected
+                        }
+                    }
                     if (body == null || body.isEmpty()) {
                         onInitializationError(new PoTokenException(
                                 "Invalid botguard response (code=" + code + ", empty body)"));
