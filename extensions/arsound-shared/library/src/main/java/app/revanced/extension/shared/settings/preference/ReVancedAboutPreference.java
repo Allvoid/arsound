@@ -335,6 +335,7 @@ class AboutLinksRoutes {
             final int responseCode = connection.getResponseCode();
             if (responseCode != 200) {
                 Logger.printDebug(() -> "Failed to get social links. Response code: " + responseCode);
+                connection.disconnect();  // the parse below is not reached
                 return NO_CONNECTION_STATIC_LINKS;
             }
 
