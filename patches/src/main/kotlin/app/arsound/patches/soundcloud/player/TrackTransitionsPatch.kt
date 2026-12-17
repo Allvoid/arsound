@@ -102,7 +102,8 @@ val trackTransitionsPatch = bytecodePatch {
         // Looked up only so that a renamed method fails the patch, not the fades in the app.
         requireResolved(playerSetVolumeMethod, playerGetVolumeMethod)
 
-        playerPlayMethod.addInstruction(0, "invoke-static { p0, p1 }, $EXTENSION_CLASS_DESCRIPTOR->onPlay(Ljava/lang/Object;Ljava/lang/Object;)V")
+        // /range: p0 and p1 may lie above v15 in a method with many registers, and the plain form takes only 4-bit registers.
+        playerPlayMethod.addInstruction(0, "invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onPlay(Ljava/lang/Object;Ljava/lang/Object;)V")
         exoPlayerStateChangedMethod.addInstruction(
             0,
             "invoke-static/range { p1 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onPlayerStateChanged(ZI)V",
@@ -117,6 +118,9 @@ val trackTransitionsPatch = bytecodePatch {
                 opcode == Opcode.INVOKE_VIRTUAL && methodReference?.definingClass == MEDIA_CONTROLLER &&
                     methodReference?.name == "f"
             }
+            if (serviceRegister > 15) {
+                throw PatchException("MediaController callback: the service register v$serviceRegister exceeds the 4-bit range")
+            }
             addInstruction(registerCallbackIndex + 1,
                 "invoke-static { p0, v$serviceRegister }, $FOREGROUND_GUARD_DESCRIPTOR->onNotificationControllerReady(Ljava/lang/Object;$ANDROID_SERVICE)V")
         }
@@ -126,10 +130,10 @@ val trackTransitionsPatch = bytecodePatch {
                     methodReference?.name == "startForeground" && methodReference?.parameterTypes?.size == 3
             }
             addInstruction(promotedIndex + 1,
-                "invoke-static { p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onPromoted($ANDROID_SERVICE)V")
+                "invoke-static/range { p0 .. p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onPromoted($ANDROID_SERVICE)V")
         }
         unpinMediaServiceMethod.addInstruction(0,
-            "invoke-static { p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onDemoted($ANDROID_SERVICE)V")
+            "invoke-static/range { p0 .. p0 }, $FOREGROUND_GUARD_DESCRIPTOR->onDemoted($ANDROID_SERVICE)V")
 
         // Recheck the platform state when SoundCloud would otherwise only update the notification.
         notificationStateChangedMethod.apply {

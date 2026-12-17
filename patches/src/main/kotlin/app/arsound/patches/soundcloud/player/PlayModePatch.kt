@@ -238,7 +238,8 @@ val playModePatch = bytecodePatch {
                     "setPlaybackState(Ljava/lang/Object;Ljava/lang/Object;)V",
             )
             // The service and the state as SoundCloud made it, to hand it over again after a tap.
-            addInstructions(0, "invoke-static { p0, p1 }, $EXTENSION_CLASS_DESCRIPTOR->remember(Ljava/lang/Object;Ljava/lang/Object;)V")
+            // /range: p0 and p1 may lie above v15 in a method with many registers.
+            addInstructions(0, "invoke-static/range { p0 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->remember(Ljava/lang/Object;Ljava/lang/Object;)V")
         }
 
         notificationCustomActionMethod.insertGuard(

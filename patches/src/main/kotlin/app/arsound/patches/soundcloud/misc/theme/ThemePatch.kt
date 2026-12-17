@@ -18,6 +18,7 @@ import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patcher.returnType
@@ -136,6 +137,8 @@ val themePatch = bytecodePatch {
             val register = getInstruction<OneRegisterInstruction>(index).registerA
             // The resource id is the last parameter, an int: the method's last register.
             val resource = implementation!!.registerCount - 1
+            // invoke-static (35c) takes v0..v15 only: a high register would fail later as a format error.
+            if (resource > 15) throw PatchException("appBarPicture: the resource register v$resource is above v15")
             replaceInstruction(
                 index,
                 "invoke-static { v$resource }, Lapp/revanced/extension/soundcloud/theme/HeaderArtwork;->alpha(I)F",
@@ -204,6 +207,8 @@ val themePatch = bytecodePatch {
                     opcode == Opcode.CONST_WIDE && wideLiteral == SHORTCUT_SCRIM
                 }
                 val register = getInstruction<OneRegisterInstruction>(index).registerA
+                // The long takes two registers, and invoke-static (35c) takes v0..v15 only.
+                if (register > 14) throw PatchException("shortcutScrim: the long register pair v$register/v${register + 1} is above v15")
                 addInstructions(
                     index + 1,
                     """

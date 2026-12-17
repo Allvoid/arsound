@@ -73,7 +73,8 @@ val currentPlayStatePatch = bytecodePatch {
         // Each lookup throws if its method is gone.
         listOf(playStatePlayingMethod, playStateBufferingMethod, playStateUrnMethod)
 
-        sessionStateMethod.addInstruction(0, "invoke-static { p1 }, $EXTENSION_CLASS_DESCRIPTOR->onState($PLAY_STATE)V")
+        // /range: p1 may lie above v15 in a method with many registers.
+        sessionStateMethod.addInstruction(0, "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onState($PLAY_STATE)V")
 
         bindTrackPageMethod.apply {
             val stateIndex = indexOfFirstInstructionOrThrow {

@@ -267,7 +267,7 @@ val wallpaperSurfacesPatch = bytecodePatch {
                     null
                 }
             }
-            if (modifier <= 15 && spilledComposer == null) {
+            if (modifier <= 15 && composer <= 15) {
                 addInstructions(
                     haze + 2,
                     """
@@ -278,7 +278,8 @@ val wallpaperSurfacesPatch = bytecodePatch {
             } else {
                 // First argument of HazeKt.a is dead right after the call and guaranteed <= 15.
                 val tmpMod = getInstruction<FiveRegisterInstruction>(haze).registerC
-                if (spilledComposer == null) {
+                // invoke-static (35c) takes v0..v15 only: the composer must be low or spilled into a low register.
+                if (composer <= 15) {
                     addInstructions(
                         haze + 2,
                         """
@@ -288,6 +289,10 @@ val wallpaperSurfacesPatch = bytecodePatch {
                         """,
                     )
                 } else {
+                    if (spilledComposer == null) {
+                        // A bare "vnull" would only fail later, with a message about smali.
+                        throw PatchException("$SURFACES: the composer v$composer is above v15 and no low register holds it")
+                    }
                     // Find the range call right after HazeKt.a; its second arg register (v15) is overwritten from p0
                     // right before the call and is dead at haze + 2.
                     val tmpComp = (haze + 2 until minOf(implementation!!.instructions.size, haze + 40)).firstNotNullOf { idx ->
