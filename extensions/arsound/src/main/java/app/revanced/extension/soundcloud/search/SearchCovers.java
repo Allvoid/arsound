@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -40,8 +39,10 @@ final class SearchCovers {
             return bitmap.getByteCount();
         }
     };
+    /** The most pictures waiting to be downloaded: a scrolling list asks for far more than it can show. */
+    private static final int QUEUE_CAPACITY = 64;
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(3, 3, 10, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(), task -> {
+            new java.util.concurrent.ArrayBlockingQueue<>(QUEUE_CAPACITY), task -> {
         Thread thread = new Thread(task, "arsound-search-covers");
         thread.setDaemon(true);
         return thread;
@@ -85,23 +86,29 @@ final class SearchCovers {
         waiting = new ArrayList<>();
         waiting.add(view);
         WAITING.put(picture, waiting);
-        POOL.execute(() -> {
-            Bitmap bitmap = null;
-            try {
-                bitmap = decode(download(address), side);
-            } catch (Exception | OutOfMemoryError ex) {
-                Logger.printInfo(() -> "Arsound search: no picture " + address + ": " + ex);
-            }
-            Bitmap loaded = bitmap;
-            if (loaded != null) CACHE.put(picture, loaded);
-            SearchThreads.MAIN.post(() -> {
-                List<ImageView> views = WAITING.remove(picture);
-                if (views == null || loaded == null) return;
-                for (ImageView waitingView : views) {
-                    if (picture.equals(waitingView.getTag())) shown.show(waitingView, loaded);
+        try {
+            POOL.execute(() -> {
+                Bitmap bitmap = null;
+                try {
+                    bitmap = decode(download(address), side);
+                } catch (Exception | OutOfMemoryError ex) {
+                    Logger.printInfo(() -> "Arsound search: no picture " + address + ": " + ex);
                 }
+                Bitmap loaded = bitmap;
+                if (loaded != null) CACHE.put(picture, loaded);
+                SearchThreads.MAIN.post(() -> {
+                    List<ImageView> views = WAITING.remove(picture);
+                    if (views == null || loaded == null) return;
+                    for (ImageView waitingView : views) {
+                        if (picture.equals(waitingView.getTag())) shown.show(waitingView, loaded);
+                    }
+                });
             });
-        });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            // The queue is full: the view keeps its placeholder and the next bind asks again. The waiting
+            // entry goes too, or this picture would look "on its way" for ever.
+            WAITING.remove(picture);
+        }
     }
 
     /**

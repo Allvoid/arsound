@@ -68,7 +68,10 @@ final class CoverFiles {
     /** Deletes the oldest covers beyond the number that is kept. */
     static void trim(File folder) {
         File[] files = folder == null ? null : folder.listFiles();
-        if (files == null || files.length <= MAX_FILES) return;
+        if (files == null) return;
+        int covers = 0;
+        for (File file : files) if (file.getName().endsWith(".img")) covers++;
+        if (covers <= MAX_FILES) return;
         final long[] mtimes = new long[files.length];
         Integer[] order = new Integer[files.length];
         for (int i = 0; i < files.length; i++) {
@@ -76,9 +79,15 @@ final class CoverFiles {
             order[i] = i;
         }
         java.util.Arrays.sort(order, (a, b) -> Long.compare(mtimes[a], mtimes[b]));
-        for (int i = 0; i < files.length - MAX_FILES; i++) {
+        int left = covers;
+        for (int i = 0; i < files.length && left > MAX_FILES; i++) {
+            File file = files[order[i]];
+            // Only whole covers: a ".part" of a download in flight (or a ".miss" mark) is not an old cover,
+            // and deleting it made the download fail without a message.
+            if (!file.getName().endsWith(".img")) continue;
             //noinspection ResultOfMethodCallIgnored
-            files[order[i]].delete();
+            file.delete();
+            left--;
         }
     }
 

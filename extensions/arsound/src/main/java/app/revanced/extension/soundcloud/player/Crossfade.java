@@ -80,6 +80,10 @@ public final class Crossfade {
                 }
             }
             if (!newTrack) {
+                // A pause stops the reports but not the tick: it may have left the crossfade level near 0, and the
+                // next tick comes only with the next report. The level goes back to full first; a fade that is still
+                // due is applied again by that tick.
+                PlayerVolume.set(PlayerVolume.Source.CROSSFADE, 1f);
                 PlayerVolume.restoreIfSilent();
                 return;
             }
