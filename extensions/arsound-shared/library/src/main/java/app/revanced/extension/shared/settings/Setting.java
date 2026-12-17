@@ -453,7 +453,10 @@ public abstract class Setting<T> {
      */
     public static boolean importFromJSON(Context alertDialogContext, String settingsJsonString) {
         try {
-            if (!settingsJsonString.matches("[\\s\\S]*\\{")) {
+            // The exported text has no outer braces (they are taken off on purpose), but a whole JSON pasted
+            // in has them: it must not be wrapped a second time. The old test was on a last '{'.
+            String trimmed = settingsJsonString.trim();
+            if (!(trimmed.startsWith("{") && trimmed.endsWith("}"))) {
                 settingsJsonString = '{' + settingsJsonString + '}'; // Restore outer JSON braces
             }
             JSONObject json = new JSONObject(settingsJsonString);
