@@ -57,16 +57,18 @@ public final class HomeGreeting extends LinearLayout {
      * the list is made at most every {@link #CHECK_EVERY_MS}, a little later when a frame came too soon, so the
      * last position is always seen. And not at all while the player slides: the list does not move then.
      */
+    /** The delayed look at the list; kept so that a detached greeting can take it back. */
+    private final Runnable check = () -> {
+        checkPosted = false;
+        checkedAt = SystemClock.uptimeMillis();
+        onScroll();
+    };
     private final ViewTreeObserver.OnDrawListener drawListener = () -> {
         if (checkPosted || PlayerSheet.isBusy()) return;
         checkPosted = true;
         long wait = PlayerSheet.isSmoothEnabled()
                 ? Math.max(0, checkedAt + CHECK_EVERY_MS - SystemClock.uptimeMillis()) : 0;
-        postDelayed(() -> {
-            checkPosted = false;
-            checkedAt = SystemClock.uptimeMillis();
-            onScroll();
-        }, wait);
+        postDelayed(check, wait);
     };
 
     public HomeGreeting(Context context) {
@@ -180,6 +182,8 @@ public final class HomeGreeting extends LinearLayout {
     @Override
     protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnDrawListener(drawListener);
+        removeCallbacks(check);  // a look already posted must not touch a detached tree
+        checkPosted = false;
         if (animator != null) animator.cancel();
         super.onDetachedFromWindow();
     }

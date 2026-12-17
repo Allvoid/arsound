@@ -19,6 +19,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.json.JSONObject;
+
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.network.StreamText;
 
@@ -519,7 +521,8 @@ public final class PoTokenWebView {
         mainHandler.post(() -> {
             String u8Identifier = BotGuardData.stringToU8(identifier);
             evaluateOnMainThread("(function() {"
-                    + "var requestKey = \"" + requestKey + "\";"
+                    // JSON is a part of JavaScript: quoting it so a quote in the identifier cannot end the string.
+                    + "var requestKey = " + JSONObject.quote(requestKey) + ";"
                     + "try {"
                     + "  var u8Identifier = " + u8Identifier + ";"
                     + "  obtainPoToken(u8Identifier).then(function(poTokenU8) {"

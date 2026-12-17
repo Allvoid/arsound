@@ -117,9 +117,9 @@ public final class FollowingsCache {
         try {
             List<?> items = (List<?>) Getters.get(page, "getCollection");
             boolean lastPage = Getters.get(page, "getNextPageLink") == null;
-            java.util.LinkedHashSet<String> walk;
+            List<String> urns = null;
             synchronized (walks) {
-                walk = firstPage ? null : walks.get(key);
+                java.util.LinkedHashSet<String> walk = firstPage ? null : walks.get(key);
                 if (walk == null) {
                     walk = new java.util.LinkedHashSet<>();
                     // A walk that went on after the app restarted starts from what was stored.
@@ -127,19 +127,19 @@ public final class FollowingsCache {
                     walks.put(key, walk);
                 }
                 for (Object item : items) walk.add(String.valueOf(Getters.get(item, "getUrn")));
-                if (lastPage) walks.remove(key);
+                // Copied under the lock: another page of the same walk (the server's thread) may still be
+                // adding to the set until the last page removes it.
+                if (lastPage) {
+                    walks.remove(key);
+                    urns = new ArrayList<>(walk);
+                } else if (firstPage) {
+                    // The first page in front, the rest of the stored list after it, until the walk is done.
+                    java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(walk);
+                    merged.addAll(stored(key));
+                    urns = new ArrayList<>(merged);
+                }
             }
-            List<String> urns;
-            if (lastPage) {
-                urns = new ArrayList<>(walk);
-            } else if (firstPage) {
-                // The first page in front, the rest of the stored list after it, until the walk is done.
-                java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(walk);
-                merged.addAll(stored(key));
-                urns = new ArrayList<>(merged);
-            } else {
-                return;
-            }
+            if (urns == null) return;
             SharedPreferences preferences = preferences();
             if (preferences != null) preferences.edit().putString(key, String.join("\n", urns)).apply();
         } catch (Exception ex) {
