@@ -23,6 +23,7 @@ import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patcher.returnType
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 
@@ -133,7 +134,10 @@ val themePatch = bytecodePatch {
         // The picture behind a page title takes its opacity from HeaderArtwork (zero hides it): the constant 1f
         // is replaced by the call, its result goes into the same register.
         appBarPictureMethod.apply {
-            val index = indexOfFirstInstructionOrThrow { opcode == Opcode.CONST_HIGH16 }
+            // 1.0f (0x3f80 in the high 16 bits), not just any CONST_HIGH16.
+            val index = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.CONST_HIGH16 && (this as NarrowLiteralInstruction).narrowLiteral == 0x3f80
+            }
             val register = getInstruction<OneRegisterInstruction>(index).registerA
             // The resource id is the last parameter, an int: the method's last register.
             val resource = implementation!!.registerCount - 1

@@ -10,6 +10,7 @@ import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.firstClassDef
@@ -59,7 +60,14 @@ val equalizerPatch = bytecodePatch {
             val generateIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL && methodReference?.name == "generateAudioSessionId"
             }
+            // The answer of the call is in the move-result right after it, and invoke-static (35c) takes v0..v15.
+            if (getInstruction(generateIndex + 1).opcode != Opcode.MOVE_RESULT) {
+                throw PatchException("AudioManager.generateAudioSessionId: no move-result after the call")
+            }
             val sessionRegister = getInstruction<OneRegisterInstruction>(generateIndex + 1).registerA
+            if (sessionRegister > 15) {
+                throw PatchException("AudioManager.generateAudioSessionId: the session register v$sessionRegister is above v15")
+            }
             addInstruction(
                 generateIndex + 2,
                 "invoke-static { v$sessionRegister }, $EXTENSION_CLASS_DESCRIPTOR->onAudioSession(I)V",

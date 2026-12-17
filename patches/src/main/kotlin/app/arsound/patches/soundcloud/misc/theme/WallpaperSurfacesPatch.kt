@@ -256,7 +256,9 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 opcode == Opcode.INVOKE_STATIC && methodReference?.definingClass == "Ldev/chrisbanes/haze/HazeKt;"
             }
             val modifier = getInstruction<OneRegisterInstruction>(haze + 1).registerA
-            val composer = getInstruction<FiveRegisterInstruction>(colours.first()).registerC
+            val firstColour = colours.firstOrNull()
+                ?: throw PatchException("$SURFACES: the playlist header has no surface colour call any more")
+            val composer = getInstruction<FiveRegisterInstruction>(firstColour).registerC
             // R8 may spill `composer` (v14) into a high register (e.g. v18) before HazeKt.a while building the
             // invoke-static/range arguments for ArtworkWithFallbackKt.b.
             val spilledComposer = (haze - 1 downTo maxOf(0, haze - 10)).firstNotNullOfOrNull { idx ->
@@ -322,7 +324,7 @@ val wallpaperSurfacesPatch = bytecodePatch {
             val blurCall = getInstruction<FiveRegisterInstruction>(blur)
             val plain = blurCall.registerC
             val blurred = getInstruction<OneRegisterInstruction>(blur + 1).registerA
-            if (blurred <= 15) {
+            if (blurred <= 15 && composer <= 15) {
                 addInstructions(
                     blur + 2,
                     """
@@ -331,6 +333,9 @@ val wallpaperSurfacesPatch = bytecodePatch {
                     """,
                 )
             } else {
+                if (composer > 15) {
+                    throw PatchException("$SURFACES headerHaze: the composer v$composer is above v15")
+                }
                 // Third argument (HazeStyle) of HazeChildKt.a is dead right after the call and guaranteed <= 15.
                 val tmp = blurCall.registerE
                 addInstructions(
@@ -349,7 +354,7 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 } == true
             }
             val brush = getInstruction<OneRegisterInstruction>(fade + 1).registerA
-            if (brush <= 15) {
+            if (brush <= 15 && composer <= 15) {
                 addInstructions(
                     fade + 2,
                     """
@@ -359,6 +364,9 @@ val wallpaperSurfacesPatch = bytecodePatch {
                     """,
                 )
             } else {
+                if (composer > 15) {
+                    throw PatchException("$SURFACES headerShade: the composer v$composer is above v15")
+                }
                 // v0/v1 are dead right after verticalGradient (immediately overwritten by BackgroundKt.background$default result).
                 val tmp = if (composer != 0) 0 else 1
                 addInstructions(
