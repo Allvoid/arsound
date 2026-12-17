@@ -76,7 +76,7 @@ final class StorageScreen extends SectionScreen {
             long[] usage = downloadsUsage();
             long cache = CacheSize.get();
             String line = text("Скачано ", "Downloaded ") + Formatter.formatShortFileSize(activity, usage[1])
-                    + text(" · кэш ", " · cache ") + Formatter.formatShortFileSize(activity, cache);
+                    + text(" · кэш ", " · cache ") + (cache < 0 ? "–" : Formatter.formatShortFileSize(activity, cache));
             Utils.runOnMainThread(() -> summary.setText(line));
         });
     }

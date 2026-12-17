@@ -86,14 +86,25 @@ final class StorageUsage {
         ui.fillInBackground(() -> {
             long[] parts = {StorageScreen.downloadsUsage()[1], CacheSize.streamBytes(), CacheSize.imageBytes(),
                     LyricsRepository.storedBytes()};
-            long sum = parts[0] + parts[1] + parts[2] + parts[3];
+            long sum = 0;
+            boolean unknown = false;
+            long[] barParts = new long[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                // A part of -1 is unknown (the caches were emptied while they were counted), not a negative size.
+                barParts[i] = Math.max(0, parts[i]);
+                if (parts[i] < 0) unknown = true; else sum += parts[i];
+            }
+            final boolean anyUnknown = unknown;
+            final long totalBytes = sum;
             long space = FreeSpace.bytes();
             Utils.runOnMainThread(() -> {
                 if (ui.activity.isFinishing() || ui.activity.isDestroyed()) return;
-                total.setText(Formatter.formatShortFileSize(ui.activity, sum));
-                for (int i = 0; i < parts.length; i++) sizes[i].setText(Formatter.formatShortFileSize(ui.activity, parts[i]));
+                total.setText(anyUnknown ? "–" : Formatter.formatShortFileSize(ui.activity, totalBytes));
+                for (int i = 0; i < parts.length; i++) {
+                    sizes[i].setText(parts[i] < 0 ? "–" : Formatter.formatShortFileSize(ui.activity, parts[i]));
+                }
                 free.setText(space < 0 ? "–" : Formatter.formatShortFileSize(ui.activity, space));
-                bar.setParts(parts, colors);
+                bar.setParts(barParts, colors);
             });
         });
         return card;

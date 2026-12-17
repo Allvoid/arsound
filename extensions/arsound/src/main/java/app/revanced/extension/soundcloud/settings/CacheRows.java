@@ -57,7 +57,8 @@ final class CacheRows {
         ui.fillInBackground(() -> {
             long bytes = CacheSize.get();
             boolean pending = Settings.getBoolean(StreamCache.CLEAR_REQUESTED, false);
-            String size = Formatter.formatShortFileSize(ui.activity, bytes);
+            // -1 is unknown (emptied while counting): a dash, not a negative size.
+            String size = bytes < 0 ? "–" : Formatter.formatShortFileSize(ui.activity, bytes);
             Utils.runOnMainThread(() -> used[0].setText(pending
                     ? text("Кэш очистится при следующем запуске SoundCloud.", "The cache is cleared the next time SoundCloud starts.")
                     : text("Сейчас занято: " + size + ". Очистится при следующем запуске.",

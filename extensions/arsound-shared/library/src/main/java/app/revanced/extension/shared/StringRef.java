@@ -102,27 +102,33 @@ public class StringRef {
     @NonNull
     public String toString() {
         if (!resolved) {
-            if (resources == null || packageName == null) {
-                var context = Utils.getContext();
-                resources = context.getResources();
-                packageName = context.getPackageName();
-            }
-            // `resolved` is set only after the text is in `value`: it was set before the lookup, so another
-            // thread could see it and get the bare resource name.
-            final String name = value;
-            String text = name;
-            if (resources != null) {
-                final int identifier = resources.getIdentifier(name, "string", packageName);
-                if (identifier == 0) {
-                    Logger.printException(() -> "Resource not found: " + name);
-                } else {
-                    text = resources.getString(identifier);
+            synchronized (this) {
+                // Checked again under the lock: two threads resolving at once wrote `value` one after the
+                // other, and one that read no resources could put the bare name back over the text.
+                if (!resolved) {
+                    if (resources == null || packageName == null) {
+                        var context = Utils.getContext();
+                        resources = context.getResources();
+                        packageName = context.getPackageName();
+                    }
+                    // `resolved` is set only after the text is in `value`: it was set before the lookup, so another
+                    // thread could see it and get the bare resource name.
+                    final String name = value;
+                    String text = name;
+                    if (resources != null) {
+                        final int identifier = resources.getIdentifier(name, "string", packageName);
+                        if (identifier == 0) {
+                            Logger.printException(() -> "Resource not found: " + name);
+                        } else {
+                            text = resources.getString(identifier);
+                        }
+                    } else {
+                        Logger.printException(() -> "Could not resolve resources!");
+                    }
+                    value = text;
+                    resolved = true;
                 }
-            } else {
-                Logger.printException(() -> "Could not resolve resources!");
             }
-            value = text;
-            resolved = true;
         }
         return value;
     }
