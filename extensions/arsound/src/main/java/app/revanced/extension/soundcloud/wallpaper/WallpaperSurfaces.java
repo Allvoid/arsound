@@ -262,7 +262,7 @@ public final class WallpaperSurfaces {
     }
 
     /**
-     * Injection point, in {@code PlaylistDetailsSmallerArtworkHeaderKt.b}: the modifier of the cover a playlist's
+     * Injection point, in {@code PlaylistDetailsSmallerArtworkHeaderKt.c}: the modifier of the cover a playlist's
      * header draws blurred behind its title. Fully clear on a main screen while the wallpaper is shown, so the blur
      * has nothing to blur; the header's fades are clear there too ({@link #screenSurface}).
      */
@@ -271,7 +271,7 @@ public final class WallpaperSurfaces {
     }
 
     /**
-     * Injection point, in {@code PlaylistDetailsSmallerArtworkHeaderKt.b}: the modifier that lays the blur and its
+     * Injection point, in {@code PlaylistDetailsSmallerArtworkHeaderKt.c}: the modifier that lays the blur and its
      * 40 % tint over the header. On a main screen with the wallpaper the plain modifier comes back: the tint was a dark
      * square over the picture.
      *

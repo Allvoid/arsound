@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Media3's {@code AudioProcessor} as SoundCloud's build has it after shrinking: the methods have short names. The real
- * names of this build (2026.12.03): b = isEnded, c = queueInput, d = queueEndOfStream, e = getOutput, g = configure.
+ * names of this build (2026.12.04): b = isEnded, c = queueInput, d = queueEndOfStream, e = getOutput, g = configure.
  */
 public interface AudioProcessor {
     /** isEnded. */

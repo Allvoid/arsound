@@ -5,12 +5,19 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
+
+import androidx.compose.runtime.Composer;
+import androidx.compose.ui.viewinterop.AndroidView_androidKt;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.settings.BoolSettings;
+import app.revanced.extension.soundcloud.shared.Dimens;
+import app.revanced.extension.soundcloud.shared.KotlinUnit;
 import app.revanced.extension.soundcloud.shared.Lang;
+import app.revanced.extension.soundcloud.theme.ArsoundTheme;
 import app.revanced.extension.soundcloud.update.UpdateChecker;
 
 /**
@@ -20,31 +27,24 @@ import app.revanced.extension.soundcloud.update.UpdateChecker;
  */
 @SuppressWarnings("unused")
 public final class LibrarySearchButton {
-    private static final int ITEM_ID = 0x41535243;
-
     private LibrarySearchButton() {
     }
 
-    /** Injection point: the start of {@code LibraryFragment.onPrepareOptionsMenu(Menu)}. */
-    public static void onPrepareMenu(Menu menu) {
-        try {
-            MenuItem existing = menu.findItem(ITEM_ID);
-            if (!BoolSettings.HIDE_TAB_SEARCH.get()) {
-                if (existing != null) menu.removeItem(ITEM_ID);
-                return;
-            }
-            if (existing != null) return;
-            MenuItem item = menu.add(Menu.NONE, ITEM_ID, Menu.NONE, Lang.text("Поиск", "Search"));
+    /** In the Compose library toolbar, just before the Settings button. */
+    public static void beforeSettings(Composer composer) {
+        if (!BoolSettings.HIDE_TAB_SEARCH.get()) return;
+        AndroidView_androidKt.AndroidView(context -> {
+            ImageButton button = new ImageButton(context);
+            int size = Dimens.dp(context, 44);
+            button.setLayoutParams(new ViewGroup.LayoutParams(size, size));
+            button.setContentDescription(Lang.text("Поиск", "Search"));
+            button.setBackgroundResource(android.R.color.transparent);
             int icon = Utils.getResourceIdentifier(ResourceType.DRAWABLE, "ic_actions_search");
-            if (icon != 0) item.setIcon(icon);
-            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-            item.setOnMenuItemClickListener(clicked -> {
-                openSearch();
-                return true;
-            });
-        } catch (Throwable ex) {
-            Logger.printException(() -> "Could not add the search button to the Library", ex);
-        }
+            button.setImageResource(icon != 0 ? icon : android.R.drawable.ic_menu_search);
+            button.setColorFilter(ArsoundTheme.palette(context, "secondary"));
+            button.setOnClickListener(v -> openSearch());
+            return button;
+        }, null, button -> KotlinUnit.INSTANCE, composer, 0, 2);
     }
 
     /** Picks the Search tab of the bottom bar, found as the view that has a menu with the Search tab in it. */

@@ -13,7 +13,7 @@ import app.revanced.extension.shared.Logger;
 /**
  * Opens SoundCloud's own track menu (the bottom sheet of the "⋮" of a track in any list of the app: add to a playlist,
  * play next, share and the rest) for a track of the "My Wave" list. The app opens it by starting its main activity with
- * the action {@code SHOW_TRACK_MENU} and the menu's parameters ({@code IntentNavigation.A0}); this does the same, by
+ * the action {@code SHOW_TRACK_MENU} and the menu's parameters ({@code IntentNavigation.z0}); this does the same, by
  * reflection, with the names of the shrunk build the patches target. Main thread.
  */
 final class TrackMenuLauncher {
@@ -39,9 +39,9 @@ final class TrackMenuLauncher {
             Class<?> captionClass = Class.forName(CAPTION, false, loader);
             Object metadata = contextClass.getMethod("fromPage", String.class).invoke(null, "my_wave");
             Constructor<?> constructor = paramsClass.getConstructor(String.class, String.class, contextClass, int.class,
-                    captionClass, boolean.class, String.class, boolean.class, boolean.class);
-            Object params = constructor.newInstance(urn, null, metadata, 0, null, false, "my_wave", false, false);
-            Method intent = Class.forName(NAVIGATION, false, loader).getMethod("A0", Class.class, Context.class, paramsClass);
+                    captionClass, boolean.class, String.class, boolean.class, boolean.class, boolean.class);
+            Object params = constructor.newInstance(urn, null, metadata, 0, null, false, "my_wave", false, false, false);
+            Method intent = Class.forName(NAVIGATION, false, loader).getMethod("z0", Class.class, Context.class, paramsClass);
             activity.startActivity((Intent) intent.invoke(null, activity.getClass(), activity, params));
             return true;
         } catch (Exception ex) {

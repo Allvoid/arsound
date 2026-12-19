@@ -206,7 +206,7 @@ public final class DragReorder implements SelectionController {
             if (method.getName().equals("d") && Boolean.TRUE.equals(args[0])) scrolled = true;
             return defaultValue(method);
         });
-        Field listeners = recyclerType.getDeclaredField("o0");
+        Field listeners = recyclerType.getDeclaredField("r");
         listeners.setAccessible(true);
         //noinspection unchecked
         ((List<Object>) listeners.get(recycler)).add(0, listener);

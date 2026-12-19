@@ -77,16 +77,7 @@ private val BytecodePatchContext.factoryPaywallIntentMethod by gettingFirstMetho
 }
 
 /**
- * The Downloads row of the library. Without a subscription it opens the offer of one instead of the
- * screen; the offer is replaced by an empty screen, so the row did nothing.
- */
-private val BytecodePatchContext.libraryDownloadsClickMethod by gettingFirstMethodDeclaratively {
-    name("accept")
-    definingClass("Lcom/soundcloud/android/features/library/LibraryPresenter${'$'}attachView${'$'}14;")
-}
-
-/**
- * The Downloads row of the new library: builds the row's state from the plan. Without a subscription the state is
+ * The Downloads row of the Compose library: builds the row's state from the plan. Without a subscription the state is
  * "Upsell", a tap on it opens the offer (replaced by an empty screen), so the row did nothing.
  */
 private val BytecodePatchContext.librarySectionsMethod by gettingFirstMethodDeclaratively {
@@ -146,18 +137,7 @@ internal val paywallScreensPatch = bytecodePatch {
         planPickerIntentMethod.wrapLastReturnedObject(filterPaywallIntent)
         factoryPaywallIntentMethod.wrapLastReturnedObject(filterPaywallIntent)
 
-        // Fallback, in case the offer screen is opened some other way.
-        // The Downloads row opens the downloads screen, as with a subscription.
-        libraryDownloadsClickMethod.apply {
-            val checkIndex = indexOfFirstInstructionOrThrow {
-                (opcode == Opcode.INVOKE_INTERFACE || opcode == Opcode.INVOKE_VIRTUAL) &&
-                    (this as ReferenceInstruction).reference.toString().endsWith("->isOfflineContentEnabled()Z")
-            }
-            val register = getInstruction<OneRegisterInstruction>(checkIndex + 1).registerA
-            addInstructions(checkIndex + 2, "const/4 v$register, 0x1")
-        }
-
-        // The same in the new library: the row is built as a normal Downloads row, which opens the downloads screen.
+        // The Compose library builds the Downloads row from the section state.
         // Both checks of the plan are answered "enabled"; the last one first, so the index of the first stays right.
         librarySectionsMethod.apply {
             val checks = implementation!!.instructions.withIndex().filter { (_, instruction) ->

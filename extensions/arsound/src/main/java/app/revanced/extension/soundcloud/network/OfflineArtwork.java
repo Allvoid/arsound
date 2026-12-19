@@ -184,18 +184,12 @@ public final class OfflineArtwork {
         Class<?> mediaTypeClass = Class.forName("okhttp3.MediaType", false, loader);
         Class<?> mediaTypeCompanion = Class.forName("okhttp3.MediaType$Companion", false, loader);
         Class<?> headersBuilderClass = Class.forName("okhttp3.Headers$Builder", false, loader);
-        Class<?> bufferClass = Class.forName("okio.Buffer", false, loader);
-        Class<?> asBodyClass = Class.forName("okhttp3.ResponseBody$Companion$asResponseBody$1", false, loader);
 
         Method parseMediaType = Reflect.method(mediaTypeCompanion,
                 m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == String.class && m.getReturnType() == mediaTypeClass);
         Object mediaType = parseMediaType != null ? parseMediaType.invoke(null, type) : null;
 
-        Object buf = bufferClass.getConstructor().newInstance();
-        Method bufWrite = Reflect.method(bufferClass, m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == byte[].class);
-        bufWrite.invoke(buf, (Object) bytes);
-        Object body = asBodyClass.getConstructor(mediaTypeClass, long.class, bufferClass)
-                .newInstance(mediaType, (long) bytes.length, buf);
+        Object body = bodyClass.getMethod("create", mediaTypeClass, byte[].class).invoke(null, mediaType, bytes);
 
         Object http11 = null;
         for (Object constant : protocolClass.getEnumConstants()) {

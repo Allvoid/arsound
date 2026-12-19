@@ -1,6 +1,5 @@
 package app.revanced.extension.soundcloud.network;
 
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -47,8 +46,7 @@ final class SharedArtwork {
     private static final Map<String, Entry> entries = new LinkedHashMap<>(16, .75f, true);
 
     private static volatile Field codeField, bodyField, builderRequestField, builderBodyField;
-    private static volatile Method contentLength, contentType, bytes, newBuilder, build, bufferWrite;
-    private static volatile Constructor<?> asResponseBodyCtor, bufferCtor;
+    private static volatile Method contentLength, contentType, bytes, newBuilder, build, createBody;
 
     private SharedArtwork() {
     }
@@ -168,24 +166,20 @@ final class SharedArtwork {
     private static Object copy(Entry entry, Object request) throws Throwable {
         Object builder = newBuilder.invoke(entry.response);
         builderRequestField.set(builder, request);
-        Object buf = bufferCtor.newInstance();
-        bufferWrite.invoke(buf, (Object) entry.body);
-        Object responseBody = asResponseBodyCtor.newInstance(entry.mediaType, (long) entry.body.length, buf);
+        Object responseBody = createBody.invoke(null, entry.mediaType, entry.body);
         builderBodyField.set(builder, responseBody);
         return build.invoke(builder);
     }
 
     /** Looks up OkHttp fields/methods by type and signature so R8 obfuscation cannot break it. */
     private static void lookUp(Object response) throws Exception {
-        if (asResponseBodyCtor != null) return;
+        if (createBody != null) return;
         ClassLoader loader = response.getClass().getClassLoader();
         Class<?> responseClass = Class.forName("okhttp3.Response", false, loader);
         Class<?> bodyClass = Class.forName("okhttp3.ResponseBody", false, loader);
         Class<?> requestClass = Class.forName("okhttp3.Request", false, loader);
         Class<?> mediaTypeClass = Class.forName("okhttp3.MediaType", false, loader);
         Class<?> builderClass = Class.forName("okhttp3.Response$Builder", false, loader);
-        Class<?> bufferClass = Class.forName("okio.Buffer", false, loader);
-        Class<?> asBodyClass = Class.forName("okhttp3.ResponseBody$Companion$asResponseBody$1", false, loader);
 
         codeField = Reflect.field(responseClass, f -> f.getType() == int.class && !Modifier.isStatic(f.getModifiers()));
         bodyField = Reflect.field(responseClass, f -> f.getType() == bodyClass && !Modifier.isStatic(f.getModifiers()));
@@ -196,8 +190,7 @@ final class SharedArtwork {
         builderRequestField = Reflect.field(builderClass, f -> f.getType() == requestClass && !Modifier.isStatic(f.getModifiers()));
         builderBodyField = Reflect.field(builderClass, f -> f.getType() == bodyClass && !Modifier.isStatic(f.getModifiers()));
         build = Reflect.method(builderClass, m -> m.getParameterTypes().length == 0 && m.getReturnType() == responseClass);
-        bufferCtor = bufferClass.getConstructor();
-        bufferWrite = Reflect.method(bufferClass, m -> m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == byte[].class);
-        asResponseBodyCtor = asBodyClass.getConstructor(mediaTypeClass, long.class, bufferClass);
+        // Resolve the public factory before consuming any bytes, and publish it last.
+        createBody = bodyClass.getMethod("create", mediaTypeClass, byte[].class);
     }
 }

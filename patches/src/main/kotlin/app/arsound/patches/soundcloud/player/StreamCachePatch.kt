@@ -80,10 +80,10 @@ val streamCachePatch = bytecodePatch {
         // cache factory for the HLS stream actually selected by BaseExoPlayer.
         preloadStreamMethod.apply {
             val instructions = implementation!!.instructions.toList()
-            // The stream of the item being preloaded: preloadItem.A0(), not a method of the preloader.
+            // The stream of the item being preloaded: preloadItem.B0(), not a method of the preloader.
             // (An interface call: the exact opcode is invoke-interface.)
             val index = instructions.indexOfFirst {
-                it.methodReference?.name == "A0" && it.methodReference?.definingClass == PRELOAD_ITEM
+                it.methodReference?.name == "B0" && it.methodReference?.definingClass == PRELOAD_ITEM
             }
             if (index < 0) throw PatchException("Missing progressive preload")
             // p0 and p1 are contiguous, so a ranged call needs no scratch register: no assumptions

@@ -9,7 +9,7 @@
  * <p>Entry points (Kotlin: {@code navbar/BottomTabsPatch.kt}): {@code BottomTabs.arrange(List)} wraps the list of tabs
  * where {@code NavigationTargetsProvider.a()} returns it and where {@code MainNavigationPresenter.a(...)} gets the list
  * the server updated; {@code BottomTabs.hideButtons(View)} runs at the end of {@code MainNavigationView.setupMenuItems};
- * {@code LibrarySearchButton.onPrepareMenu(Menu)} runs at the start of {@code LibraryFragment.onPrepareOptionsMenu}.
+ * {@code LibrarySearchButton.beforeSettings(Composer)} inserts Search in the Compose library toolbar.
  * {@code HidePaywallPatch.filterNavigationTabs} (upsell) drops the Upgrade tab and then calls {@code arrange} as well.
  *
  * <p>Main classes: {@code BottomTabs} (hooks), {@code TabOrder} (pure ordering, tested), {@code TabKind} (which class

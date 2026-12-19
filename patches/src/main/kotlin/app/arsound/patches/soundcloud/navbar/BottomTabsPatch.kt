@@ -27,6 +27,8 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val BOTTOM_TABS = "Lapp/revanced/extension/soundcloud/navbar/BottomTabs;"
 private const val LIBRARY_SEARCH_BUTTON = "Lapp/revanced/extension/soundcloud/navbar/LibrarySearchButton;"
@@ -74,11 +76,11 @@ private const val MAX_TABS = 6
 /** SoundCloud makes five stacks of screens (four tabs and Upgrade); with "My Wave" the Upgrade tab, sixth, has none. */
 private const val STOCK_STACKS = 5
 
-private val BytecodePatchContext.libraryMenuMethod by gettingFirstMethodDeclaratively {
-    definingClass("Lcom/soundcloud/android/features/library/LibraryFragment;")
-    name("onPrepareOptionsMenu")
-    returnType("V")
-    parameterTypes("Landroid/view/Menu;")
+/** The actions lambda of LibraryAppBarKt, shared with unrelated composables by R8. */
+private val BytecodePatchContext.libraryActionsMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lay/b;")
+    name("invoke")
+    parameterTypes("Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;")
 }
 
 /** The title and the icon of Arsound's "My Wave" tab, which the bar reads as resources. */
@@ -181,6 +183,21 @@ val bottomTabsPatch = bytecodePatch {
             replaceInstruction(count, "const/4 v$register, $MAX_TABS")
         }
 
-        libraryMenuMethod.addInstructions(0, "invoke-static { p1 }, $LIBRARY_SEARCH_BUTTON->onPrepareMenu(Landroid/view/Menu;)V")
+        libraryActionsMethod.apply {
+            val settings = indexOfFirstInstructionOrThrow {
+                ((this as? ReferenceInstruction)?.reference as? StringReference)?.string == "librarySettingsButton"
+            }
+            val button = indexOfFirstInstructionOrThrow(settings) {
+                opcode == Opcode.INVOKE_STATIC_RANGE && methodReference?.let {
+                    it.definingClass == "Lcom/soundcloud/android/ui/components/compose/toolbars/TopAppBarKt;" && it.name == "a"
+                } == true
+            }
+            val call = getInstruction<RegisterRangeInstruction>(button)
+            if (call.registerCount != 8 || call.methodReference!!.parameterTypes[5].toString() != "Landroidx/compose/runtime/Composer;") {
+                throw PatchException("Unexpected Library toolbar button")
+            }
+            val composer = call.startRegister + 5
+            addInstructions(button, "invoke-static/range { v$composer .. v$composer }, $LIBRARY_SEARCH_BUTTON->beforeSettings(Landroidx/compose/runtime/Composer;)V")
+        }
     }
 }

@@ -39,7 +39,7 @@ private val BytecodePatchContext.firstItemOfRepeatedQueueMethod by gettingFirstM
  * current one: a track is playable if it is not blocked and is either downloaded or the phone is online.
  */
 private val BytecodePatchContext.playableItemCheckMethod by gettingFirstMethodDeclaratively {
-    definingClass("Lbs/a;")
+    definingClass("Lcs/a;")
     name("invoke")
 }
 

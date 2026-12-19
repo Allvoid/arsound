@@ -11,10 +11,10 @@ This GitHub repository holds the source code and the patch set for ReVanced Mana
 Arsound is a set of patches based on [ReVanced](https://revanced.app). It is an unofficial project, not affiliated
 with ReVanced or SoundCloud.
 
-> Targets SoundCloud **2026.12.03-release**.
+> Targets SoundCloud **2026.12.04-release**.
 > With another SoundCloud version some features may not work.
 >
-> > A 64-bit phone is needed: SoundCloud 2026.12.03 carries libraries for arm64-v8a and x86_64 only, so on a 32-bit phone
+> > A 64-bit phone is needed: SoundCloud 2026.12.04 carries libraries for arm64-v8a and x86_64 only, so on a 32-bit phone
 > (armeabi-v7a, a Qin F22 for example) the app will not start — there is nothing to build an ARMv7 version from. Android
 > 12L (API 32) is required by default; an older Android can be had with the experimental "Lower minimum Android version"
 > patch.

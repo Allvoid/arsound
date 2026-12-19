@@ -78,7 +78,7 @@ internal val downloadsSearchPatch = bytecodePatch {
                     const/16 v10, 0x7e
                     invoke-static/range {v2 .. v10}, $copyState
                     move-result-object v2
-                    invoke-interface {v11, v12, v2}, $STATE_FLOW->c(Ljava/lang/Object;Ljava/lang/Object;)Z
+                    invoke-interface {v11, v12, v2}, $STATE_FLOW->e(Ljava/lang/Object;Ljava/lang/Object;)Z
                     move-result v2
                     if-eqz v2, :copy_query
                 """,

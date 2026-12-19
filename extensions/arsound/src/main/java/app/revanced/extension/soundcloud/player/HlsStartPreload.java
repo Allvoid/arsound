@@ -74,7 +74,7 @@ public final class HlsStartPreload {
         try {
             Context context = Utils.getContext();
             if (!allowed(context, current)) return;
-            Object stream = item.getClass().getMethod("Z1").invoke(item);
+            Object stream = item.getClass().getMethod("a2").invoke(item);
             Class<?> type = stream.getClass();
             if (!type.getName().endsWith(".Stream$WebStream") || type.getMethod("a").invoke(stream) != null) return;
             Object metadata = type.getMethod("c").invoke(stream);
@@ -173,7 +173,7 @@ public final class HlsStartPreload {
         return Collections.emptyList();
     }
 
-    /** The same DataSourceFactoryProvider and DataSpec as SoundCloud 2026.12.03 uses for HLS. */
+    /** The same DataSourceFactoryProvider and DataSpec as SoundCloud 2026.12.04 uses for HLS. */
     private static final class Cache {
         final Object factory;
         final Class<?> spec;

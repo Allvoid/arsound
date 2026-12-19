@@ -1,6 +1,7 @@
 package app.arsound.patches.soundcloud.misc.theme
 
 import app.arsound.util.findInstructionIndicesReversed
+import app.arsound.util.getFreeRegisterProvider
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
@@ -23,7 +24,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val SURFACES = "Lapp/revanced/extension/soundcloud/wallpaper/WallpaperSurfaces;"
 private const val COLORS = "Lcom/soundcloud/android/ui/components/compose/Colors;"
@@ -129,6 +129,7 @@ private val BytecodePatchContext.collapsableAppBarMethod by gettingFirstMethodDe
         "Lkotlin/jvm/functions/Function3;",
         "Landroidx/compose/ui/text/TextStyle;",
         "Landroidx/compose/ui/text/TextStyle;",
+        "Landroidx/compose/ui/text/TextStyle;",
         "J",
         "J",
         "Z",
@@ -166,6 +167,20 @@ private val BytecodePatchContext.playlistHeaderMethod by gettingFirstMethodDecla
         "I",
         "I",
     )
+}
+
+/** Argument register at an invoke-static/range, counting the two words of long and double parameters. */
+private fun RegisterRangeInstruction.argumentRegister(type: String): Int {
+    val method = methodReference!!
+    var register = startRegister
+    for (parameter in method.parameterTypes) {
+        when (parameter.toString()) {
+            type -> return register
+            "J", "D" -> register += 2
+            else -> register++
+        }
+    }
+    throw PatchException("$method has no $type argument")
 }
 
 /** A method that draws a backdrop with an inner shadow (the content wall's). */
@@ -255,68 +270,34 @@ val wallpaperSurfacesPatch = bytecodePatch {
             val haze = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_STATIC && methodReference?.definingClass == "Ldev/chrisbanes/haze/HazeKt;"
             }
-            val modifier = getInstruction<OneRegisterInstruction>(haze + 1).registerA
+            // R8 reuses the later Colors.j composer register for Image here. Read the actual arguments
+            // immediately before the backdrop is drawn, after all the moves into the range have finished.
+            val artwork = indexOfFirstInstructionOrThrow(haze + 2) {
+                opcode == Opcode.INVOKE_STATIC_RANGE && methodReference?.definingClass ==
+                    "Lcom/soundcloud/android/ui/components/compose/images/ArtworkWithFallbackKt;"
+            }
+            val call = getInstruction<RegisterRangeInstruction>(artwork)
+            val modifier = call.argumentRegister("Landroidx/compose/ui/Modifier;")
+            val artworkComposer = call.argumentRegister("Landroidx/compose/runtime/Composer;")
+            if (getInstruction(haze + 1).opcode != Opcode.MOVE_RESULT_OBJECT ||
+                getInstruction<OneRegisterInstruction>(haze + 1).registerA != modifier
+            ) throw PatchException("$SURFACES: the backdrop no longer takes the haze modifier")
+            val scratch = getFreeRegisterProvider(artwork, 2, (call.startRegister until call.startRegister + call.registerCount).toList())
+            val tmpMod = scratch.getFreeRegister()
+            val tmpComp = scratch.getFreeRegister()
+            if (tmpMod > 15 || tmpComp > 15) throw PatchException("$SURFACES: no low registers for headerBackdrop")
             val firstColour = colours.firstOrNull()
                 ?: throw PatchException("$SURFACES: the playlist header has no surface colour call any more")
             val composer = getInstruction<FiveRegisterInstruction>(firstColour).registerC
-            // R8 may spill `composer` (v14) into a high register (e.g. v18) before HazeKt.a while building the
-            // invoke-static/range arguments for ArtworkWithFallbackKt.b.
-            val spilledComposer = (haze - 1 downTo maxOf(0, haze - 10)).firstNotNullOfOrNull { idx ->
-                val inst = getInstruction(idx)
-                if (inst.opcode == Opcode.MOVE_OBJECT_FROM16 && (inst as TwoRegisterInstruction).registerB == composer) {
-                    inst.registerA
-                } else {
-                    null
-                }
-            }
-            if (modifier <= 15 && composer <= 15) {
-                addInstructions(
-                    haze + 2,
-                    """
-                        invoke-static { v$modifier, v$composer }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
-                        move-result-object v$modifier
-                    """,
-                )
-            } else {
-                // First argument of HazeKt.a is dead right after the call and guaranteed <= 15.
-                val tmpMod = getInstruction<FiveRegisterInstruction>(haze).registerC
-                // invoke-static (35c) takes v0..v15 only: the composer must be low or spilled into a low register.
-                if (composer <= 15) {
-                    addInstructions(
-                        haze + 2,
-                        """
-                            move-object/from16 v$tmpMod, v$modifier
-                            invoke-static { v$tmpMod, v$composer }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
-                            move-result-object v$modifier
-                        """,
-                    )
-                } else {
-                    if (spilledComposer == null) {
-                        // A bare "vnull" would only fail later, with a message about smali.
-                        throw PatchException("$SURFACES: the composer v$composer is above v15 and no low register holds it")
-                    }
-                    // Find the range call right after HazeKt.a; its second arg register (v15) is overwritten from p0
-                    // right before the call and is dead at haze + 2.
-                    val tmpComp = (haze + 2 until minOf(implementation!!.instructions.size, haze + 40)).firstNotNullOf { idx ->
-                        val inst = getInstruction(idx)
-                        if (inst.opcode == Opcode.MOVE_OBJECT_FROM16) {
-                            val reg = (inst as TwoRegisterInstruction).registerA
-                            if (reg <= 15 && reg != tmpMod) reg else null
-                        } else {
-                            null
-                        }
-                    }
-                    addInstructions(
-                        haze + 2,
-                        """
-                            move-object/from16 v$tmpMod, v$modifier
-                            move-object/from16 v$tmpComp, v$spilledComposer
-                            invoke-static { v$tmpMod, v$tmpComp }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
-                            move-result-object v$modifier
-                        """,
-                    )
-                }
-            }
+            addInstructions(
+                artwork,
+                """
+                    move-object/from16 v$tmpMod, v$modifier
+                    move-object/from16 v$tmpComp, v$artworkComposer
+                    invoke-static { v$tmpMod, v$tmpComp }, $SURFACES->headerBackdrop(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;)Landroidx/compose/ui/Modifier;
+                    move-result-object v$modifier
+                """,
+            )
             // The blur over the header with its dark tint: left out over the wallpaper.
             val blur = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_STATIC && methodReference?.definingClass == "Ldev/chrisbanes/haze/HazeChildKt;"
@@ -417,10 +398,7 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 } == true
             }.forEach { index ->
                 val call = method.getInstruction<RegisterRangeInstruction>(index)
-                val parameters = call.methodReference!!.parameterTypes.map(CharSequence::toString)
-                val modifierAt = parameters.indexOf("Landroidx/compose/ui/Modifier;")
-                if (modifierAt < 0) throw PatchException("$MATERIAL_APP_BAR b has no modifier any more")
-                val register = call.startRegister + parameters.take(modifierAt).sumOf { if (it == "J" || it == "D") 2 else 1 }
+                val register = call.argumentRegister("Landroidx/compose/ui/Modifier;")
                 method.addInstructions(
                     index,
                     """
@@ -503,11 +481,8 @@ val wallpaperSurfacesPatch = bytecodePatch {
                 opcode == Opcode.INVOKE_STATIC_RANGE && methodReference?.let { it.definingClass == ASYNC_IMAGE && it.name == "b" } == true
             }.forEach { index ->
                 val call = method.getInstruction<RegisterRangeInstruction>(index)
-                val parameters = call.methodReference!!.parameterTypes.map(CharSequence::toString)
-                val composerAt = parameters.indexOf("Landroidx/compose/runtime/Composer;")
-                if (composerAt < 0) throw PatchException("$ASYNC_IMAGE b has no composer any more")
                 val model = call.startRegister
-                val composer = call.startRegister + parameters.take(composerAt).sumOf { if (it == "J" || it == "D") 2 else 1 }
+                val composer = call.argumentRegister("Landroidx/compose/runtime/Composer;")
                 if (model > 15 || composer > 15) throw PatchException("$ASYNC_IMAGE b in ${method.definingClass}: registers out of reach")
                 method.addInstructions(
                     index,

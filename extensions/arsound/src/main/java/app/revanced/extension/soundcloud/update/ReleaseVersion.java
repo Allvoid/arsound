@@ -9,6 +9,14 @@ final class ReleaseVersion {
     private ReleaseVersion() {
     }
 
+    /** Only accept a release of this repository, never a login page or a third-party redirect. */
+    static String redirectTag(String location) {
+        String prefix = UpdateChecker.REPOSITORY_URL + "/releases/tag/";
+        if (location == null || !location.startsWith(prefix)) return null;
+        String tag = location.substring(prefix.length());
+        return tag.matches("v?[0-9]{1,9}([.][0-9]{1,9}){1,3}([-+][A-Za-z0-9.+-]+)?") ? tag : null;
+    }
+
     /** @return Below zero if {@code first} is older, zero if they are the same, above zero if it is newer. */
     static int compare(String first, String second) {
         String[] a = numbers(first).split("[^0-9]+");

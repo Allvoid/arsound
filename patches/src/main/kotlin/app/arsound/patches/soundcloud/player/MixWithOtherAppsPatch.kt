@@ -54,7 +54,7 @@ private val BytecodePatchContext.localPlaybackStopMethod by gettingFirstMethodDe
  * synthetic class shared with Media3's own focus manager, and its name is shrunk.
  */
 private val BytecodePatchContext.audioFocusListenerMethod by gettingFirstMethodDeclaratively {
-    definingClass("Ll4/a;")
+    definingClass("Lm4/a;")
     name("onAudioFocusChange")
     parameterTypes("I")
     returnType("V")

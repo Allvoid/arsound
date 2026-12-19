@@ -101,8 +101,7 @@ private fun MutableMethod.cardOnFirstCallResult(callClass: String, callName: Str
 
 /**
  * "Cards and outlines": the tracks of Compose lists lie on cards like those of Arsound's settings, when the user
- * switched them on (`CardSurfaces.cell`; off, the modifier goes back as it came). The rows of the Library get their
- * cards where they ask the theme for their icon (ThemePatch). Part of the theme patch.
+ * switched them on (`CardSurfaces.cell`; off, the modifier goes back as it came). Library rows use the same Compose ActionListItem as settings. Part of the theme patch.
  *
  * The card is added to the modifier of the cell's box where the cell makes it (the result of `fillMaxWidth`), not to
  * the modifier the cell is called with: the cell keeps that one for its next pass, and a card added to it was added

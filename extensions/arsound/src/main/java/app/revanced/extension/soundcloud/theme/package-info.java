@@ -15,7 +15,7 @@
  * <ul>
  * <li>{@code ArsoundTheme.onApplicationCreate(Application)} - start of {@code Application.onCreate}; starts
  * {@code ThemeLifecycle}, which applies the theme to the app and to every screen before it is created.</li>
- * <li>{@code ArsoundTheme.libraryRowIcon(View)} / {@code libraryRowIcon(String)} - icon of a Library row;
+ * <li>{@code ArsoundTheme.libraryRowIcon(String)} - leading icon by Compose library row tag;
  * {@code ArsoundTheme.shortcutScrim(long)} - the veil over the "Your likes" bar; {@code HeaderArtwork.alpha(int)} -
  * opacity of the picture behind a page title.</li>
  * <li>{@code HomeGreeting} - a custom view named in the theme's own copy of the home layout (resource XML), not called

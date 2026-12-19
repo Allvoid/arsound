@@ -84,7 +84,7 @@ val downloadedPlaybackPatch = bytecodePatch {
                 throw PatchException("playbackItemForTrack: $registerCount registers, at least 25 are needed for the injection")
             }
             // v6 holds the Track, v3 is null; everything from here returns, so low registers are free.
-            // Checked in the smali of 2026.12.03 (PlaybackItemOperations$playbackItemForTrack$1.apply):
+            // Checked in the smali of 2026.12.04 (PlaybackItemOperations$playbackItemForTrack$1.apply):
             // before the :stream branch only v5 is written, and the original path writes v5 itself
             // (move-wide v5, v8) before it reads it.
             val localCheckIndex = indexOfFirstInstructionOrThrow {

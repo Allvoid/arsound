@@ -1,11 +1,28 @@
 package app.revanced.extension.soundcloud.update;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 public class ReleaseVersionTest {
+    @Test
+    public void latestReleaseRedirectPreservesTheTag() {
+        String prefix = "https://github.com/Allvoid/arsound/releases/tag/";
+        assertEquals("v1.3.6", ReleaseVersion.redirectTag(prefix + "v1.3.6"));
+        assertEquals("1.4.0-rc.2", ReleaseVersion.redirectTag(prefix + "1.4.0-rc.2"));
+    }
+
+    @Test
+    public void unexpectedRedirectsFallBackToTheApi() {
+        assertNull(ReleaseVersion.redirectTag(null));
+        assertNull(ReleaseVersion.redirectTag("https://github.com/login"));
+        assertNull(ReleaseVersion.redirectTag("https://example.com/Allvoid/arsound/releases/tag/v2.0.0"));
+        assertNull(ReleaseVersion.redirectTag("https://github.com/Allvoid/arsound/releases/tag/v2.0/extra"));
+        assertNull(ReleaseVersion.redirectTag("https://github.com/Allvoid/arsound/releases/tag/v99999999999.0"));
+    }
+
     @Test
     public void aLaterNumberIsNewer() {
         assertTrue(ReleaseVersion.compare("0.10.0", "0.9.3") > 0);

@@ -47,7 +47,7 @@ val likesWidgetPatch = bytecodePatch {
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
 
     apply {
-        // The cover files come from WidgetImages.find instead of ImageFileFinder.b(context, url): the finder object
+        // The cover files come from WidgetImages.find instead of ImageFileFinder.e(context, url): the finder object
         // stays the first argument, so the call keeps its registers.
         likesWidgetImageFileMethod.apply {
             val index = instructions.indexOfFirst { instruction ->

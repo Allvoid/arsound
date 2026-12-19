@@ -71,29 +71,7 @@ public final class CardSurfaces {
         }
     }
 
-    // region Views: the rows of the Library
-
-    /**
-     * Gives a row of the Library its card. Called when the row is bound ({@code ArsoundTheme.libraryRowIcon}); the
-     * row keeps its ripple, cut to the card.
-     */
-    public static void styleRow(View row) {
-        if (row == null || !CardLook.isOn()) return;
-        try {
-            card(row);
-            // The rows of the Library lie side by side in one layout, and not every one of them comes through this
-            // hook as a view (the Downloads row is built again by name): the others are found beside this one.
-            if (!(row.getParent() instanceof ViewGroup)) return;
-            ViewGroup rows = (ViewGroup) row.getParent();
-            for (int i = 0; i < rows.getChildCount(); i++) {
-                View other = rows.getChildAt(i);
-                if (other != row && isLibraryRow(other)) card(other);
-            }
-        } catch (Throwable ex) {
-            // A hook where a row is bound: the row without a card is always a good answer.
-            Logger.printException(() -> "Cards: could not style a row", ex);
-        }
-    }
+    // region View cells
 
     /**
      * Gives a cell of a list its card. Injection point, at the end of the {@code n(ViewState)} that binds a view cell
@@ -107,16 +85,6 @@ public final class CardSurfaces {
         } catch (Throwable ex) {
             // A hook where a cell is bound: the cell without a card is always a good answer.
             Logger.printException(() -> "Cards: could not style a cell", ex);
-        }
-    }
-
-    /** The rows of the Library are named library_header_<row>. */
-    private static boolean isLibraryRow(View view) {
-        if (view.getId() == View.NO_ID) return false;
-        try {
-            return view.getResources().getResourceEntryName(view.getId()).startsWith("library_header_");
-        } catch (Exception ex) {
-            return false;
         }
     }
 

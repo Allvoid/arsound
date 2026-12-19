@@ -39,7 +39,7 @@ local/                            Локальные файлы, в Git не п�
 | **Disable telemetry** | Отключение аналитики SoundCloud. |
 | **Download tracks** | Сначала авторский download (`/tracks/{id}/download`), затем `progressive` через DownloadManager или AES-HLS через внутреннюю сборку сегментов; при отсутствии подходящего потока выполняется поиск профиля веб-плеера. Go/Go+ и preview отсекаются до загрузки, потоки FairPlay/Widevine не экспортируются. Уже скачанные и скачивающиеся треки повторно не ставятся в очередь. |
 | **Offline first playlists** | Сохранённая копия плейлиста отдаётся сразу, синхронизация уходит в фон; фоновое сохранение метаданных всех плейлистов библиотеки (`SyncInitiator`) и копий их обложек файлами (`LocalCovers`, отдаются вместо ссылки в `Playlist.getArtworkImageUrl`). |
-| **Play downloaded files** | Скачанный трек играет из файла (`Stream$FileStream`): элемент воспроизведения собирается сразу в `PlaybackMediaProvider.j`, без ожидания `TrackRepository` (`SYNC_MISSING`), метаданные уведомления ждут не больше 2 с. Таймаут обложки уведомления, повтор при сбое потока. Разрешение `READ_MEDIA_AUDIO` для файлов, скачанных до переустановки. `OfflineQueueSkipPatch`: без сети SoundCloud при «следующем» и конце трека пропускает элементы очереди, которых нет в его офлайн-базе (`PlayQueueManager.s`, проверка `jr.a`, «предыдущий» в `DefaultPlaySessionController.o`); вызов `toOfflineState` в этих трёх местах проходит через `DownloadsScreen.beforeState`/`stateOnScreen`, и скачанный Arsound трек считается `DOWNLOADED`. |
+| **Play downloaded files** | Скачанный трек играет из файла (`Stream$FileStream`): элемент воспроизведения собирается сразу в `PlaybackMediaProvider.j`, без ожидания `TrackRepository` (`SYNC_MISSING`), метаданные уведомления ждут не больше 2 с. Таймаут обложки уведомления, повтор при сбое потока. Разрешение `READ_MEDIA_AUDIO` для файлов, скачанных до переустановки. `OfflineQueueSkipPatch`: без сети SoundCloud при «следующем» и конце трека пропускает элементы очереди, которых нет в его офлайн-базе (`PlayQueueManager.s`, проверка `cs.a`, «предыдущий» в `DefaultPlaySessionController.o`); вызов `toOfflineState` в этих трёх местах проходит через `DownloadsScreen.beforeState`/`stateOnScreen`, и скачанный Arsound трек считается `DOWNLOADED`. |
 | **DRM licence guard** | Зашифрованные треки (поток `ctr-encrypted-hls`): после первого проигрывания SoundCloud в фоне скачивает лицензию и хранит её `keySetId` в своей базе (`ShortLivedLicenseRepository.a` — найденная, `.b` — найденная или запрос фоновой загрузки; результат `.b` кладётся в `WebStream.e`). Сама лицензия лежит в хранилище Widevine телефона; когда там её нет (так на HONOR LLY-NX1, Android 16), `MediaDrm.restoreKeys` падает с `cdmError 347 BAD_VALUE`, плеер останавливается с `ERROR_CODE_DRM_SYSTEM_ERROR`, трек встаёт на паузу и так при каждом нажатии. Патч `DrmLicenseGuardPatch` пропускает результат `.a` через `DrmLicenseGuard.restorable`: перед отдачей плееру `keySetId` проверяется тем же `restoreKeys` в новой сессии (ответ запоминается на запуск); мёртвый отбрасывается, SoundCloud берёт лицензию с сервера, как при первом проигрывании. После первого мёртвого `.b` сразу возвращает null (`storeLosesLicences`): телефон, который не хранит лицензии, не качает их в фоне на каждый трек. Другая ошибка проверки (занято, нет Widevine) трек не трогает. |
 | **Network** | Свой DNS (DoH/UDP) для всех клиентов OkHttp, блокировка запросов к SoundCloud с российского IP (проверка через Cloudflare), вопрос перед проверкой устройства DataDome, значок статуса сети над плеером. |
 | **Region hint** | Значок «?» справа от пометки «Недоступно в вашей стране» (`RegionHint`): метку рисуют два пути, и в оба вставлено по два вызова — `noteLabels` (в списке типов меток есть `MetaLabelType.IconWithText` с иконкой-замком `ic_labels_geo_locked`, `GeoLabel`) и `appendBadge` (Compose, `MetaLabelKt.a`: к списку частей перед `FlowRow` добавляется `AndroidView` с `RegionHintBadge`) или `appendBadgeView` (View, `MetaLabel.n`: к списку видов перед Flow), плюс баннер страницы трека (`GeoBlockedBannerRendererKt.a`, `bannerBadge`). Значок покачивается раз в 4,2 с (`ShakeCurve`), по нажатию окно `RegionHintDialog` с галочкой «Больше не показывать»; настройка `region_hint`, по умолчанию включена. |
@@ -61,7 +61,7 @@ local/                            Локальные файлы, в Git не п�
 | **Custom app name**, **Arsound branding** | Название, иконки (и 93 варианта иконки на выбор), анимации запуска и загрузки, логотипы и заглушка обложки. |
 | **Change package name** | Патч ReVanced: пакет `com.arsound.app` (до 0.9.3 включительно был `com.soundcloud.android.revanced`). |
 
-**Нижняя панель** (`navbar`, `BottomTabsPatch.kt`): убранная вкладка не вырезается, а уходит в конец списка вкладок (`TabOrder`: сначала остающиеся, потом убранные, вкладка Upgrade всегда последней) и скрывается её кнопка: номер вкладки в SoundCloud — её место в списке, так номера остаются верными, а первая видимая вкладка становится стартовой и «домашней» для кнопки «назад». Список оборачивается там, где его отдаёт `NavigationTargetsProvider.a()` и где `MainNavigationPresenter.a(...)` получает обновлённый список; кнопки скрываются в конце `MainNavigationView.setupMenuItems`; в `LibraryFragment.onPrepareOptionsMenu` добавляется кнопка поиска.
+**Нижняя панель** (`navbar`, `BottomTabsPatch.kt`): убранная вкладка не вырезается, а уходит в конец списка вкладок (`TabOrder`: сначала остающиеся, потом убранные, вкладка Upgrade всегда последней) и скрывается её кнопка: номер вкладки в SoundCloud — её место в списке, так номера остаются верными, а первая видимая вкладка становится стартовой и «домашней» для кнопки «назад». Список оборачивается там, где его отдаёт `NavigationTargetsProvider.a()` и где `MainNavigationPresenter.a(...)` получает обновлённый список; кнопки скрываются в конце `MainNavigationView.setupMenuItems`; при скрытой вкладке поиска `LibrarySearchButton.beforeSettings` добавляет кнопку поиска перед настройками в Compose-панели библиотеки.
 
 **Моя волна** (`recommendations/MyWave`): первые 8 треков — быстро, только «похожие» SoundCloud двух образцов (`WaveBuilder.buildQuick`), и подбираются заранее, пока открыта вкладка (`MyWave.prepare`, свежи 15 минут); сразу после старта все источники спрашиваются параллельно (`WaveBuilder.build`: образцы — играющий трек, лайки (кэш 10 минут), дослушанные; источники — `WaveSource`) и партия ставится в конец очереди. Играет через `LocalMusic.playTracks`; всплывающих уведомлений нет, ошибка старта показывается строкой на вкладке. Кнопка вкладки — пауза и продолжение плеера (`player/MediaKeys`, состояние из `CurrentPlayState.isPlaying`); нажатие на трек списка — `MyWave.playFrom`: очередь собирается заново с этого трека и до конца волны (прошлая волна при этом продолжается); следующая партия просится, когда впереди шесть треков или меньше (по очереди плеера, а если её не прочитать — по своему списку). Пропуск в первые 15 секунд — не запрет: трек «отдыхает» `WaveLedger.SKIP_REST_MS` (3 дня) и не берётся образцом, навсегда убирает только «Не нравится». Строка «Как волна подбирает треки» с «?» открывает окно с пояснением и «Больше не показывать» (`wave_note_hidden`); следующая добавляется в конец очереди методом «Играть последним» (`PlayQueueManager.o`) на `PlaybackEvents.onPlay`, когда после играющего остаётся не больше четырёх треков; пока волна играет, автовоспроизведение SoundCloud ничего не добавляет (`DuplicateFilter.filterAutoplay`). Пропуски и дослушивания пишет `ListeningStats` в `WaveMemory`. Вкладка — свой класс вкладки SoundCloud `navbar/WaveNavigationTarget` (наследник `NavigationModel$Target$Selectable`, заглушки в `extensions/arsound/stub`): `BottomTabs.arrange` вставляет его после «Главной» в оба списка вкладок, панель берёт подпись и значок из ресурсов `arsound_tab_wave` (строка и селектор, `BottomTabsPatch`), страница — фрагмент `recommendations/WavePage` (`WaveOrb` — рисунок волны, `WaveCovers` — обложки 100 px по `artworkUrlTemplate` из `core.db`, `WaveChip` — чип источника). Исполнитель — как в плеере: `Tracks.preferredName` (это `publisher_metadata.artist`) или, если его нет, имя загрузившего. Подложек на вкладке нет: строки лежат прямо на странице, выключенный чип — контур с лёгким тоном, полоска под строкой состояния следует стилю верхней панели обоев («Без подложки» — её нет). Названия треков: сначала сохранённые в `WaveSession` (файл `arsound_wave_session`: последние 60 треков волны, играющий и их названия — вкладка показывает «В прошлый раз» после перезапуска), потом `core.db`; это показывается сразу, а `api-v2 /tracks?ids=` (`TrackTitleResolver.fetchTracks`) дополняет список, когда ответит: SoundCloud пишет трек в `core.db`, только когда сам его загрузил, поэтому следующих треков волны там ещё нет. Экран выбран `Screen.HIGHLIGHTS`: его не открывает ни один экран SoundCloud, поэтому никто не выберет вкладку по нему. Партии волны идут в очередь как «Играть последним» (`Explicit` со start page `arsound:wave`); `PlayQueueFactory.reapplyAnyItemsExplicitlyAdded` переносит такие элементы в каждую новую очередь, поэтому его проверка заменена на `AutoplayQueue.keepsInNewQueue`: треки волны остаются с волной, добавленное человеком переносится.
 
@@ -235,7 +235,7 @@ Runtime). Чтобы APK не вырос, **в него не входит ни �
 
 ```
 local/
-  apk/soundcloud-2026.12.03-merged.apk   APK SoundCloud (закрытое приложение, публиковать нельзя)
+  apk/soundcloud-2026.12.04-merged.apk   APK SoundCloud (закрытое приложение, публиковать нельзя)
   tools/revanced-cli-6.0.0-all.jar       ReVanced CLI
   tools/APKEditor-*.jar                  склейка split APK
   tools/apktool_*.jar, tools/jadx/       разбор APK
@@ -277,11 +277,11 @@ keytool -genkeypair -keystore local/arsound.keystore -storetype BKS \
 adb shell pm path com.soundcloud.android
 ```
 
-Команда выведет пути к `base.apk` и `split_config.*.apk`. Каждый скачивается через `adb pull <путь> local/apk/2026.12.03/`.
+Команда выведет пути к `base.apk` и `split_config.*.apk`. Каждый скачивается через `adb pull <путь> local/apk/2026.12.04/`.
 Google Play отдаёт приложение несколькими файлами, их нужно склеить в один:
 
 ```bash
-java -jar local/tools/APKEditor-1.4.9.jar m -i local/apk/2026.12.03 -o local/apk/soundcloud-2026.12.03-merged.apk
+java -jar local/tools/APKEditor-1.4.9.jar m -i local/apk/2026.12.04 -o local/apk/soundcloud-2026.12.04-merged.apk
 ```
 
 Весь код лежит в `base.apk`, в `split_config.<abi>.apk` — только библиотеки под процессор. Эмулятор получает из
@@ -507,7 +507,7 @@ Manager грузит оба набора в одно пространство, �
 
 Чтобы проверять сборку без телефона, на компьютере работает эмулятор Android 16 с Google Play.
 Экран у него как у тестового телефона (720×1560, плотность 300), поэтому координаты нажатий из заметок подходят и ему.
-Для эмулятора x86_64 используйте APK с обеими архитектурами, полученный из `soundcloud-2026.12.03-merged.apk`.
+Для эмулятора x86_64 используйте APK с обеими архитектурами, полученный из `soundcloud-2026.12.04-merged.apk`.
 
 Запуск (первый раз — около минуты, дальше несколько секунд: эмулятор при закрытии сохраняет снимок):
 
@@ -520,7 +520,7 @@ start-emulator.cmd
 Чтобы автоматически прогнать интерфейс с текущим аккаунтом, запустите из корня репозитория:
 
 ```powershell
-python tools/qa/arsound_emulator.py --avd arsound --serial emulator-5554 --apk local/out/arsound-2026.12.03.apk --suite all
+python tools/qa/arsound_emulator.py --avd arsound --serial emulator-5554 --apk local/out/arsound-2026.12.04.apk --suite all
 ```
 
 Сценарий использует ADB и английские названия элементов. На эмуляторе должен быть выполнен вход,
@@ -603,7 +603,7 @@ disk.dataPartition.size=16G
 
 Тестовая сборка для приватного канала стоит между двумя публичными релизами: номер следующего релиза с суффиксом, например `1.1.0-test.1`, пока на GitHub лежит 1.0.1. `ReleaseVersion.compare` ставит версию с суффиксом перед той же версией без него, поэтому тестовой сборке не предлагается старый публичный релиз, а следующий предлагается (`ReleaseVersionTest`).
 
-Все сборки ставятся поверх друг друга с сохранением данных: у них один пакет (`com.arsound.app`, для китайских прошивок `com.kugou.viper`), одна подпись (`local/arsound.keystore`) и `versionCode` той версии SoundCloud, из которой они собраны (384050 у 2026.12.03). Пакет и ключ для тестовых сборок не менять. Обновляют друг друга только APK с этой подписью: сборка, которую человек сделал сам в ReVanced Manager, подписана его ключом.
+Все сборки ставятся поверх друг друга с сохранением данных: у них один пакет (`com.arsound.app`, для китайских прошивок `com.kugou.viper`), одна подпись (`local/arsound.keystore`) и `versionCode` на единицу выше исходного SoundCloud (384071 у Arsound на базе 2026.12.04). Пакет и ключ для тестовых сборок не менять. Обновляют друг друга только APK с этой подписью: сборка, которую человек сделал сам в ReVanced Manager, подписана его ключом.
 
 ## Обновление под новую версию SoundCloud
 

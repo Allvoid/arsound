@@ -8,7 +8,6 @@ import android.content.res.Resources;
 import android.content.res.loader.ResourcesLoader;
 import android.os.Build;
 import android.os.SystemClock;
-import android.view.View;
 
 import org.json.JSONObject;
 
@@ -182,36 +181,28 @@ public final class ArsoundTheme {
         return original;
     }
 
-    /**
-     * Injection point: the icon in front of a row of the Library tab (SoundCloud shows none). A theme with the part
-     * "libraryIcons" has one per row, named arsound_<theme>__arsound_library_<row> after the row's view id
-     * library_header_<row>. 0 keeps the row without an icon.
-     */
-    public static int libraryRowIcon(View row) {
-        // The same moment, when the row is bound, gives it its card ("Cards and outlines"); nothing when that is off.
-        CardSurfaces.styleRow(row);
-        try {
-            if (row.getId() == View.NO_ID) return 0;
-            return libraryRowIcon(row.getResources().getResourceEntryName(row.getId()).replace("library_header_", ""));
-        } catch (Exception ex) {
-            Logger.printException(() -> "Theme: no library row icon", ex);
-            return 0;
-        }
-    }
-
-    /**
-     * Injection point: the same for a row that is built without its view at hand.
-     *
-     * @param row The row as named in its view id library_header_<row>, for example "downloads".
-     */
-    public static int libraryRowIcon(String row) {
+    /** Optional leading drawable of a Compose library row, keyed by its language-independent tag. */
+    public static Integer libraryRowIcon(String tag) {
         try {
             Theme theme = appContext == null ? null : currentTheme(appContext);
-            if (theme == null) return 0;
-            return AppResources.identifier(appContext, "arsound_" + theme.id + "__arsound_library_" + row, "drawable");
+            if (theme == null) return null;
+            String row;
+            switch (tag) {
+                case "libraryLikedTracks": row = "likes"; break;
+                case "libraryPlaylists": row = "playlists"; break;
+                case "libraryAlbums": row = "albums"; break;
+                case "libraryFollowing": row = "following"; break;
+                case "libraryStations": row = "stations"; break;
+                case "libraryDownloads": row = "downloads"; break;
+                case "libraryYourInsights": row = "insights"; break;
+                case "libraryUploads": row = "uploads"; break;
+                default: return null;
+            }
+            int id = AppResources.identifier(appContext, "arsound_" + theme.id + "__arsound_library_" + row, "drawable");
+            return id == 0 ? null : id;
         } catch (Exception ex) {
             Logger.printException(() -> "Theme: no library row icon", ex);
-            return 0;
+            return null;
         }
     }
 

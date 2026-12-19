@@ -1,43 +1,32 @@
 package app.revanced.extension.soundcloud.theme;
 
 import android.content.Context;
-import android.graphics.Paint;
-import android.view.View;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.shared.Colors;
 
-/**
- * The played part of the waveform in the player is drawn in colours that SoundCloud's style writes as plain numbers
- * ({@code #ff5500} and {@code #ffbf99}), not as colour resources, so the theme's colour table cannot reach them: the
- * waveform stayed orange under every theme. The paints are recoloured when the view gets its size.
- */
+/** Overrides only the played waveform colours when a custom theme is active. */
 @SuppressWarnings("unused")
 public final class WaveformColours {
     private WaveformColours() {
     }
 
-    /**
-     * Injection point: the start of {@code WaveformView.onSizeChanged} (the constructor cannot be used: its register of the view is reused). {@code w} and {@code x} are the paints of the played
-     * part above and below the line (the names are those of SoundCloud's shrunk build).
-     */
-    public static void recolour(View waveform) {
-        try {
-            Context context = waveform.getContext();
-            int[] colours = ArsoundTheme.darkColors(context);
-            // The original look keeps SoundCloud's own orange.
-            if (colours == null) return;
-            int accent = colours[1];
-            paint(waveform, "x").setColor(accent);
-            paint(waveform, "y").setColor(Colors.blend(accent, 0xFFFFFFFF, 0.55f));
-        } catch (Throwable ex) {
-            Logger.printException(() -> "Could not recolour the waveform", ex);
-        }
+    public static int above(Context context, int original) {
+        return themed(context, original, false);
     }
 
-    private static Paint paint(View waveform, String field) throws ReflectiveOperationException {
-        java.lang.reflect.Field found = waveform.getClass().getDeclaredField(field);
-        found.setAccessible(true);
-        return (Paint) found.get(waveform);
+    public static int below(Context context, int original) {
+        return themed(context, original, true);
+    }
+
+    private static int themed(Context context, int original, boolean below) {
+        try {
+            int[] colours = ArsoundTheme.darkColors(context);
+            if (colours == null) return original;
+            return below ? Colors.blend(colours[1], 0xFFFFFFFF, 0.55f) : colours[1];
+        } catch (Throwable ex) {
+            Logger.printException(() -> "Could not recolour the waveform", ex);
+            return original;
+        }
     }
 }

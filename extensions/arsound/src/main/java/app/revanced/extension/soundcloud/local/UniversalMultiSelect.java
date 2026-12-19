@@ -164,7 +164,7 @@ public final class UniversalMultiSelect implements SelectionController {
             if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
             return defaultValue(method.getReturnType());
         });
-        Field listeners = recyclerType.getDeclaredField("o0");
+        Field listeners = recyclerType.getDeclaredField("r");
         listeners.setAccessible(true);
         //noinspection unchecked
         ((List<Object>) listeners.get(recycler)).add(0, listener);
