@@ -204,6 +204,10 @@ public final class RegionGuard {
                 String previous = state.country();
                 String fresh = fetchCountry();
                 state.publishBackgroundCheck(started, previous, fresh, RegionGuard::isBlockedCountry);
+                if (fresh != null && fresh.equals(state.country())) {
+                    app.revanced.extension.soundcloud.offline.DrmLicenseRenewal
+                            .onCountryChecked(fresh, active() && isBlockedCountry(fresh));
+                }
             } catch (Throwable ex) {
                 Logger.printException(() -> "Region guard: background recheck failed", ex);
             } finally {
@@ -231,7 +235,13 @@ public final class RegionGuard {
         for (int attempt = 0; attempt < 2; attempt++) {
             int started = state.generation();
             String fresh = fetchCountry();
-            if (state.publishCheck(started, fresh)) return fresh;
+            if (state.publishCheck(started, fresh)) {
+                if (fresh != null) {
+                    app.revanced.extension.soundcloud.offline.DrmLicenseRenewal
+                            .onCountryChecked(fresh, active() && isBlockedCountry(fresh));
+                }
+                return fresh;
+            }
         }
         return null;
     }

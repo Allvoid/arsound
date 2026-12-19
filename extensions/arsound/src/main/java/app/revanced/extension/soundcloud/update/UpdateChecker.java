@@ -103,6 +103,7 @@ public final class UpdateChecker {
                 .add("mini player ripple", MiniPlayerRipple::onActivityResumed)
                 .add("motion blur", app.revanced.extension.soundcloud.motion.MotionBlur::onActivityResumed,
                         app.revanced.extension.soundcloud.motion.MotionBlur::onActivityPaused)
+                .add("drm renewal", activity -> app.revanced.extension.soundcloud.offline.DrmLicenseRenewal.onActivityResumed())
                 // Changes kept back to be written together reach the disk before the app may be ended in the background.
                 .add("batched preferences", activity -> {
                 }, activity -> app.revanced.extension.soundcloud.shared.BatchedPreferences.flushAll());
@@ -115,6 +116,7 @@ public final class UpdateChecker {
     public static void onApplicationCreate(Application application) {
         app.revanced.extension.soundcloud.player.SleepTimer.onAppStart(application);
         app.revanced.extension.soundcloud.offline.NativeOffline.onAppStart(application);
+        app.revanced.extension.soundcloud.offline.DrmLicenseRenewal.onAppStart(application);
         app.revanced.extension.soundcloud.network.NetworkPatch.onApplicationCreate();
         app.revanced.extension.shared.Utils.runOnBackgroundThread(
                 () -> app.revanced.extension.soundcloud.branding.AppIcons.healIfNeeded(application));
