@@ -3,7 +3,9 @@ package app.arsound.patches.soundcloud.player
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
 import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.revanced.patcher.definingClass
+import app.revanced.patcher.extensions.ExternalLabel
 import app.revanced.patcher.extensions.addInstructions
+import app.revanced.patcher.extensions.addInstructionsWithLabels
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.gettingFirstMethodDeclaratively
@@ -22,6 +24,15 @@ private val BytecodePatchContext.imageProviderUriMethod by gettingFirstMethodDec
     name("c")
     definingClass("Lcom/soundcloud/android/image/url/uri/UriToUrlMapperKt;")
     parameterTypes("Ljava/lang/String;", "Ljava/lang/String;")
+}
+
+/** Resolves a cover URL to a local file for {@code MediaNotificationContentProvider}; only parses HTTP(S) URLs. */
+private val BytecodePatchContext.imageFileFinderMethod by gettingFirstMethodDeclaratively(
+    "Malformed image URL, serving fallback",
+) {
+    name("e")
+    definingClass("Lcom/soundcloud/android/playback/image/notification/ImageFileFinder;")
+    parameterTypes("Landroid/content/Context;", "Ljava/lang/String;")
 }
 
 /** Builds the media session metadata of a track: title, artist, the cover (as a bitmap or an address), the like. */
@@ -51,6 +62,19 @@ val notificationArtworkPatch = bytecodePatch {
                 move-result-object p1
             """,
         )
+
+        imageFileFinderMethod.apply {
+            addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p1, p2 }, Lapp/revanced/extension/soundcloud/player/NotificationArtwork;->localCoverFile(Landroid/content/Context;Ljava/lang/String;)Ljava/io/File;
+                    move-result-object v0
+                    if-eqz v0, :remote
+                    return-object v0
+                """,
+                ExternalLabel("remote", getInstruction(0)),
+            )
+        }
 
         trackMetadataMethod.apply {
             val build = indexOfFirstInstructionOrThrow {

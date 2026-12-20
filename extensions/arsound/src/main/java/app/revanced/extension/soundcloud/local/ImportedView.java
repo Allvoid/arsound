@@ -75,7 +75,24 @@ final class ImportedView {
 
     /** Whether the playlist is shown other than as it is. */
     static boolean isActive() {
-        return !query.isEmpty() || losslessOnly || sort() != ImportedQuery.Sort.ADDED;
+        return isFiltered() || hasCustomSort();
+    }
+
+    /** Whether a search query or lossless filter is hiding some tracks. */
+    static boolean isFiltered() {
+        return !query.isEmpty() || losslessOnly;
+    }
+
+    /** Whether a sort order other than manual/added order is active. */
+    static boolean hasCustomSort() {
+        return sort() != ImportedQuery.Sort.ADDED;
+    }
+
+    /** Switches sort order back to ADDED so a manual drag-and-drop reorder persists. */
+    static void resetSort() {
+        sort = ImportedQuery.Sort.ADDED;
+        SharedPreferences preferences = LocalPrefs.open(PREFERENCES);
+        if (preferences != null) preferences.edit().putString(SORT, ImportedQuery.Sort.ADDED.name()).apply();
     }
 
     /**

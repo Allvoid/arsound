@@ -235,6 +235,24 @@ public final class LocalCovers {
         }
     }
 
+    /** A small picture of an imported track's cover (stored or embedded). Blocks: call it off the main thread. */
+    static Bitmap thumbnailForAudio(File audio, int side) {
+        if (audio == null) return null;
+        try {
+            SharedPreferences preferences = preferences();
+            String hash = preferences == null ? null : preferences.getString(audio.getName(), null);
+            byte[] bytes = hash == null ? null : read(hash);
+            if (bytes == null && preferences != null && !isUserCover(preferences, audio)) {
+                hash = extractEmbeddedCover(preferences, audio);
+                if (hash != null) bytes = read(hash);
+            }
+            return bytes == null ? null : CoverImages.decodeThumbnail(bytes, side);
+        } catch (Exception | OutOfMemoryError ex) {
+            Logger.printInfo(() -> "No thumbnail for audio " + audio.getName() + ": " + ex);
+            return null;
+        }
+    }
+
     /** Downloads a cover for an imported file. Blocks: call it off the main thread. */
     public static void save(File audio, String imageUrl) {
         if (audio == null || imageUrl == null || imageUrl.isEmpty()) return;
@@ -268,6 +286,7 @@ public final class LocalCovers {
             if (hash == null) return false;
             removeUnused();
             LocalTrackLoader.forget(audio);
+            ImportedTrackPicker.forgetCover(audio);
             firstTrackRequests.removeIf(req -> req.endsWith('/' + audio.getName()));
             Logger.printInfo(() -> "User cover set for " + audio.getName() + ": " + hash);
             return true;
@@ -298,6 +317,7 @@ public final class LocalCovers {
         editor.commit();
         removeUnused();
         LocalTrackLoader.forget(audio);
+        ImportedTrackPicker.forgetCover(audio);
         Logger.printInfo(() -> "User cover removed for " + audio.getName());
     }
 
@@ -826,6 +846,32 @@ public final class LocalCovers {
     }
 
     // endregion
+
+    /**
+     * Returns the stored cover file addressed by a {@code file:} URL, if it lies directly inside the cover
+     * directory. Used by the notification image provider, which otherwise only accepts HTTP(S) URLs.
+     *
+     * @return The cover file, or null if the URL is not a local cover in this app's cover directory.
+     */
+    public static File coverFileForUrl(File filesDir, String url) {
+        if (filesDir == null || url == null || url.isEmpty()) return null;
+        try {
+            java.net.URI uri = new java.net.URI(url);
+            if (!"file".equalsIgnoreCase(uri.getScheme())) return null;
+            String host = uri.getHost();
+            // UriToUrlMapperKt.d may emit "file://null/..." when the original file: URI had no host.
+            if (host != null && !host.isEmpty() && !"null".equals(host)) return null;
+            String path = uri.getPath();
+            if (path == null || path.isEmpty()) return null;
+            File coversDir = new File(filesDir, DIRECTORY).getCanonicalFile();
+            File candidate = new File(path).getCanonicalFile();
+            if (!coversDir.equals(candidate.getParentFile())) return null;
+            if (!CoverImages.isCoverFile(candidate) || !candidate.isFile()) return null;
+            return candidate;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
 
     public static boolean hasCover(File audio) {
         SharedPreferences preferences = preferences();

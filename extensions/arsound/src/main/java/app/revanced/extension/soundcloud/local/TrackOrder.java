@@ -93,7 +93,48 @@ public final class TrackOrder {
                 return;
             }
         }
-        if (playlistUrn != null) saveUrns(playlistUrn, urns);
+        if (playlistUrn != null) {
+            if (SavedPlaylist.isSavedPlaylist(playlistUrn)) {
+                if (ImportedView.isFiltered()) {
+                    ManualOrder order = orderOf(playlistUrn);
+                    List<String> existing = order.read();
+                    if (existing.isEmpty()) return;
+                    List<String> visible = new ArrayList<>(urns.size());
+                    for (Object urn : urns) visible.add(String.valueOf(urn));
+                    order.save(mergeFilteredOrder(existing, visible));
+                    return;
+                }
+                if (ImportedView.hasCustomSort()) ImportedView.resetSort();
+            }
+            saveUrns(playlistUrn, urns);
+        }
+    }
+
+    /**
+     * Replaces only the positions of {@code visible} items inside {@code full} with their new order, leaving
+     * filtered-out items in place.
+     */
+    static List<String> mergeFilteredOrder(List<String> full, List<String> visible) {
+        java.util.Set<String> shown = new java.util.HashSet<>(visible);
+        List<String> result = new ArrayList<>(Math.max(full.size(), visible.size()));
+        java.util.Set<String> placed = new java.util.HashSet<>();
+        int index = 0;
+        for (String urn : full) {
+            if (shown.contains(urn)) {
+                if (index < visible.size()) {
+                    String next = visible.get(index++);
+                    result.add(next);
+                    placed.add(next);
+                }
+            } else {
+                result.add(urn);
+            }
+        }
+        while (index < visible.size()) {
+            String next = visible.get(index++);
+            if (placed.add(next)) result.add(next);
+        }
+        return result;
     }
 
     /**
@@ -102,6 +143,7 @@ public final class TrackOrder {
      */
     static void saveUrns(String playlistUrn, List<?> urns) {
         orderOf(playlistUrn).save(urns);
+        Logger.printInfo(() -> "Track order saved for " + playlistUrn + ": " + urns.size() + " tracks");
     }
 
     /**
@@ -110,6 +152,7 @@ public final class TrackOrder {
      * track back, so the list is reloaded in the saved order once the track is dropped.
      */
     private static void reload(List<Object> rows) {
+        ManualOrder.flushNow();
         for (Object item : rows) {
             if (!isTrackRow(item)) continue;
             String playlistUrn = String.valueOf(field(item, PLAYLIST_URN_FIELD));

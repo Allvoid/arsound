@@ -38,7 +38,8 @@ final class AdditionsMenus {
             if (menu == null) return;
             menu.removeTagged(TRACK_ROW_TAG);
 
-            String entry = String.valueOf(trackUrn);
+            String entry = LocalAdditions.entryOf(trackUrn);
+            if (entry == null) return;
             ViewGroup row = MenuRows.opening(dialog, text("Добавить в плейлист локально", "Add to playlist locally"),
                     "ic_actions_playlist_add_to_playlist", activity -> pickPlaylist(activity, entry));
             row.setTag(TRACK_ROW_TAG);
@@ -243,8 +244,14 @@ final class AdditionsMenus {
             for (String entry : entries) labels.add(Entry.parse(entry).label(imported, titles));
             Utils.runOnMainThread(() -> {
                 List<LocalSheet.Item> items = LocalSheet.items();
-                items.add(new LocalSheet.Item(text("Добавить свой файл", "Add my file"), "ic_actions_playlist_add_to_playlist",
-                        () -> pickImportedFile(context, playlistUrn, imported)));
+                if (!SavedPlaylist.isSavedPlaylist(playlistUrn)) {
+                    String importedLabel = text("Выбрать из импортированных", "Choose from imported")
+                            + (imported.isEmpty() ? "" : " (" + imported.size() + ")");
+                    items.add(new LocalSheet.Item(importedLabel, "ic_actions_playlist_add_to_playlist",
+                            () -> ImportedTrackPicker.show(context, playlistUrn, imported, new java.util.HashSet<>(entries))));
+                }
+                items.add(new LocalSheet.Item(text("Добавить свой файл", "Add my file"), "ic_actions_upload",
+                        () -> ImportActivity.start(context, playlistUrn)));
                 for (int i = 0; i < entries.size(); i++) {
                     String entry = entries.get(i);
                     String label = labels.get(i);
@@ -254,31 +261,16 @@ final class AdditionsMenus {
                         Toast.makeText(context, text("Убрано: " + label, "Removed: " + label), Toast.LENGTH_SHORT).show();
                     }));
                 }
-                LocalSheet.show(context, text("Локальные треки", "Local tracks"),
-                        entries.isEmpty()
-                                ? text("Здесь пока нет треков, добавленных на этом телефоне. Трек SoundCloud добавляется "
-                                        + "из его меню: «Добавить в плейлист локально».",
-                                "No tracks added on this phone yet. Add a SoundCloud track from its menu.")
-                                : text("Нажмите на трек, чтобы убрать его из плейлиста", "Tap a track to remove it"),
-                        items);
+                String subtitle;
+                if (entries.isEmpty()) {
+                    subtitle = text("В этом плейлисте пока нет локальных треков. Выберите из импортированных, "
+                                    + "добавьте файл или добавьте трек SoundCloud из его меню: «Добавить в плейлист локально».",
+                            "No local tracks in this playlist yet. Choose from imported, add a file, or add a SoundCloud track from its menu.");
+                } else {
+                    subtitle = text("Нажмите на трек ниже, чтобы убрать его из плейлиста", "Tap a track below to remove it");
+                }
+                LocalSheet.show(context, text("Локальные треки", "Local tracks"), subtitle, items);
             });
         });
-    }
-
-    private static void pickImportedFile(Context context, String playlistUrn, List<LocalMusic.Track> imported) {
-        if (imported.isEmpty()) {
-            Toast.makeText(context, text("Сначала импортируйте файлы: Arsound → Импортированные файлы",
-                    "Import files first: Arsound → Imported files"), Toast.LENGTH_LONG).show();
-            return;
-        }
-        List<LocalSheet.Item> items = LocalSheet.items();
-        for (LocalMusic.Track track : imported) {
-            items.add(new LocalSheet.Item(track.title, "ic_actions_playlist_add_to_playlist", () -> {
-                AdditionsStore.add(playlistUrn, Entry.ofFile(track.file).stored());
-                PlaylistChanges.playlistChanged(playlistUrn);
-                Toast.makeText(context, text("Добавлено: " + track.title, "Added: " + track.title), Toast.LENGTH_SHORT).show();
-            }));
-        }
-        LocalSheet.show(context, text("Импортированные файлы", "Imported files"), null, items);
     }
 }

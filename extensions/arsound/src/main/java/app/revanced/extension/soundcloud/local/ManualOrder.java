@@ -70,7 +70,7 @@ final class ManualOrder {
     }
 
     /** Writes the orders that wait to the file. */
-    private static void flush() {
+    private static void flush(boolean sync) {
         Map<String, String> due;
         synchronized (pending) {
             flushPosted = false;
@@ -82,7 +82,13 @@ final class ManualOrder {
         if (preferences == null) return;
         SharedPreferences.Editor editor = preferences.edit();
         for (Map.Entry<String, String> order : due.entrySet()) editor.putString(order.getKey(), order.getValue());
-        editor.apply();
+        if (sync) editor.commit();
+        else editor.apply();
+    }
+
+    /** Writes pending orders to disk immediately on the flush thread so a quick exit cannot lose them. */
+    static void flushNow() {
+        FLUSH_WORK.execute(() -> flush(true));
     }
 
     /** The saved urns, first to last; empty if nothing is saved. */
@@ -130,7 +136,7 @@ final class ManualOrder {
             if (flushPosted) return;
             flushPosted = true;
         }
-        Utils.runOnMainThreadDelayed(() -> FLUSH_WORK.execute(ManualOrder::flush), FLUSH_MS);
+        Utils.runOnMainThreadDelayed(() -> FLUSH_WORK.execute(() -> flush(false)), FLUSH_MS);
     }
 
     /** Forgets the order: the items follow their natural order again. */

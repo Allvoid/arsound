@@ -5,11 +5,11 @@ import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.arsound.util.indexOfFirstInstructionReversedOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.ExternalLabel
+import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructionsWithLabels
 import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
 import app.revanced.patcher.extensions.removeInstructions
-import app.revanced.patcher.extensions.replaceInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.patch.BytecodePatchContext
@@ -105,9 +105,9 @@ val feedMuteIconPatch = bytecodePatch {
             val fillRead = indexOfFirstInstructionOrThrow(valueRead) { methodReference?.name == "floatValue" } + 1
             val fill = getInstruction<OneRegisterInstruction>(fillRead).registerA
             // The move-result at fillRead goes too (+1): a move-result that does not follow its invoke does
-            // not verify. What is left from valueRead is the const below.
+            // not verify. The next instruction (fillMaxHeight) must stay untouched.
             removeInstructions(valueRead, fillRead - valueRead + 1)
-            replaceInstruction(valueRead, "const v$fill, $FROZEN_FILL")
+            addInstruction(valueRead, "const v$fill, $FROZEN_FILL")
 
             val transition = indexOfFirstInstructionOrThrow {
                 methodReference?.definingClass == INFINITE_TRANSITION_KT && methodReference?.name == "c"
@@ -118,8 +118,9 @@ val feedMuteIconPatch = bytecodePatch {
             val animation = getInstruction<OneRegisterInstruction>(animationSet).registerA
             val label = transition - 1 // The name of the transition is set right before it.
             // animationSet is the move-result of the call: it goes with it (+1), or it would not verify.
+            // The next instruction (sget-object Color.Companion) must stay untouched.
             removeInstructions(label, animationSet - label + 1)
-            replaceInstruction(label, "const/4 v$animation, 0x0") // Only moved on from here, no longer read.
+            addInstruction(label, "const/4 v$animation, 0x0") // Only moved on from here, no longer read.
         }
     }
 }

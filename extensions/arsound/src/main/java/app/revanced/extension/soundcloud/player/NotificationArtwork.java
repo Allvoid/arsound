@@ -13,6 +13,7 @@ import android.graphics.Shader;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.local.LocalCovers;
 import app.revanced.extension.soundcloud.settings.Settings;
 import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme;
@@ -47,6 +48,17 @@ public final class NotificationArtwork {
     public static String imageProviderPackage(String original) {
         Context context = Utils.getContext();
         return context == null ? original : context.getPackageName();
+    }
+
+    /**
+     * Injection point in {@code ImageFileFinder}, which serves cover files to the notification image provider.
+     * SoundCloud only parses HTTP(S) URLs there, so {@code file://} covers of imported tracks fell back to the
+     * placeholder on Android 13+.
+     *
+     * @return The stored cover file if {@code url} points to one in this app's cover directory, else null.
+     */
+    public static java.io.File localCoverFile(Context context, String url) {
+        return context == null ? null : LocalCovers.coverFileForUrl(context.getFilesDir(), url);
     }
 
     /**

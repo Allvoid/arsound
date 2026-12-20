@@ -120,6 +120,7 @@ public final class DownloadTrackPatch {
             if (imported != null) {
                 Utils.runOnMainThread(() -> {
                     app.revanced.extension.soundcloud.local.LocalAdditions.addTrackCoverRow(dialog, imported);
+                    app.revanced.extension.soundcloud.local.LocalAdditions.addTrackMenuRow(dialog, trackUrn);
                     app.revanced.extension.soundcloud.local.TrackRename.addTrackMenuRow(dialog, trackUrn);
                     app.revanced.extension.soundcloud.player.TrackSpeedPanel.addTrackMenuRow(dialog, trackUrn);
                 });
