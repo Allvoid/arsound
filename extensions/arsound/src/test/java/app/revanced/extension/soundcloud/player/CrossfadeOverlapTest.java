@@ -52,12 +52,12 @@ public class CrossfadeOverlapTest {
     public void theHandoffFadesOutUnderSoundCloudWithTheEqualPowerCurve() {
         assertEquals(1f, CrossfadeOverlap.handoffLevel(500, 500), 0f);
         // Half way: cos(pi/4), the same curve the fade-in uses, so the two add up to a constant loudness.
-        assertEquals((float) Math.cos(Math.PI / 4), CrossfadeOverlap.handoffLevel(555, 500), 1e-6f);
-        assertEquals(0f, CrossfadeOverlap.handoffLevel(610, 500), 1e-6f);
+        assertEquals((float) Math.cos(Math.PI / 4), CrossfadeOverlap.handoffLevel(530, 500), 1e-6f);
+        assertEquals(0f, CrossfadeOverlap.handoffLevel(560, 500), 1e-6f);
         assertEquals(0f, CrossfadeOverlap.handoffLevel(9_000, 500), 1e-6f);
         // Never rising.
         float previous = 2f;
-        for (long now = 500; now <= 620; now += 10) {
+        for (long now = 500; now <= 570; now += 10) {
             float level = CrossfadeOverlap.handoffLevel(now, 500);
             assertTrue(level <= previous);
             previous = level;
@@ -73,15 +73,17 @@ public class CrossfadeOverlapTest {
 
     @Test
     public void adaptiveHandoffLeadConvergesAndClamps() {
-        // 230 ms measured: a third of the way from 180 towards it.
-        assertEquals(196, CrossfadeOverlap.nextHandoffLead(180, 230));
-        // Less than the current lead, too.
-        assertEquals(170, CrossfadeOverlap.nextHandoffLead(180, 150));
+        // ExoPlayer came in 90 ms behind the overlap player (Bluetooth warmup): measured lead 180 + 90 = 270 -> 210 ms.
+        assertEquals(210, CrossfadeOverlap.nextHandoffLead(180, 180, 6_500, 6_410, 1f));
+        // ExoPlayer came in 60 ms ahead: measured lead 180 - 60 = 120 -> 160 ms.
+        assertEquals(160, CrossfadeOverlap.nextHandoffLead(180, 180, 6_500, 6_560, 1f));
         // Clamped at bounds [60, 400].
-        assertEquals((180 * 2 + 400) / 3, CrossfadeOverlap.nextHandoffLead(180, 1_000));
-        assertEquals((180 * 2 + 60) / 3, CrossfadeOverlap.nextHandoffLead(180, 0));
-        // Already at the measured value: it stays.
-        assertEquals(200, CrossfadeOverlap.nextHandoffLead(200, 200));
+        assertEquals((180 * 2 + 400) / 3, CrossfadeOverlap.nextHandoffLead(180, 180, 6_500, 6_000, 1f));
+        assertEquals((180 * 2 + 60) / 3, CrossfadeOverlap.nextHandoffLead(180, 180, 6_500, 6_700, 1f));
+        // Outlier (e.g. an immediate user seek > 600 ms): ignored.
+        assertEquals(180, CrossfadeOverlap.nextHandoffLead(180, 180, 6_500, 15_000, 1f));
+        // Zero lag keeps the current lead.
+        assertEquals(200, CrossfadeOverlap.nextHandoffLead(200, 200, 6_500, 6_500, 1f));
     }
 
     @Test
