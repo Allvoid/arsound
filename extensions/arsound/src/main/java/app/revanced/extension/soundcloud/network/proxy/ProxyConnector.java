@@ -357,6 +357,11 @@ public final class ProxyConnector {
         if (host == null) return null;
         String clean = host.trim();
         if (clean.startsWith("[") && clean.endsWith("]")) clean = clean.substring(1, clean.length() - 1);
+        if (clean.isEmpty()) return null;
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c <= ' ' || c == '/' || c == '\\' || c == '@' || c == '?' || c == '#') return null;
+        }
         return clean;
     }
 

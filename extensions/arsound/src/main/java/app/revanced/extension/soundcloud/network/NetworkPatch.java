@@ -154,6 +154,10 @@ public final class NetworkPatch {
             List<Object> interceptors = (List<Object>) interceptorsField.get(builder);
             if (interceptors == null) return;
 
+            // Always wrap the proxy selector and clear any explicit proxy (e.g. client.newBuilder().proxy(NO_PROXY)),
+            // even on derived builders that already carry the interceptor.
+            installProxySelector(builder);
+
             // Builders copied with newBuilder() already carry the interceptor; do not stack delays.
             for (Object existing : interceptors) {
                 if (existing instanceof GateInterceptor) return;
@@ -161,7 +165,6 @@ public final class NetworkPatch {
 
             RequestGate gate = new RequestGate(loader);
             interceptors.add(new GateInterceptor(gate));
-            installProxySelector(builder);
             installDns(builder, loader);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not configure OkHttp client", ex);

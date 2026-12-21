@@ -153,6 +153,41 @@ public class LocalProxyRelayTest {
     }
 
     @Test
+    public void halfClosedClientStillReceivesTheFullUpstreamResponse() throws Exception {
+        try (TestProxyServer upstream = new TestProxyServer(socket -> {
+            TestProxyServer.readHeaderBlock(socket.getInputStream());
+            TestProxyServer.write(socket, "HTTP/1.1 200 Connection Established\r\n\r\n");
+            // Wait until the client half-closes its write side, then answer.
+            ByteArrayOutputStream req = new ByteArrayOutputStream();
+            byte[] buf = new byte[64];
+            for (int r; (r = socket.getInputStream().read(buf)) >= 0; ) req.write(buf, 0, r);
+            assertEquals("ping", new String(req.toByteArray(), StandardCharsets.US_ASCII));
+            TestProxyServer.write(socket, "delayed-reply");
+        })) {
+            ProxyConfig config = ProxyConfig.of(ProxyType.HTTP, "127.0.0.1", upstream.port(), "", "");
+            try (LocalProxyRelay relay = new LocalProxyRelay(config, null)) {
+                relay.start();
+                try (Socket client = new Socket()) {
+                    client.connect(relay.address(), TIMEOUT_MS);
+                    client.setSoTimeout(TIMEOUT_MS);
+                    OutputStream out = client.getOutputStream();
+                    out.write("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n"
+                            .getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                    InputStream in = client.getInputStream();
+                    assertTrue(ProxyConnector.readLine(in, 1024).startsWith("HTTP/1.1 200"));
+                    readHeaders(in);
+                    out.write("ping".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    client.shutdownOutput();
+                    assertEquals("delayed-reply", readToEnd(in));
+                }
+                upstream.await();
+            }
+        }
+    }
+
+    @Test
     public void refusedUpstreamAuthenticationBecomesABadGatewayWithoutSecrets() throws Exception {
         try (TestProxyServer upstream = new TestProxyServer(socket -> {
             TestProxyServer.readHeaderBlock(socket.getInputStream());

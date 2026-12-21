@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.network.proxy.LocalProxyRelay;
 import app.revanced.extension.soundcloud.network.proxy.ProxyConfig;
 import app.revanced.extension.soundcloud.network.proxy.ProxyType;
@@ -46,25 +47,30 @@ public final class ProxyRuntime {
      */
     public static Proxy route(ProxyConfig config) {
         if (config == null || !config.enabled) {
+            RelayUpdate update;
             synchronized (LOCK) {
-                ensureLocked(null);
+                update = ensureLocked(null);
             }
+            finishAsync(update);
             return null;
         }
         String problem = config.error();
         if (problem != null) {
+            RelayUpdate update;
             synchronized (LOCK) {
-                ensureLocked(null);
+                update = ensureLocked(null);
             }
+            finishAsync(update);
             reportProblem("invalid:" + problem, "Manual proxy is on but its settings are incomplete (" + problem + ")");
             return unavailable();
         }
-        LocalProxyRelay running;
+        RelayUpdate update;
         synchronized (LOCK) {
-            running = ensureLocked(config);
+            update = ensureLocked(config);
         }
-        if (running == null) return unavailable();
-        return new Proxy(Proxy.Type.HTTP, running.address());
+        finishAsync(update);
+        if (update.running == null) return unavailable();
+        return new Proxy(Proxy.Type.HTTP, update.running.address());
     }
 
     /**
@@ -73,47 +79,70 @@ public final class ProxyRuntime {
      * the change up by themselves on their next request; this call mainly updates WebView and logs immediately.
      */
     public static void refresh() {
-        LocalProxyRelay running;
+        RelayUpdate update;
         synchronized (LOCK) {
             ProxyConfig config = loadConfig();
             if (config.enabled && config.error() == null) {
-                running = ensureLocked(config);
-                if (running == null) {
+                update = ensureLocked(config);
+                if (update.running == null) {
                     reportProblem("start-failed", "Manual proxy is on but the loopback relay could not start");
                 }
             } else {
-                ensureLocked(null);
-                running = null;
+                update = ensureLocked(null);
             }
         }
-        if (running != null) WebViewProxy.apply(running.port());
+        closeAsync(update.stopped);
+        if (update.running != null) WebViewProxy.apply(update.running.port());
         else WebViewProxy.clear();
     }
 
-    /** Stops the relay and every tunnel, for example when the app ends its process. */
+    /**
+     * Called when the user changes a proxy setting in the UI: applies the new relay/WebView configuration and tells
+     * {@link RegionGuard} to forget the previous route's country immediately.
+     */
+    public static void onSettingsChanged() {
+        refresh();
+        RegionGuard.onRouteChanged();
+    }
+
+    /** Stops the relay and every tunnel synchronously, for example when the app ends its process. */
     public static void shutdown() {
+        RelayUpdate update;
         synchronized (LOCK) {
-            ensureLocked(null);
+            update = ensureLocked(null);
         }
+        if (update.stopped != null) update.stopped.close();
         WebViewProxy.clear();
     }
 
-    /** Must hold {@link #LOCK}. Returns the relay for the wanted config (null means none). */
-    private static LocalProxyRelay ensureLocked(ProxyConfig config) {
+    private static final class RelayUpdate {
+        final LocalProxyRelay running;
+        final LocalProxyRelay stopped;
+        final boolean changed;
+
+        RelayUpdate(LocalProxyRelay running, LocalProxyRelay stopped, boolean changed) {
+            this.running = running;
+            this.stopped = stopped;
+            this.changed = changed;
+        }
+    }
+
+    /** Must hold {@link #LOCK}. Returns the relay for the wanted config and any old relay to close outside the lock. */
+    private static RelayUpdate ensureLocked(ProxyConfig config) {
         ProxyConfig wanted = config != null && config.enabled && config.isValid() ? config : null;
         LocalProxyRelay current = relay;
         if (wanted == null) {
             if (current != null) {
                 relay = null;
-                current.close();
+                return new RelayUpdate(null, current, true);
             }
-            return null;
+            return new RelayUpdate(null, null, false);
         }
-        if (current != null && current.isRunning() && current.upstream().equals(wanted)) return current;
-        if (current != null) {
-            relay = null;
-            current.close();
+        if (current != null && current.isRunning() && current.upstream().equals(wanted)) {
+            return new RelayUpdate(current, null, false);
         }
+        LocalProxyRelay old = current;
+        if (current != null) relay = null;
         try {
             LocalProxyRelay next = new LocalProxyRelay(wanted,
                     message -> Logger.printInfo(() -> message));
@@ -122,11 +151,28 @@ public final class ProxyRuntime {
             reportedProblem = null;
             Logger.printInfo(() -> "Manual proxy: " + wanted.type.label() + " " + wanted.authority()
                     + (wanted.hasCredentials() ? " with authentication" : "") + " on 127.0.0.1:" + next.port());
-            return next;
+            return new RelayUpdate(next, old, true);
         } catch (IOException | RuntimeException ex) {
             relay = null;
             reportProblem("start-failed", "Manual proxy: could not start the loopback relay: " + ex);
-            return null;
+            return new RelayUpdate(null, old, old != null);
+        }
+    }
+
+    private static void finishAsync(RelayUpdate update) {
+        closeAsync(update.stopped);
+        if (!update.changed) return;
+        if (update.running != null) WebViewProxy.apply(update.running.port());
+        else WebViewProxy.clear();
+    }
+
+    /** Stops an old relay off the caller's thread so UI interactions never wait on accept-thread shutdown. */
+    private static void closeAsync(LocalProxyRelay stopped) {
+        if (stopped == null) return;
+        try {
+            Utils.runOnBackgroundThread(stopped::close);
+        } catch (RuntimeException ex) {
+            stopped.close();
         }
     }
 

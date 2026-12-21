@@ -91,7 +91,7 @@ final class ProxyRows {
             }
         }
         Settings.setProxyEnabled(checked);
-        ProxyRuntime.refresh();
+        ProxyRuntime.onSettingsChanged();
         refreshDescriptions(ProxyRuntime.loadConfig());
     }
 
@@ -116,7 +116,7 @@ final class ProxyRows {
                         return;
                     }
                     Settings.putString(Settings.PROXY_TYPE, chosen.stored());
-                    ProxyRuntime.refresh();
+                    ProxyRuntime.onSettingsChanged();
                     refreshDescriptions(ProxyRuntime.loadConfig());
                     dialog.dismiss();
                 })
@@ -179,7 +179,7 @@ final class ProxyRows {
                     String typedHost = host.getText().toString().trim();
                     String typedPort = port.getText().toString().trim();
                     ProxyConfig entered;
-                    if (typedHost.contains("://") || typedHost.contains("@")) {
+                    if (typedHost.contains("://") || typedHost.contains("@") || hasHostAndPort(typedHost)) {
                         entered = ProxyConfig.parse(typedHost, current.type, true);
                         if (entered == null) {
                             Toast.makeText(activity, text(
@@ -210,9 +210,13 @@ final class ProxyRows {
                     boolean enabled = enableAfterSave || current.enabled;
                     ProxyConfig saved = entered.withEnabled(enabled);
                     Settings.putProxy(saved.enabled, saved.type.stored(), saved.host, saved.port, saved.username, saved.password);
-                    ProxyRuntime.refresh();
+                    ProxyRuntime.onSettingsChanged();
                     refreshDescriptions(ProxyRuntime.loadConfig());
-                    if (enableAfterSave) toggleRow.setChecked(true);
+                    if (enableAfterSave) {
+                        reverting = true;
+                        toggleRow.setChecked(true);
+                        reverting = false;
+                    }
                     dialog.dismiss();
                 })
                 .show();
@@ -222,6 +226,16 @@ final class ProxyRows {
         TextView label = ui.createText("Body.Secondary", value);
         label.setPadding(0, ui.dp(8), 0, 0);
         return label;
+    }
+
+    /** True when the server field holds {@code host:port} or {@code [ipv6]:port} rather than a bare IPv6 address. */
+    private static boolean hasHostAndPort(String text) {
+        if (text.startsWith("[")) {
+            int end = text.indexOf(']');
+            return end > 1 && end + 2 <= text.length() && text.charAt(end + 1) == ':';
+        }
+        int colon = text.indexOf(':');
+        return colon > 0 && colon == text.lastIndexOf(':') && colon + 1 < text.length();
     }
 
     private String problemText(String problem) {

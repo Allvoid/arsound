@@ -16,9 +16,15 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -39,10 +45,12 @@ public final class LocalProxyRelay implements Closeable {
     private static final int MAX_HEADER_BYTES = 64 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int HEADER_TIMEOUT_MS = 20_000;
+    private static final int MAX_CONCURRENT_CONNECTIONS = 64;
 
     private final ProxyConfig upstream;
     private final Consumer<String> log;
     private final Set<Socket> active = Collections.newSetFromMap(new ConcurrentHashMap<Socket, Boolean>());
+    private final Semaphore permits = new Semaphore(MAX_CONCURRENT_CONNECTIONS);
     private final AtomicBoolean closed = new AtomicBoolean();
     private volatile ServerSocket server;
     private volatile ExecutorService workers;
@@ -77,8 +85,11 @@ public final class LocalProxyRelay implements Closeable {
             throw ex;
         }
         server = listener;
-        workers = Executors.newCachedThreadPool(runnable -> {
-            Thread thread = new Thread(runnable, "arsound-proxy-connection");
+        // Two threads per active connection at most (handler + downlink pump), capped by permits so traffic spikes
+        // cannot exhaust the app's thread budget.
+        workers = new ThreadPoolExecutor(0, MAX_CONCURRENT_CONNECTIONS * 2, 30L, TimeUnit.SECONDS,
+                new SynchronousQueue<>(), runnable -> {
+            Thread thread = new Thread(runnable, "arsound-proxy-worker");
             thread.setDaemon(true);
             return thread;
         });
@@ -146,9 +157,19 @@ public final class LocalProxyRelay implements Closeable {
                     unregister(client);
                     continue;
                 }
+                if (!permits.tryAcquire()) {
+                    try {
+                        trySendError(client.getOutputStream(), 503, "Service Unavailable", "Too many concurrent proxy connections");
+                    } catch (IOException ignored) {
+                        // Best effort before closing.
+                    }
+                    unregister(client);
+                    continue;
+                }
                 try {
                     pool.execute(() -> handle(client));
                 } catch (RejectedExecutionException ex) {
+                    permits.release();
                     unregister(client);
                 }
             } catch (IOException ex) {
@@ -188,6 +209,7 @@ public final class LocalProxyRelay implements Closeable {
             if (!closed.get()) log("Proxy relay: connection failed: " + shortError(ex));
         } finally {
             unregister(client);
+            permits.release();
         }
     }
 
@@ -283,8 +305,11 @@ public final class LocalProxyRelay implements Closeable {
         return request.toString();
     }
 
-    /** Copies both directions of an established tunnel until either side closes it. */
-    private static void tunnel(Socket client, Socket upstreamSocket) {
+    /**
+     * Copies both directions of an established tunnel, preserving TCP half-close: a clean EOF from one side only
+     * shuts down output on the other side so an in-flight response can still finish, while an error closes both.
+     */
+    private void tunnel(Socket client, Socket upstreamSocket) {
         AtomicBoolean ended = new AtomicBoolean();
         Runnable closeBoth = () -> {
             if (ended.compareAndSet(false, true)) {
@@ -292,36 +317,72 @@ public final class LocalProxyRelay implements Closeable {
                 closeQuietly(upstreamSocket);
             }
         };
-        Thread back = new Thread(() -> pump(upstreamSocket, client, closeBoth), "arsound-proxy-down");
-        back.setDaemon(true);
-        back.start();
+        ExecutorService pool = workers;
+        Future<?> back;
+        if (pool == null) {
+            closeBoth.run();
+            return;
+        }
         try {
-            pump(client, upstreamSocket, closeBoth);
+            back = pool.submit(() -> pump(upstreamSocket, client, closeBoth));
+        } catch (RejectedExecutionException ex) {
+            closeBoth.run();
+            return;
+        }
+        boolean cleanUp = false;
+        try {
+            cleanUp = pump(client, upstreamSocket, closeBoth);
+            if (cleanUp) {
+                // Client finished sending (e.g. half-closed after request); let the upstream finish sending its reply.
+                try {
+                    back.get();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException ignored) {
+                    // Handled inside pump.
+                }
+            }
         } finally {
             closeBoth.run();
-            try {
-                back.join(1_000);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
+            if (!cleanUp) {
+                try {
+                    back.get(1_000, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException | TimeoutException ignored) {
+                    back.cancel(true);
+                }
             }
         }
     }
 
-    private static void pump(Socket from, Socket to, Runnable onEnd) {
+    /** @return True on a clean EOF (output half-closed); false if the pump ended with an error. */
+    private static boolean pump(Socket from, Socket to, Runnable onError) {
         byte[] buffer = new byte[16 * 1024];
         try {
             InputStream in = from.getInputStream();
             OutputStream out = to.getOutputStream();
             while (true) {
                 int read = in.read(buffer);
-                if (read < 0) break;
+                if (read < 0) {
+                    shutdownOutputQuietly(to);
+                    return true;
+                }
                 out.write(buffer, 0, read);
                 out.flush();
             }
         } catch (IOException | RuntimeException ignored) {
-            // Either side closing or a reset ends the tunnel; the other side is closed below.
-        } finally {
-            onEnd.run();
+            onError.run();
+            return false;
+        }
+    }
+
+    private static void shutdownOutputQuietly(Socket socket) {
+        if (socket == null || socket.isClosed() || socket.isOutputShutdown()) return;
+        try {
+            socket.shutdownOutput();
+        } catch (IOException | RuntimeException ignored) {
+            // SSLSocket throws UnsupportedOperationException on shutdownOutput; the final close handles teardown.
         }
     }
 

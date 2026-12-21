@@ -356,6 +356,19 @@ public class ProxyConnectorTest {
         }
     }
 
+    @Test
+    public void targetHostWithControlOrSpaceCharactersIsRejected() throws Exception {
+        ProxyConfig valid = ProxyConfig.of(ProxyType.HTTP, "127.0.0.1", 8080, "", "");
+        for (String bad : new String[]{"example.com\r\nX-Injected: 1", "example.com 443", "example.com/path", ""}) {
+            try {
+                ProxyConnector.openTunnel(valid, bad, 443, TIMEOUT_MS);
+                fail("Expected ProxyException for target host: " + bad);
+            } catch (ProxyConnector.ProxyException expected) {
+                assertTrue(expected.getMessage().contains("target host"));
+            }
+        }
+    }
+
     private static String roundTrip(Socket socket, String text) throws IOException {
         socket.setSoTimeout(TIMEOUT_MS);
         OutputStream out = socket.getOutputStream();

@@ -189,6 +189,16 @@ public final class RegionGuard {
         });
     }
 
+    /**
+     * The app's own route changed (manual proxy switched on, off or to another server): forgets the previous country
+     * immediately so requests wait for a fresh check on the new route instead of reusing or being blocked by the old
+     * answer, and starts checking in the background while the guard is active.
+     */
+    public static void onRouteChanged() {
+        state.networkChanged(true);
+        if (active()) recheck(null);
+    }
+
     /** The check every 30 seconds; the user may turn it off and check by hand. */
     private static void recheckIfStale() {
         if (!Settings.isRegionRecheckPeriodicEnabled()) return;
