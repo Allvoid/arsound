@@ -25,6 +25,8 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.soundcloud.network.proxy.ProxyConfig;
+import app.revanced.extension.soundcloud.network.proxy.ProxyConnector;
 
 /**
  * Asks the network for {@link NetDiag}: for each site the DNS of the phone, the custom DNS and an HTTPS HEAD. A few
@@ -168,26 +170,38 @@ public final class NetDiagRunner {
         row.customError = custom.error;
         row.customMs = custom.elapsedMs;
 
-        // The address the app would connect to: the custom DNS first, as in the lookup of the injected DNS.
-        InetAddress target = null;
-        List<String> literals = custom.addresses.isEmpty() ? row.systemAddresses : custom.addresses;
-        for (String literal : literals) {
-            try {
-                InetAddress address = InetAddress.getByName(literal);
-                if (target == null || (address.getAddress().length == 4 && target.getAddress().length != 4)) target = address;
-            } catch (java.net.UnknownHostException ignored) {
-                // A literal is never looked up, so this does not happen.
-            }
-        }
         long started = System.nanoTime();
-        if (target == null) {
-            row.httpError = "no address to connect to";
-        } else {
+        ProxyConfig proxy = ProxyRuntime.loadConfig();
+        if (proxy.enabled) {
+            // Every request of the app goes through the manual proxy, and so does this check: the host name is
+            // given to the proxy and resolved there, while the DNS columns above still show what this phone sees.
             try {
-                row.httpStatus = head(host, target);
+                row.httpStatus = headViaProxy(host, proxy);
                 if (row.httpStatus <= 0) row.httpError = "no HTTP answer";
             } catch (IOException ex) {
                 row.httpError = shortError(ex);
+            }
+        } else {
+            // The address the app would connect to: the custom DNS first, as in the lookup of the injected DNS.
+            InetAddress target = null;
+            List<String> literals = custom.addresses.isEmpty() ? row.systemAddresses : custom.addresses;
+            for (String literal : literals) {
+                try {
+                    InetAddress address = InetAddress.getByName(literal);
+                    if (target == null || (address.getAddress().length == 4 && target.getAddress().length != 4)) target = address;
+                } catch (java.net.UnknownHostException ignored) {
+                    // A literal is never looked up, so this does not happen.
+                }
+            }
+            if (target == null) {
+                row.httpError = "no address to connect to";
+            } else {
+                try {
+                    row.httpStatus = head(host, target);
+                    if (row.httpStatus <= 0) row.httpError = "no HTTP answer";
+                } catch (IOException ex) {
+                    row.httpError = shortError(ex);
+                }
             }
         }
         row.httpMs = (System.nanoTime() - started) / 1_000_000;
@@ -209,18 +223,31 @@ public final class NetDiagRunner {
         try (Socket plain = new Socket()) {
             plain.connect(new InetSocketAddress(address, 443), HTTP_TIMEOUT_MS);
             plain.setSoTimeout(HTTP_TIMEOUT_MS);
-            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            try (SSLSocket tls = (SSLSocket) factory.createSocket(plain, host, 443, true)) {
-                tls.startHandshake();
-                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.getSession())) {
-                    throw new SSLPeerUnverifiedException("certificate is not for " + host);
-                }
-                OutputStream out = tls.getOutputStream();
-                out.write(("HEAD / HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: Arsound-diagnostics\r\n"
-                        + "Accept: */*\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                return NetDiag.parseStatusLine(boundedLine(tls.getInputStream()));
+            return headOverTls(plain, host);
+        }
+    }
+
+    /** The same HEAD through the manual proxy, with TLS end to end to the site inside the proxy tunnel. */
+    private static int headViaProxy(String host, ProxyConfig proxy) throws IOException {
+        try (Socket tunnel = ProxyConnector.openTunnel(proxy, host, 443, HTTP_TIMEOUT_MS)) {
+            tunnel.setSoTimeout(HTTP_TIMEOUT_MS);
+            return headOverTls(tunnel, host);
+        }
+    }
+
+    private static int headOverTls(Socket plain, String host) throws IOException {
+        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+        try (SSLSocket tls = (SSLSocket) factory.createSocket(plain, host, 443, true)) {
+            tls.setSoTimeout(HTTP_TIMEOUT_MS);
+            tls.startHandshake();
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.getSession())) {
+                throw new SSLPeerUnverifiedException("certificate is not for " + host);
             }
+            OutputStream out = tls.getOutputStream();
+            out.write(("HEAD / HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: Arsound-diagnostics\r\n"
+                    + "Accept: */*\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            return NetDiag.parseStatusLine(boundedLine(tls.getInputStream()));
         }
     }
 

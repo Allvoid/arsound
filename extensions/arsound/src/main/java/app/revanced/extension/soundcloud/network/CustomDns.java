@@ -100,6 +100,9 @@ public final class CustomDns {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     public static List<InetAddress> lookup(String host) {
+        // A manual proxy resolves target names itself (HTTP CONNECT, SOCKS4a, SOCKS5). Asking a custom DNS here
+        // would send the name out directly and defeat the point of the proxy.
+        if (Settings.isProxyEnabled()) return null;
         if (host == null || !DnsModes.asksCustomServers(Settings.isCustomDnsEnabled(), Settings.getDnsMode())) return null;
         if (host.matches("[0-9.]+") || host.contains(":")) return null;
         Entry known = cache.get(host);
@@ -184,7 +187,7 @@ public final class CustomDns {
      */
     static Probe probe(String host) {
         String mode = Settings.getDnsMode();
-        Probe probe = new Probe(DnsModes.asksCustomServers(Settings.isCustomDnsEnabled(), mode));
+        Probe probe = new Probe(!Settings.isProxyEnabled() && DnsModes.asksCustomServers(Settings.isCustomDnsEnabled(), mode));
         if (!probe.active) return probe;
         long start = System.currentTimeMillis();
         StringBuilder tried = new StringBuilder();
@@ -223,6 +226,7 @@ public final class CustomDns {
 
     /** Resolves a host through the chosen server only, for the "Check" button. */
     public static String test(String host) {
+        if (Settings.isProxyEnabled()) return null;
         long start = System.currentTimeMillis();
         String mode = Settings.getDnsMode();
         if (DnsModes.SYSTEM.equals(mode)) return testSystem(host, start);

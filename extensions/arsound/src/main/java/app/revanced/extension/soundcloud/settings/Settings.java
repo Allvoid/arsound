@@ -147,6 +147,62 @@ public final class Settings {
         return getString(CUSTOM_DNS_SERVERS, "");
     }
 
+    /**
+     * The manual proxy: one proxy for every request of the app instead of the system route. The host, port and
+     * type are kept while the switch is off; the login and password are secrets and never travel in a backup
+     * ({@link TransferPlan#SETTINGS_NEVER}).
+     */
+    public static final String PROXY_ENABLED = "proxy_enabled";
+    public static final String PROXY_TYPE = "proxy_type";
+    public static final String PROXY_HOST = "proxy_host";
+    public static final String PROXY_PORT = "proxy_port";
+    public static final String PROXY_USERNAME = "proxy_username";
+    public static final String PROXY_PASSWORD = "proxy_password";
+
+    public static boolean isProxyEnabled() {
+        return BoolSettings.PROXY_ENABLED.get();
+    }
+
+    public static void setProxyEnabled(boolean enabled) {
+        BoolSettings.PROXY_ENABLED.set(enabled);
+    }
+
+    /** {@code http}, {@code https}, {@code socks4} or {@code socks5} as saved by the proxy rows. */
+    public static String getProxyType() {
+        return getString(PROXY_TYPE, "http");
+    }
+
+    public static String getProxyHost() {
+        return getString(PROXY_HOST, "");
+    }
+
+    public static int getProxyPort() {
+        // 0 (not set yet): the editor offers the chosen type's usual port. Once saved, the real port is stored.
+        return getInt(PROXY_PORT, 0);
+    }
+
+    public static String getProxyUsername() {
+        return getString(PROXY_USERNAME, "");
+    }
+
+    public static String getProxyPassword() {
+        return getString(PROXY_PASSWORD, "");
+    }
+
+    /** The whole manual proxy, written at once: the switch and the fields it uses are seen together by requests. */
+    public static void putProxy(boolean enabled, String type, String host, int port, String username, String password) {
+        SharedPreferences preferences = preferences();
+        if (preferences == null) return;
+        preferences.edit()
+                .putBoolean(PROXY_ENABLED, enabled)
+                .putString(PROXY_TYPE, type)
+                .putString(PROXY_HOST, host)
+                .putInt(PROXY_PORT, port)
+                .putString(PROXY_USERNAME, username == null ? "" : username)
+                .putString(PROXY_PASSWORD, password == null ? "" : password)
+                .apply();
+    }
+
     public static void putBoolean(String key, boolean value) {
         SharedPreferences preferences = preferences();
         if (preferences != null) preferences.edit().putBoolean(key, value).apply();
@@ -219,6 +275,11 @@ public final class Settings {
     public static void putLong(String key, long value) {
         SharedPreferences preferences = preferences();
         if (preferences != null) preferences.edit().putLong(key, value).apply();
+    }
+
+    public static void putInt(String key, int value) {
+        SharedPreferences preferences = preferences();
+        if (preferences != null) preferences.edit().putInt(key, value).apply();
     }
 
     /** Size of SoundCloud's stream cache in bytes; 0 keeps SoundCloud's own size. */

@@ -31,7 +31,9 @@
  * {@code StorageScreen}, {@code AccountScreen}, {@code DeveloperScreen}, ...), listed in {@code SettingsScreens.sections}
  * and grouped by {@code SettingsLayout}. A screen builds rows with {@code SettingsUi} and adds them to the list;
  * {@code SettingsPage} puts consecutive rows into a {@code SettingsGroup} card. Parameters of a feature that is on go in
- * {@code SubRows}. Shared row pieces: {@code ToggleRow}, {@code ActionRow}, {@code SettingRow}.</li>
+ * {@code SubRows}. Shared row pieces: {@code ToggleRow}, {@code ActionRow}, {@code SettingRow}. The manual proxy rows
+ * are {@code ProxyRows}: switch, type, server with login and password, and the button that checks the proxy. Its
+ * password key is kept out of backups by {@code TransferPlan.SETTINGS_NEVER}.</li>
  * <li>Search: {@code SettingsSearch} (the UI) and {@code SearchRecorder} collect every row while the screens are built
  * off screen, so a new row is found without being listed; the engine is in {@code settings.search}.</li>
  * <li>Other: theme and wallpaper widgets ({@code ThemeSheet}, {@code ColorPickerSheet}, {@code HsvColorPicker},

@@ -153,6 +153,12 @@ final class DnsRows {
         ActionRow testRow = ui.createActionRow(text("Проверить", "Check"),
                 text("Узнать адрес api-v2.soundcloud.com через выбранный сервер", "Resolve api-v2.soundcloud.com through the chosen server"),
                 v -> {
+                    if (Settings.isProxyEnabled()) {
+                        testDescription[0].setText(text(
+                                "Включён прокси: имена сайтов разрешает он, свой DNS не используется",
+                                "The manual proxy is on: it resolves site names, the custom DNS is not used"));
+                        return;
+                    }
                     testDescription[0].setText(text("Проверяю…", "Checking…"));
                     Utils.runOnBackgroundThread(() -> {
                         String result = CustomDns.test("api-v2.soundcloud.com");

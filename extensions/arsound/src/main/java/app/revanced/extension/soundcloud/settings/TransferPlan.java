@@ -115,6 +115,9 @@ final class TransferPlan {
      * <li>{@code error_report_asked}: "this phone was already asked about error reports"; a copy would keep the
      * question from being asked on a new phone.</li>
      * <li>{@code lyrics_ai_heavy_notice_seen}: "this phone was warned that the recognition is heavy".</li>
+     * <li>{@code proxy_enabled}, {@code proxy_type}, {@code proxy_host}, {@code proxy_port},
+     * {@code proxy_username}, {@code proxy_password}: the manual proxy belongs to the network this phone is on and
+     * carries a login and a password. A copy must neither leak the credentials nor switch a proxy on elsewhere.</li>
      * </ul>
      */
     static final Set<String> SETTINGS_NEVER = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
@@ -128,7 +131,8 @@ final class TransferPlan {
             "file_logging", "developer_mode", "developer_network_delay_seconds", "developer_fault_mode",
             "developer_request_delay_ms", "playback_log",
             "error_report_install_id", "error_report_asked", "error_reports_enabled", "uptime_logs_enabled",
-            "lyrics_ai_heavy_notice_seen")));
+            "lyrics_ai_heavy_notice_seen",
+            "proxy_enabled", "proxy_type", "proxy_host", "proxy_port", "proxy_username", "proxy_password")));
 
     /**
      * The preferences files that hold sign-ins. They are not in {@link #SOURCES}, so nothing of them is ever written, and

@@ -6,6 +6,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.net.InetAddress;
+import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -53,8 +54,10 @@ public final class NetworkPatch {
     }
 
     /**
-     * Wraps the proxy selector of the client, so a broken system proxy (host with port 0, #195) cannot send
-     * every request to {@code 127.0.0.1:443}. See {@link SanitizingProxySelector}.
+     * Wraps the proxy selector of the client: the user's manual proxy first (through the loopback relay), otherwise
+     * the system proxy, without the broken port-0 system proxy (#195). See {@link RoutingProxySelector} and
+     * {@link SanitizingProxySelector}. The builder's explicit proxy is cleared so that every client follows the
+     * selector, including one that called {@code proxy(Proxy.NO_PROXY)} and clients built before the setting changed.
      */
     private static void installProxySelector(Object builder) throws Exception {
         Field proxyField = Reflect.field(builder.getClass(),
@@ -64,18 +67,23 @@ public final class NetworkPatch {
         // A fresh Builder leaves the field null, and OkHttp itself would then fall back to the system
         // selector: wrap that one instead of turning every request into a direct one.
         if (current == null) current = ProxySelector.getDefault();
-        if (current instanceof SanitizingProxySelector) return;
-        proxyField.set(builder, new SanitizingProxySelector(
+        ProxySelector routing = RoutingProxySelector.wrap(
                 current, SanitizingProxySelector::systemProxyFromProperties,
-                message -> Logger.printInfo(() -> message)));
+                message -> Logger.printInfo(() -> message));
+        proxyField.set(builder, routing);
+        Field explicitProxy = Reflect.field(builder.getClass(),
+                f -> f.getType() == Proxy.class && !Modifier.isStatic(f.getModifiers()));
+        if (explicitProxy != null) explicitProxy.set(builder, null);
     }
 
     /**
-     * Injection point: the start of the app. Also protects {@code HttpURLConnection}, which does not go
-     * through OkHttp (the update check), from the same broken system proxy.
+     * Injection point: the start of the app. Installs the manual/system routing selector for
+     * {@code HttpURLConnection} (which does not go through OkHttp: the update check, ExoPlayer's data sources and
+     * the extension's own requests) and starts the manual proxy relay if it is switched on.
      */
     public static void onApplicationCreate() {
-        SanitizingProxySelector.installDefault(message -> Logger.printInfo(() -> message));
+        RoutingProxySelector.installDefault(message -> Logger.printInfo(() -> message));
+        ProxyRuntime.refresh();
     }
 
     private static final class CustomDnsAdapter implements Dns {
@@ -153,8 +161,8 @@ public final class NetworkPatch {
 
             RequestGate gate = new RequestGate(loader);
             interceptors.add(new GateInterceptor(gate));
-            installDns(builder, loader);
             installProxySelector(builder);
+            installDns(builder, loader);
         } catch (Exception ex) {
             Logger.printException(() -> "Could not configure OkHttp client", ex);
         }

@@ -37,6 +37,8 @@ public final class BoolSettings {
     /** Reduces background polling. On by default. */
     public static final BoolSetting POWER_SAVING = new BoolSetting(Settings.POWER_SAVING, true);
     public static final BoolSetting CUSTOM_DNS = new BoolSetting(Settings.CUSTOM_DNS, false);
+    /** Routes every request through the manual proxy. Off by default; the host, port and login stay saved while off. */
+    public static final BoolSetting PROXY_ENABLED = new BoolSetting(Settings.PROXY_ENABLED, false);
     /** Saves the contents of all library playlists ahead of time, as text. On by default. */
     public static final BoolSetting PLAYLIST_PRELOAD = new BoolSetting(Settings.PLAYLIST_PRELOAD, true);
     /** Status pill on the main screen when there is no network or SoundCloud is switched off. On by default. */

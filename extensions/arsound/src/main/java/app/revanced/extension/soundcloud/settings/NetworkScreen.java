@@ -12,7 +12,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.network.ProxyRuntime;
 import app.revanced.extension.soundcloud.network.RegionGuard;
+import app.revanced.extension.soundcloud.network.proxy.ProxyConfig;
 import app.revanced.extension.soundcloud.region.RegionHintSettings;
 
 /** The IP country block, custom DNS, the network status pill and the device check prompt. */
@@ -35,7 +37,7 @@ final class NetworkScreen extends SectionScreen {
 
     @Override
     String description() {
-        return text("Блок по стране IP, свой DNS, диагностика сети, статус сети, проверка устройства", "IP country block, custom DNS, network diagnostics, network status, device check");
+        return text("Прокси с авторизацией, блок по стране IP, свой DNS, диагностика сети, статус сети, проверка устройства", "Proxy with authentication, IP country block, custom DNS, network diagnostics, network status, device check");
     }
 
     @Override
@@ -45,12 +47,18 @@ final class NetworkScreen extends SectionScreen {
 
     @Override
     String keywords() {
-        return text("интернет vpn прокси dns ip страна блокировка диагностика проверка сайтов", "internet vpn proxy dns ip country block diagnostics site check");
+        return text("интернет vpn прокси http https socks socks4 socks5 логин пароль авторизация dns ip страна блокировка диагностика проверка сайтов",
+                "internet vpn proxy http https socks socks4 socks5 login password authentication dns ip country block diagnostics site check");
     }
 
     @Override
     String summary() {
-        return text("DNS: ", "DNS: ") + (BoolSettings.CUSTOM_DNS.get() ? text("свой", "custom") : text("обычный", "normal"))
+        ProxyConfig proxy = ProxyRuntime.loadConfig();
+        String proxyState = !proxy.enabled ? text("выкл", "off")
+                : proxy.isValid() ? text("вкл", "on") + " (" + proxy.type.label() + ")"
+                : text("вкл, не настроен", "on, not configured");
+        return text("Прокси: ", "Proxy: ") + proxyState
+                + text(" · DNS: ", " · DNS: ") + (BoolSettings.CUSTOM_DNS.get() ? text("свой", "custom") : text("обычный", "normal"))
                 + text(" · блок по стране: ", " · country block: ")
                 + (BoolSettings.REGION_GUARD.get() ? text("вкл", "on") : text("выкл", "off"));
     }
@@ -65,6 +73,9 @@ final class NetworkScreen extends SectionScreen {
         list.addView(state);
         checkNetwork(state.description());
         state.setOnClickListener(v -> checkNetwork(state.description()));
+
+        list.addView(ui.createSubHeading(text("Прокси", "Proxy")));
+        new ProxyRows(ui).addTo(list);
 
         list.addView(ui.createSubHeading("DNS"));
         new DnsRows(ui).addTo(list);

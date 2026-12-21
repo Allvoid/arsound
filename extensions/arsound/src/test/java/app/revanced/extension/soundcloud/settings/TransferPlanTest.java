@@ -60,6 +60,19 @@ public class TransferPlanTest {
         assertTrue(never.contains("stream_cache_clear"));
         assertTrue(never.contains("file_logging"));
         assertTrue(never.contains("playback_log"));
+        // A manual proxy belongs to this phone's network and carries its login and password.
+        assertTrue(never.contains(Settings.PROXY_ENABLED));
+        assertTrue(never.contains(Settings.PROXY_TYPE));
+        assertTrue(never.contains(Settings.PROXY_HOST));
+        assertTrue(never.contains(Settings.PROXY_PORT));
+        assertTrue(never.contains(Settings.PROXY_USERNAME));
+        assertTrue(never.contains(Settings.PROXY_PASSWORD));
+        assertTrue(TransferPlan.looksSecret(Settings.PROXY_PASSWORD));
+        TransferPlan.Source settings = TransferPlan.find("revanced_soundcloud");
+        for (String key : Arrays.asList(Settings.PROXY_ENABLED, Settings.PROXY_TYPE, Settings.PROXY_HOST,
+                Settings.PROXY_PORT, Settings.PROXY_USERNAME, Settings.PROXY_PASSWORD)) {
+            assertFalse(key, settings.carries(key));
+        }
     }
 
     @Test
