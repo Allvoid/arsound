@@ -296,6 +296,17 @@ public final class Settings {
 
     public static final String NETWORK_BANNER = "network_banner";
 
+    public static final String OFFLINE_MODE = "arsound_offline_mode";
+
+    /** Offline mode: no requests to SoundCloud, only downloaded and imported tracks. */
+    public static boolean isOfflineModeEnabled() {
+        return BoolSettings.OFFLINE_MODE.get();
+    }
+
+    public static void setOfflineModeEnabled(boolean enabled) {
+        BoolSettings.OFFLINE_MODE.set(enabled);
+    }
+
     /** Status pill on the main screen when there is no network or SoundCloud is switched off. On by default. */
     public static boolean isNetworkBannerEnabled() {
         return BoolSettings.NETWORK_BANNER.get();

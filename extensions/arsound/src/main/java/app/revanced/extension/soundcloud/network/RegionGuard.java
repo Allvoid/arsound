@@ -139,6 +139,7 @@ public final class RegionGuard {
      * Never checks on the calling thread; an unknown country starts a background check.
      */
     public static boolean isConnected(boolean connected) {
+        if (Settings.isOfflineModeEnabled()) return false;
         if (!connected || !active()) return connected;
         String current = state.country();
         if (current != null) {

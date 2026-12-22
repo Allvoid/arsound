@@ -115,6 +115,7 @@ public final class NetworkBanner {
     }
 
     private static State currentState(Context context) {
+        if (Settings.isOfflineModeEnabled()) return State.OFFLINE;
         // Android keeps the last manager made in a static field; one made from an activity would keep it.
         ConnectivityManager manager = context.getApplicationContext().getSystemService(ConnectivityManager.class);
         NetworkCapabilities capabilities = manager.getNetworkCapabilities(manager.getActiveNetwork());

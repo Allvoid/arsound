@@ -38,6 +38,22 @@ public final class SleepTimer {
         return SleepTimerScheduler.isActive();
     }
 
+    /** When the music stops, epoch milliseconds; 0 when the timer is off. */
+    public static long stopAt() {
+        return SleepTimerScheduler.isActive() ? SleepTimerScheduler.stopAt() : 0;
+    }
+
+    /** Starts the timer for a number of minutes from now (used by the quick settings tile). */
+    public static void startForMinutes(Context context, int minutes) {
+        if (minutes <= 0) return;
+        SleepTimerScheduler.start(context, System.currentTimeMillis() + minutes * 60_000L);
+    }
+
+    /** Turns the timer off (used by the quick settings tile). */
+    public static void cancel(Context context) {
+        SleepTimerScheduler.cancel(context);
+    }
+
     /** The timer window: "In time" or "At a time", the wheels to set it, and when the music stops. */
     /** Called when the app starts: a timer set before the process was ended goes on. */
     public static void onAppStart(Context context) {

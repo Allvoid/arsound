@@ -60,6 +60,7 @@ import app.arsound.patches.soundcloud.player.trackTransitionsPatch
 import app.arsound.patches.soundcloud.player.vivoMusicCardPatch
 import app.arsound.patches.soundcloud.player.lyricsSearchPatch
 import app.arsound.patches.soundcloud.player.playNextPatch
+import app.arsound.patches.soundcloud.player.quickSettingsTilesPatch
 import app.arsound.patches.soundcloud.player.queueSwipePatch
 import app.arsound.patches.soundcloud.player.wholeCoverPatch
 import app.arsound.patches.soundcloud.recommendations.duplicateFilterPatch
@@ -99,6 +100,7 @@ private val basePatch = bytecodePatch {
         themePatch,
         waveformColourPatch,
         allowAudioPlaybackCapturePatch,
+        quickSettingsTilesPatch,
         // Renames the package after every other patch.
         changePackageNamePatch,
     )
