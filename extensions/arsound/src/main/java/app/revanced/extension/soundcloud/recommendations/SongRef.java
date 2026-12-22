@@ -2,21 +2,48 @@ package app.revanced.extension.soundcloud.recommendations;
 
 import java.util.List;
 
-/** The title and length of a song, as SoundCloud or the user's dislikes name it. */
+/** The title and length of a song, as SoundCloud or the user's dislikes name it, with the metadata My Wave filters use. */
 final class SongRef {
     final String title;
     final long durationMs;
     /** Uploader / artist name when known, empty string otherwise. */
     final String artist;
+    final String genre;
+    final String tagList;
+    final String language;
+    final double bpm;
+    final String description;
 
     SongRef(String title, long durationMs) {
         this(title, durationMs, "");
     }
 
     SongRef(String title, long durationMs, String artist) {
+        this(title, durationMs, artist, "", "", "", 0, "");
+    }
+
+    SongRef(String title, long durationMs, String artist, String genre, String tagList, String language, double bpm,
+            String description) {
         this.title = title;
         this.durationMs = durationMs;
         this.artist = artist == null ? "" : artist;
+        this.genre = genre == null ? "" : genre;
+        this.tagList = tagList == null ? "" : tagList;
+        this.language = language == null ? "" : language;
+        this.bpm = bpm;
+        this.description = description == null ? "" : description;
+    }
+
+    /** Traits for the wave filters, made once when first asked. */
+    private volatile WaveTraits traits;
+
+    WaveTraits traits() {
+        WaveTraits value = traits;
+        if (value == null) {
+            value = WaveTraits.from(genre, tagList, title, description, language, bpm);
+            traits = value;
+        }
+        return value;
     }
 
     /** The fingerprint without merging edited versions, made once: a song is compared with many. */

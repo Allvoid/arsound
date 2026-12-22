@@ -42,6 +42,7 @@ public final class LocalAdditions {
 
     /** Entries shown in the playlist: for the saved tracks playlist, all downloads and imported files. */
     public static List<String> getShownEntries(String playlistUrn) {
+        if (SmartPlaylists.isReserved(playlistUrn)) return SmartPlaylists.entries(playlistUrn);
         List<String> entries = getEntries(playlistUrn);
         if (SavedPlaylist.isSavedPlaylist(playlistUrn)) {
             // A set beside the list: the saved playlist holds every download and imported file.

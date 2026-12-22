@@ -48,7 +48,8 @@ public final class LocalPlaylists {
     /** Whether the playlist exists on this phone only. Called by the patch: the sync and the deletion of posts leave it alone. */
     public static boolean isLocal(Object urn) {
         String text = String.valueOf(urn);
-        return IMPORTED.equals(text) || FOR_YOU.equals(text) || SAVED_QUEUE.equals(text);
+        return IMPORTED.equals(text) || FOR_YOU.equals(text) || SAVED_QUEUE.equals(text)
+                || SmartPlaylists.isReserved(text);
     }
 
     /**

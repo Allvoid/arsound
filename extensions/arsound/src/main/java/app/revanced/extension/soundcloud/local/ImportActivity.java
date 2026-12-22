@@ -39,6 +39,8 @@ public final class ImportActivity extends LocalActivity {
     private static final String EXTRA_EXPORT_PLAYLIST = "arsound_export_playlist";
     private static final String EXTRA_EXPORT_NAME = "arsound_export_name";
     private static final int REQUEST_EXPORT = 4;
+    private static final String EXTRA_EXPORT_VERSION = "arsound_export_version";
+    private static final int REQUEST_EXPORT_VERSION = 5;
     /** A picked picture bigger than this is refused: it is read into memory before it is made smaller. */
     private static final int MAX_PICTURE_BYTES = 32 * 1024 * 1024;
 
@@ -49,6 +51,15 @@ public final class ImportActivity extends LocalActivity {
                     .putExtra(EXTRA_EXPORT_NAME, fileName));
         } catch (Exception ex) {
             Logger.printException(() -> "Could not open the save screen", ex);
+        }
+    }
+
+    /** Asks where to save the current track's version as WAV ({@code player.VersionExporter}). */
+    public static void exportVersion(Context context) {
+        try {
+            context.startActivity(newIntent(context).putExtra(EXTRA_EXPORT_VERSION, "1"));
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not open the version export screen", ex);
         }
     }
 
@@ -107,6 +118,18 @@ public final class ImportActivity extends LocalActivity {
         if (savedInstanceState != null) return;
         if (isCoverPick()) {
             openGallery();
+            return;
+        }
+        if (getIntent().hasExtra(EXTRA_EXPORT_VERSION)) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("audio/wav")
+                        .putExtra(Intent.EXTRA_TITLE, "arsound-version.wav"), REQUEST_EXPORT_VERSION);
+            } catch (Exception ex) {
+                Logger.printException(() -> "Could not open the save screen", ex);
+                finish();
+            }
             return;
         }
         if (getIntent().hasExtra(EXTRA_EXPORT_PLAYLIST)) {
@@ -216,6 +239,21 @@ public final class ImportActivity extends LocalActivity {
             return;
         }
         finish();
+        if (requestCode == REQUEST_EXPORT_VERSION) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final Uri destination = data.getData();
+                final Context context = getApplicationContext();
+                Utils.runOnBackgroundThread(() -> {
+                    boolean saved = app.revanced.extension.soundcloud.player.VersionExporter.exportToUri(context, destination);
+                    Utils.runOnMainThread(() -> Toast.makeText(context, saved
+                            ? text("Версия сохранена в файл", "Version saved to the file")
+                            : text("Не удалось сохранить: нужен скачанный или импортированный трек",
+                                    "Could not save: a downloaded or imported track is needed"),
+                            Toast.LENGTH_SHORT).show());
+                });
+            }
+            return;
+        }
         if (requestCode == REQUEST_EXPORT) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 PlaylistExport.write(getApplicationContext(), getIntent().getStringExtra(EXTRA_EXPORT_PLAYLIST), data.getData());

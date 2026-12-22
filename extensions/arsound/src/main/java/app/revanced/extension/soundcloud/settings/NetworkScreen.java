@@ -73,6 +73,14 @@ final class NetworkScreen extends SectionScreen {
         list.addView(state);
         checkNetwork(state.description());
         state.setOnClickListener(v -> checkNetwork(state.description()));
+        list.addView(ui.createToggleRow(
+                text("Офлайн-режим", "Offline mode"),
+                text("Не обращаться к SoundCloud: играют только скачанные и импортированные треки. "
+                                + "То же самое включает плитка «Офлайн-режим» в быстрых настройках.",
+                        "Do not contact SoundCloud: only downloaded and imported tracks play. "
+                                + "The \"Offline mode\" quick settings tile switches the same setting."),
+                BoolSettings.OFFLINE_MODE
+        ).icon("network"));
 
         list.addView(ui.createSubHeading(text("Прокси", "Proxy")));
         new ProxyRows(ui).addTo(list);

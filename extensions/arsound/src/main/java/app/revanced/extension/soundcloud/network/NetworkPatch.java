@@ -263,6 +263,9 @@ public final class NetworkPatch {
          * returns the failure the request must end with, or null.
          */
         private static IOException simulateFault(Object request) {
+            if (Settings.isOfflineModeEnabled()) {
+                return new IOException("Arsound: offline mode");
+            }
             long delayMs = Settings.getDeveloperRequestDelayMs();
             String mode = Settings.getDeveloperFaultMode();
             if (delayMs <= 0 && FaultSimulation.NONE.equals(mode)) return null;

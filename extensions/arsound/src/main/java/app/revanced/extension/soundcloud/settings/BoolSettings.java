@@ -43,6 +43,8 @@ public final class BoolSettings {
     public static final BoolSetting PLAYLIST_PRELOAD = new BoolSetting(Settings.PLAYLIST_PRELOAD, true);
     /** Status pill on the main screen when there is no network or SoundCloud is switched off. On by default. */
     public static final BoolSetting NETWORK_BANNER = new BoolSetting(Settings.NETWORK_BANNER, true);
+    /** Offline mode: every request to SoundCloud fails at once, so downloaded and imported tracks play. Off by default. */
+    public static final BoolSetting OFFLINE_MODE = new BoolSetting(Settings.OFFLINE_MODE, false);
     /** Asks before SoundCloud's bot protection opens its check screen. On by default. */
     public static final BoolSetting DATADOME_PROMPT = new BoolSetting(Settings.DATADOME_PROMPT, true);
     /** Manual order of the library playlists, rearranged with a long press. On by default. */

@@ -268,6 +268,49 @@ public final class MyWave {
         });
     }
 
+    /** The filters or artist rules changed: a batch picked ahead with the old ones is dropped. */
+    public static void onFiltersChanged() {
+        synchronized (QUEUED) {
+            prepared = null;
+            preparedAt = 0;
+        }
+    }
+
+    /** The person banned an artist by hand: upcoming tracks of that artist are taken out of the wave at once. */
+    static void onArtistBanned(String artistKey) {
+        if (artistKey == null || artistKey.isEmpty()) return;
+        synchronized (QUEUED) {
+            prepared = null;
+            preparedAt = 0;
+        }
+        if (!active) return;
+        java.util.function.Predicate<String> shouldRemove = candidate -> {
+            SongRef song = KnownTracks.get(candidate);
+            return song != null && artistKey.equals(song.artistKey());
+        };
+        Utils.runOnMainThread(() -> {
+            int removedFromPlayer = AutoplayQueue.removeUpcomingMatching(shouldRemove);
+            boolean removedFromWave = false;
+            synchronized (QUEUED) {
+                List<String> all = new ArrayList<>(QUEUED);
+                int at = current == null ? -1 : all.indexOf(current);
+                for (int i = all.size() - 1; i > at; i--) {
+                    String candidate = all.get(i);
+                    if (shouldRemove.test(candidate)) {
+                        QUEUED.remove(candidate);
+                        removedFromWave = true;
+                    }
+                }
+            }
+            if (removedFromPlayer > 0 || removedFromWave) {
+                persist();
+                Logger.printInfo(() -> "My Wave: removed " + removedFromPlayer + " upcoming tracks of a banned artist");
+                String playing = current;
+                if (playing != null) refillIfLow(playing);
+            }
+        });
+    }
+
     /** Adds "My Wave by this track" to the track menu. */
     public static void addTrackMenuRow(android.app.Dialog dialog, Object trackUrn) {
         WaveTrackRow.add(dialog, trackUrn);

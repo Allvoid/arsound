@@ -93,6 +93,9 @@ final class WaveBuilder {
         Set<String> disliked = TrackDislikes.isEnabled() ? new HashSet<>(TrackDislikes.getAll().keySet()) : Collections.emptySet();
         Map<String, Integer> dislikedArtists = TrackDislikes.artistCounts();
         List<SongRef> dislikedSongs = TrackDislikes.songs();
+        WaveFilterSpec filters = WaveFilters.spec();
+        Set<String> bannedArtists = WaveArtistRules.bannedKeys();
+        Set<String> boostedArtists = WaveArtistRules.boostedKeys();
         // A skipped track rests a few days and then may come again; a disliked one never does.
         Set<String> hardNever = new HashSet<>(ledger.resting(System.currentTimeMillis()));
         hardNever.addAll(disliked);
@@ -105,34 +108,76 @@ final class WaveBuilder {
 
         // The playing track weighs lightly so it does not lock the wave onto one artist; likes and heard tracks provide variety.
         Map<String, Integer> pool = new LinkedHashMap<>();
-        if (playing != null && !ledger.isSkipped(playing) && !disliked.contains(playing)) pool.put(playing, 2);
+        if (playing != null && !ledger.isSkipped(playing) && !disliked.contains(playing)) {
+            addSeed(pool, playing, 2, bannedArtists, boostedArtists);
+        }
         for (String urn : ledger.heardNewestFirst()) {
-            if (!hardNever.contains(urn) && !pool.containsKey(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 2);
+            if (!hardNever.contains(urn) && !pool.containsKey(urn) && !isDislikedCopy(urn, dislikedSongs)) {
+                addSeed(pool, urn, 2, bannedArtists, boostedArtists);
+            }
         }
         for (String urn : likes) {
-            if (!hardNever.contains(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 3);
+            if (!hardNever.contains(urn) && !isDislikedCopy(urn, dislikedSongs)) {
+                addSeed(pool, urn, 3, bannedArtists, boostedArtists);
+            }
         }
         if (pool.isEmpty()) return new ArrayList<>();
 
-        List<String> pickedSeeds = WaveMixer.pickSeeds(pool, seeds, random, WaveBuilder::artistKeyOf, dislikedArtists);
+        int seedCount = seeds;
+        Boolean moreSimilar = filters.wantsMoreSimilar();
+        if (Boolean.TRUE.equals(moreSimilar)) seedCount = Math.max(2, seeds - 1);
+        else if (Boolean.FALSE.equals(moreSimilar)) seedCount = seeds + 2;
+        List<String> pickedSeeds = WaveMixer.pickSeeds(pool, seedCount, random, WaveBuilder::artistKeyOf, dislikedArtists);
         List<WaveMixer.Offer> offers = askSeeds(pickedSeeds, sources);
         List<String> recentArtists = recentArtists(playing);
         int maxPerArtist = count <= 8 ? 1 : WaveMixer.DEFAULT_MAX_PER_ARTIST;
+        WaveTaste taste = tasteOf(pool.keySet(), pickedSeeds);
 
         List<String> result = finish(
-                new WaveMixer(strictNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist)
+                new WaveMixer(strictNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist,
+                        WaveBuilder::traitsOf, taste, filters.similarity, bannedArtists, boostedArtists)
                         .mix(offers, count * 3),
-                playing, count, true);
+                playing, count, true, filters);
         // If excluding cross-wave recent history left too few tracks, fall back to only excluding hardNever (current wave + dislikes + resting).
         if (result.size() < Math.min(3, count) && !recentHistory.isEmpty()) {
             result = finish(
-                    new WaveMixer(hardNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist)
+                    new WaveMixer(hardNever, likes, random, WaveBuilder::artistKeyOf, dislikedArtists, recentArtists, maxPerArtist,
+                            WaveBuilder::traitsOf, taste, filters.similarity, bannedArtists, boostedArtists)
                             .mix(offers, count * 3),
-                    playing, count, false);
+                    playing, count, false, filters);
         }
         int built = result.size();
         Logger.printInfo(() -> "My Wave: " + built + " tracks from " + sources + ", seeds " + pickedSeeds.size() + "/" + pool.size());
         return result;
+    }
+
+    /** Adds a seed to the pool unless its artist is banned by hand; a boosted artist weighs a little more. */
+    private static void addSeed(Map<String, Integer> pool, String urn, int weight,
+                                Set<String> bannedArtists, Set<String> boostedArtists) {
+        String artist = artistKeyOf(urn);
+        if (!artist.isEmpty() && bannedArtists.contains(artist)) return;
+        int value = weight + (!artist.isEmpty() && boostedArtists.contains(artist) ? 1 : 0);
+        pool.merge(urn, value, Math::max);
+    }
+
+    private static WaveTraits traitsOf(String urn) {
+        SongRef song = KnownTracks.get(urn);
+        return song == null ? null : song.traits();
+    }
+
+    /** The traits of the seeds and the taste pool, for the "more/less similar" weighting. */
+    private static WaveTaste tasteOf(Collection<String> pool, List<String> pickedSeeds) {
+        List<WaveTraits> traits = new ArrayList<>();
+        for (String urn : pickedSeeds) {
+            WaveTraits value = traitsOf(urn);
+            if (value != null) traits.add(value);
+        }
+        for (String urn : pool) {
+            if (traits.size() >= 48) break;
+            WaveTraits value = traitsOf(urn);
+            if (value != null) traits.add(value);
+        }
+        return WaveTaste.of(traits);
     }
 
     private static boolean isDislikedCopy(String urn, List<SongRef> dislikedSongs) {
@@ -212,10 +257,18 @@ final class WaveBuilder {
         }
         // No liked tracks are held back: a station is for the track the person chose, but artist diversity & dislikes still apply.
         Map<String, Integer> dislikedArtists = TrackDislikes.isEnabled() ? TrackDislikes.artistCounts() : Collections.emptyMap();
+        WaveFilterSpec filters = WaveFilters.spec();
+        Set<String> bannedArtists = WaveArtistRules.bannedKeys();
+        Set<String> boostedArtists = WaveArtistRules.boostedKeys();
+        List<WaveTraits> seedTraits = new ArrayList<>();
+        WaveTraits seedValue = traitsOf(seed);
+        if (seedValue != null) seedTraits.add(seedValue);
+        WaveTaste taste = WaveTaste.of(seedTraits);
         List<String> result = finish(
                 new WaveMixer(never, Collections.emptyList(), random, WaveBuilder::artistKeyOf, dislikedArtists,
-                        recentArtists(seed), WaveMixer.DEFAULT_MAX_PER_ARTIST).mix(offers, count * 3),
-                seed, count, false);
+                        recentArtists(seed), WaveMixer.DEFAULT_MAX_PER_ARTIST,
+                        WaveBuilder::traitsOf, taste, filters.similarity, bannedArtists, boostedArtists).mix(offers, count * 3),
+                seed, count, false, filters);
         Logger.printInfo(() -> "My Wave: station of " + seed + ": " + result.size() + " tracks from " + sources);
         return result;
     }
@@ -306,7 +359,7 @@ final class WaveBuilder {
      * disliked one is left out; so is a track whose song is in the queue already (the tracks of this wave, recent waves,
      * the playing one) or came earlier in this batch, respecting the user's "merge edited versions" setting ({@link WaveDedupe}).
      */
-    private List<String> finish(List<String> mixed, String playing, int count, boolean includeRecent) {
+    private List<String> finish(List<String> mixed, String playing, int count, boolean includeRecent, WaveFilterSpec filters) {
         List<SongRef> dislikedSongs = TrackDislikes.isEnabled() ? TrackDislikes.songs() : Collections.emptyList();
         List<SongRef> present = WaveDedupe.songsOf(alreadyQueued, KnownTracks::get);
         if (includeRecent && !recentHistory.isEmpty()) {
@@ -322,6 +375,8 @@ final class WaveBuilder {
         for (String urn : mixed) {
             if (result.size() >= count) break;
             SongRef song = KnownTracks.get(urn);
+            // A track whose metadata is unknown passes only when no trait filter is on; a known one must match them.
+            if (filters != null && filters.hasTraitFilter() && (song == null || !filters.matches(song.traits()))) continue;
             // Disliked songs always block edited versions (slowed/sped up/remix) too.
             if (song != null && song.isCopyOfAny(dislikedSongs, true)) continue;
             if (dedupe.admit(song)) result.add(urn);
@@ -383,7 +438,25 @@ final class WaveBuilder {
         String title = track.optString("title", "");
         JSONObject user = track.optJSONObject("user");
         String uploader = user == null ? "" : user.optString("username", "");
-        if (!title.isEmpty() && duration > 0) KnownTracks.remember(urn, new SongRef(title, duration, uploader));
+        if (title.isEmpty() || duration <= 0) return;
+        Object rawTags = track.opt("tag_list");
+        String tags;
+        if (rawTags instanceof JSONArray) {
+            StringBuilder joined = new StringBuilder();
+            JSONArray array = (JSONArray) rawTags;
+            for (int i = 0; i < array.length(); i++) {
+                if (joined.length() > 0) joined.append(' ');
+                joined.append(array.optString(i, ""));
+            }
+            tags = joined.toString();
+        } else {
+            tags = track.optString("tag_list", "");
+        }
+        String description = track.optString("description", "");
+        if (description.length() > 400) description = description.substring(0, 400);
+        KnownTracks.remember(urn, new SongRef(title, duration, uploader,
+                track.optString("genre", ""), tags, track.optString("language", ""),
+                track.optDouble("bpm", 0), description));
     }
 
     /** The names looked up in this build, by id: a track that two parts of a station need is asked for once. */

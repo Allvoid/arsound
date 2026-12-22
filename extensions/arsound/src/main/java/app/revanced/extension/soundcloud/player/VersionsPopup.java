@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import java.util.function.Consumer;
 
+import app.revanced.extension.soundcloud.local.ImportActivity;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 
 /**
@@ -48,10 +49,22 @@ final class VersionsPopup {
         root.addView(parts.heading(text("Эффекты", "Effects")));
         root.addView(effectRow("Reverb", TrackVersions.reverb(), TrackVersions::setReverb));
         root.addView(effectRow("Bass boost", TrackVersions.bass(), TrackVersions::setBass));
+        ArsoundDialog[] holder = new ArsoundDialog[1];
+        TextView export = parts.chip(text("Экспортировать версию в файл", "Export version to file"), false);
+        export.setPadding(parts.dp(12), parts.dp(12), parts.dp(12), parts.dp(12));
+        export.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            ImportActivity.exportVersion(context);
+        });
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exportParams.topMargin = parts.dp(14);
+        root.addView(export, exportParams);
         ArsoundDialog dialog = new ArsoundDialog(context)
                 .setTitle(text("Версии трека", "Versions of the track"))
                 .setView(root)
                 .setPositiveButton(text("Готово", "Done"), null);
+        holder[0] = dialog;
         // The choice above is for every track; this one track may keep its own speed, reverb and bass boost.
         String playing = SlowedPlayback.currentUrn();
         if (playing != null && TrackSpeeds.keyOf(playing) != null) {

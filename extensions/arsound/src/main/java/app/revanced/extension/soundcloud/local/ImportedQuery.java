@@ -30,11 +30,13 @@ final class ImportedQuery {
     static final class Item {
         final Object urn;
         final boolean known;
-        final String title, artist, album, fileName;
+        final String title, artist, album, fileName, genre;
         final int year, track, bitRate;
         final boolean lossless;
         /** The length of the file in milliseconds, 0 when it is not known. */
         final long durationMs;
+        /** When the track was added to the phone, in epoch milliseconds; 0 when unknown. */
+        final long addedMs;
         /**
          * The year the album order tells albums of one name apart by, set by {@link #apply} (see {@link #albumYears}):
          * 0 for an album that has one year at most, so its tracks stay together.
@@ -48,17 +50,24 @@ final class ImportedQuery {
 
         Item(Object urn, boolean known, String title, String artist, String album, String fileName,
              int year, int track, int bitRate, boolean lossless, long durationMs) {
+            this(urn, known, title, artist, album, fileName, year, track, bitRate, lossless, durationMs, "", 0);
+        }
+
+        Item(Object urn, boolean known, String title, String artist, String album, String fileName,
+             int year, int track, int bitRate, boolean lossless, long durationMs, String genre, long addedMs) {
             this.urn = urn;
             this.known = known;
             this.title = title == null ? "" : title;
             this.artist = artist == null ? "" : artist;
             this.album = album == null ? "" : album;
             this.fileName = fileName == null ? "" : fileName;
+            this.genre = genre == null ? "" : genre;
             this.year = year;
             this.track = track;
             this.bitRate = bitRate;
             this.lossless = lossless;
             this.durationMs = durationMs;
+            this.addedMs = addedMs;
         }
 
         /** A track of the playlist that is not a file (a SoundCloud track): only its title is known, if at all. */
