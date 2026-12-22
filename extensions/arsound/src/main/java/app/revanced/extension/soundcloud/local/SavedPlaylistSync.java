@@ -47,7 +47,10 @@ final class SavedPlaylistSync {
         SharedPreferences preferences = SavedPlaylist.preferences();
         Logger.printInfo(() -> "Checking saved playlist, enabled: " + Settings.isSavedPlaylistEnabled()
                 + ", stored: " + (preferences == null ? null : preferences.getString(SavedPlaylist.PLAYLIST_URN, null)));
-        if (!Settings.isSavedPlaylistEnabled() || preferences == null) return true;
+        if (!Settings.isSavedPlaylistEnabled() || preferences == null) {
+            SmartPlaylists.ensureAll();
+            return true;
+        }
         String urn = LocalPlaylists.IMPORTED;
         if (!LocalPlaylists.ensure(urn, SavedPlaylist.title())) return false;
         String stored = preferences.getString(SavedPlaylist.PLAYLIST_URN, null);
@@ -61,6 +64,7 @@ final class SavedPlaylistSync {
         hideOtherCopies(preferences, urn);
         deleteEmptyCopies(preferences, urn);
         forgetDeletedCopies();
+        SmartPlaylists.ensureAll();
         return true;
     }
 

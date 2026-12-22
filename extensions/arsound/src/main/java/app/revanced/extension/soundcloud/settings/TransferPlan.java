@@ -178,6 +178,7 @@ final class TransferPlan {
             Source.except("revanced_soundcloud", SETTINGS_NEVER.toArray(new String[0])),
             Source.except("arsound_dislikes"),
             Source.except("arsound_dislike_songs"),
+            Source.except("arsound_smart_playlists"),
             Source.except("arsound_wave"),
             Source.except("arsound_sleep_timer", "stop_at"),
             Source.only("arsound_local_additions", "playlist_order", "track_order_")

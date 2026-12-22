@@ -144,12 +144,26 @@ public final class SavedPlaylist {
                         : preferences.getStringSet(DUPLICATES, Collections.emptySet());
                 // Hidden by the user, or the whole option is off: the empty server playlist stays out of sight.
                 boolean hideSaved = saved != null && !(Settings.isSavedPlaylistEnabled() && !Settings.isSavedPlaylistHidden());
-                if (!hideSaved && duplicates.isEmpty()) return value;
+                if (!hideSaved && duplicates.isEmpty()) {
+                    // Removed smart playlists stay hidden even when nothing else is hidden.
+                    boolean anySmartHidden = false;
+                    for (Object item : (List<?>) value) {
+                        try {
+                            if (SmartPlaylists.isHidden(Urns.textOf(item))) {
+                                anySmartHidden = true;
+                                break;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (!anySmartHidden) return value;
+                }
                 List<Object> items = new ArrayList<>();
                 for (Object item : (List<?>) value) {
                     try {
                         String urn = Urns.textOf(item);
-                        if ((hideSaved && saved.equals(urn)) || duplicates.contains(urn)) continue;
+                        if ((hideSaved && saved.equals(urn)) || duplicates.contains(urn)
+                                || SmartPlaylists.isHidden(urn)) continue;
                     } catch (Exception ignored) {
                     }
                     items.add(item);

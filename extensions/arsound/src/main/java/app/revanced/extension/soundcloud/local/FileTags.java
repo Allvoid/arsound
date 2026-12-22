@@ -31,7 +31,7 @@ final class FileTags {
 
     /** The tags of one file. */
     static final class Tags {
-        final String title, artist, album;
+        final String title, artist, album, genre;
         final int year, track, bitRate;
         /** The length in milliseconds, 0 when the file does not say. */
         final long durationMs;
@@ -41,9 +41,15 @@ final class FileTags {
         }
 
         Tags(String title, String artist, String album, int year, int track, int bitRate, long durationMs) {
+            this(title, artist, album, year, track, bitRate, durationMs, "");
+        }
+
+        Tags(String title, String artist, String album, int year, int track, int bitRate, long durationMs,
+             String genre) {
             this.title = clean(title);
             this.artist = clean(artist);
             this.album = clean(album);
+            this.genre = clean(genre);
             this.year = year;
             this.track = track;
             this.bitRate = bitRate;
@@ -52,17 +58,17 @@ final class FileTags {
 
         String format() {
             return title + SEPARATOR + artist + SEPARATOR + album + SEPARATOR + year + SEPARATOR + track + SEPARATOR
-                    + bitRate + SEPARATOR + durationMs;
+                    + bitRate + SEPARATOR + durationMs + SEPARATOR + genre;
         }
 
         /** @return Null for a record of another shape (an older version, damage). */
         static Tags parse(String text) {
             String[] parts = text.split(String.valueOf(SEPARATOR), -1);
-            // Six fields were kept before the length was: such a file is read again, once.
-            if (parts.length != 7) return null;
+            // Seven fields were kept before the genre was: such a file is read again, once.
+            if (parts.length != 8) return null;
             try {
-                return new Tags(parts[0], parts[1], parts[2], Integer.parseInt(parts[3]), Integer.parseInt(parts[4]),
-                        Integer.parseInt(parts[5]), Long.parseLong(parts[6]));
+                return new Tags(parts[0], parts[1], parts[2], Integer.parseInt(parts[3]),
+                        Integer.parseInt(parts[4]), Integer.parseInt(parts[5]), Long.parseLong(parts[6]), parts[7]);
             } catch (NumberFormatException ex) {
                 return null;
             }
@@ -142,6 +148,7 @@ final class FileTags {
             Logger.printInfo(() -> "File tags: read " + count + " files");
             // A search or an order chosen before the tags were known is put right.
             ImportedView.onTagsRead();
+            SmartPlaylists.refresh();
         }
     }
 
@@ -158,10 +165,11 @@ final class FileTags {
                     year(year),
                     leadingNumber(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)),
                     leadingNumber(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)),
-                    leadingNumber(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)));
+                    leadingNumber(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)),
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE));
         } catch (Exception ex) {
             Logger.printInfo(() -> "File tags: could not read " + file + ": " + ex);
-            return new Tags("", "", "", 0, 0, 0);
+            return new Tags("", "", "", "", 0, 0, 0, 0);
         } finally {
             try {
                 retriever.release();

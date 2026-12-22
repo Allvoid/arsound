@@ -343,6 +343,18 @@ public final class ListeningStats {
         }
     }
 
+    /** How many plays each track has in the whole stored history, by its urn. Blocks: reads the history file. */
+    public static Map<String, Integer> playCounts() {
+        Map<String, Integer> result = new HashMap<>();
+        HistoryFile.forEachLine(line -> {
+            ListenRecord record = ListenRecord.parse(line);
+            if (record == null || record.playedMs < PLAY_THRESHOLD_MS) return;
+            Integer known = result.get(record.urn);
+            result.put(record.urn, known == null ? 1 : known + 1);
+        });
+        return result;
+    }
+
     /** The start of the last listen of each track in the statistics, by its urn. */
     public static Map<String, Long> lastListens() {
         Map<String, Long> result = new HashMap<>();

@@ -33,6 +33,7 @@ final class SettingsScreens {
                 new PlaybackScreen(ui),
                 new EqualizerScreen(ui),
                 new MusicScreen(ui),
+                new SmartPlaylistsScreen(ui),
                 new RecommendationsScreen(ui),
                 new WaveScreen(ui),
                 new StatsScreen(ui),

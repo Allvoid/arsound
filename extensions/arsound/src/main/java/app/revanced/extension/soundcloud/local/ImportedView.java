@@ -150,11 +150,13 @@ final class ImportedView {
         String name = file.getName();
         int dot = name.lastIndexOf('.');
         String base = dot > 0 ? name.substring(0, dot) : name;
+        long addedMs = file.lastModified();
         if (tags == null) {
-            return new ImportedQuery.Item(urn, false, base, "", "", name, 0, 0, 0, FileTags.isLossless(file));
+            return new ImportedQuery.Item(urn, false, base, "", "", name, 0, 0, 0, FileTags.isLossless(file),
+                    0, "", addedMs);
         }
         return new ImportedQuery.Item(urn, true, tags.title.isEmpty() ? base : tags.title, tags.artist, tags.album, name,
-                tags.year, tags.track, tags.bitRate, FileTags.isLossless(file), tags.durationMs);
+                tags.year, tags.track, tags.bitRate, FileTags.isLossless(file), tags.durationMs, tags.genre, addedMs);
     }
 
     static void showAlbums(Context context) {
