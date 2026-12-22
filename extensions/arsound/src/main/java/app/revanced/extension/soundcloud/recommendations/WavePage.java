@@ -72,6 +72,8 @@ public final class WavePage extends Fragment {
     private WaveIconButton download;
     private LinearLayout chips;
     private String chipStates = "";
+    private TextView filtersLine;
+    private String shownFilters = "";
     /** What the last tap asked of the player, shown until {@link #expectedUntil}; null when nothing was asked. */
     private Boolean expected;
     private long expectedUntil;
@@ -139,6 +141,17 @@ public final class WavePage extends Fragment {
         chips.setOrientation(LinearLayout.HORIZONTAL);
         column.addView(chips, matchWidth());
         fillChips(context, accent);
+
+        filtersLine = label(context, "Body.Secondary", "");
+        filtersLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        filtersLine.setPadding(Dimens.dp(context, 4), Dimens.dp(context, 10), Dimens.dp(context, 4), Dimens.dp(context, 8));
+        filtersLine.setBackground(new RippleDrawable(ColorStateList.valueOf(Colors.withAlpha(accent, 0x22)), null,
+                rounded(0xFFFFFFFF, Dimens.dp(context, 10))));
+        filtersLine.setClickable(true);
+        filtersLine.setFocusable(true);
+        filtersLine.setOnClickListener(v -> WaveFilterDialog.show(context, this::filtersChanged));
+        column.addView(filtersLine, matchWidth());
+        updateFiltersLine();
 
         historyHeading = heading(context, text("В волне", "In the wave"), 15, 700, 0f, 24);
         column.addView(historyHeading);
@@ -229,6 +242,8 @@ public final class WavePage extends Fragment {
         WaveIconButton more = new WaveIconButton(context, WaveIconButton.Kind.MORE, primary, 36, 44, 24);
         more.setContentDescription(text("Ещё: действия со всем списком", "More: actions on the whole list"));
         more.setOnClickListener(v -> WaveMenu.show(more,
+                new WaveMenu.Row("ic_actions_filter", text("Фильтры и похожесть…", "Filters and similarity…"),
+                        () -> WaveFilterDialog.show(context, this::filtersChanged)),
                 new WaveMenu.Row("ic_actions_playlist_add_to_playlist",
                         text("Добавить все треки в плейлист", "Add all the tracks to a playlist"), () -> addAll(context)),
                 new WaveMenu.Row("ic_actions_heart", text("Лайкнуть все в списке", "Like all in the list"),
@@ -344,9 +359,29 @@ public final class WavePage extends Fragment {
         return MyWave.isActive() && CurrentPlayState.isPlaying();
     }
 
+    private void filtersChanged() {
+        MyWave.onFiltersChanged();
+        updateFiltersLine();
+        shownKey = "";
+        update();
+    }
+
+    private void updateFiltersLine() {
+        if (filtersLine == null) return;
+        String summary = WaveFilters.summary();
+        if (summary.equals(shownFilters)) return;
+        shownFilters = summary;
+        if (filtersLine.getParent() != null) {
+            filtersLine.setTextColor(ArsoundTheme.palette(filtersLine.getContext(),
+                    WaveFilters.hasAny() ? "special" : "secondary"));
+        }
+        filtersLine.setText(summary);
+    }
+
     /** The button, the line under it and, when the wave added tracks, the history. */
     private void update() {
         if (orb == null) return;
+        updateFiltersLine();
         boolean on = MyWave.isActive();
         boolean sounds = playing();
         int added = MyWave.addedCount();
@@ -554,6 +589,8 @@ public final class WavePage extends Fragment {
         orb = null;
         refresh = null;
         history = null;
+        filtersLine = null;
+        shownFilters = "";
         super.onDestroyView();
     }
 

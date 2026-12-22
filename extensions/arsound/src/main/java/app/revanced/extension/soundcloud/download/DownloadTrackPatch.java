@@ -135,6 +135,7 @@ public final class DownloadTrackPatch {
                 app.revanced.extension.soundcloud.local.TrackRename.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.recommendations.TrackDislikes.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.recommendations.MyWave.addTrackMenuRow(dialog, trackUrn);
+                app.revanced.extension.soundcloud.recommendations.WaveArtistRules.addTrackMenuRow(dialog, trackUrn);
                 app.revanced.extension.soundcloud.player.TrackSpeedPanel.addTrackMenuRow(dialog, trackUrn);
             });
         } catch (Exception ex) {

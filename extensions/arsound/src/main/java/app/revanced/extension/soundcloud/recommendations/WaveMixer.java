@@ -33,6 +33,10 @@ final class WaveMixer {
     static final double RECENT_ARTIST_PENALTY = 0.75;
     /** Maximum seeds per artist allowed in the seed pool so one heavily-liked artist cannot dominate. */
     static final int MAX_SEEDS_PER_ARTIST_IN_POOL = 3;
+    /** Score bonus for an artist the person boosted in the artist rules. */
+    static final double ARTIST_BOOST_BONUS = 1.5;
+    /** Score bonus (or penalty, with the opposite sign) for a track matching the taste when "more/less similar" is on. */
+    static final double SIMILARITY_WEIGHT = 1.2;
 
     /** One offer: a track (by its urn) a source pointed to, and how strongly. */
     static final class Offer {
@@ -52,6 +56,11 @@ final class WaveMixer {
     private final Map<String, Integer> dislikedArtists;
     private final List<String> recentArtists;
     private final int maxPerArtist;
+    private final Function<String, WaveTraits> traitsOf;
+    private final WaveTaste taste;
+    private final String similarity;
+    private final Set<String> bannedArtists;
+    private final Set<String> boostedArtists;
 
     /**
      * @param never  Tracks that must not come: skipped, disliked, already in the wave.
@@ -65,6 +74,22 @@ final class WaveMixer {
     WaveMixer(Collection<String> never, Collection<String> liked, Random random,
               Function<String, String> artistOf, Map<String, Integer> dislikedArtists,
               List<String> recentArtists, int maxPerArtist) {
+        this(never, liked, random, artistOf, dislikedArtists, recentArtists, maxPerArtist,
+                null, null, WaveFilterSpec.SIMILAR_NORMAL, Collections.emptySet(), Collections.emptySet());
+    }
+
+    /**
+     * @param traitsOf      The traits of a track for the "more/less similar" weighting; may be null.
+     * @param taste         The traits of the seeds; may be null.
+     * @param similarity    {@link WaveFilterSpec#SIMILAR_MORE}, {@link WaveFilterSpec#SIMILAR_LESS} or normal.
+     * @param bannedArtists Artists the person banned by hand: never offered.
+     * @param boostedArtists Artists the person boosted by hand: scored higher and allowed one more track.
+     */
+    WaveMixer(Collection<String> never, Collection<String> liked, Random random,
+              Function<String, String> artistOf, Map<String, Integer> dislikedArtists,
+              List<String> recentArtists, int maxPerArtist,
+              Function<String, WaveTraits> traitsOf, WaveTaste taste, String similarity,
+              Set<String> bannedArtists, Set<String> boostedArtists) {
         this.never = new HashSet<>(never);
         this.liked = new HashSet<>(liked);
         this.random = random;
@@ -72,6 +97,11 @@ final class WaveMixer {
         this.dislikedArtists = dislikedArtists == null ? Collections.emptyMap() : dislikedArtists;
         this.recentArtists = recentArtists == null ? Collections.emptyList() : recentArtists;
         this.maxPerArtist = Math.max(1, maxPerArtist);
+        this.traitsOf = traitsOf;
+        this.taste = taste;
+        this.similarity = similarity == null ? WaveFilterSpec.SIMILAR_NORMAL : similarity;
+        this.bannedArtists = bannedArtists == null ? Collections.emptySet() : bannedArtists;
+        this.boostedArtists = boostedArtists == null ? Collections.emptySet() : boostedArtists;
     }
 
     /** The urns in the order to play, at most {@code limit}. */
@@ -91,12 +121,20 @@ final class WaveMixer {
             String urn = entry.getKey();
             if (liked.contains(urn) && random.nextInt(4) != 0) continue;
             String artist = safeArtist(urn);
+            if (!artist.isEmpty() && bannedArtists.contains(artist)) continue;
             int artistDislikes = artist.isEmpty() ? 0 : dislikedArtists.getOrDefault(artist, 0);
             if (artistDislikes >= ARTIST_BAN_DISLIKES) continue;
             double score = entry.getValue() + random.nextDouble() * 0.9;
             if (artistDislikes > 0) score -= ARTIST_DISLIKE_PENALTY * artistDislikes;
+            if (!artist.isEmpty() && boostedArtists.contains(artist)) score += ARTIST_BOOST_BONUS;
             int recentHits = artist.isEmpty() ? 0 : recentCounts.getOrDefault(artist, 0);
             if (recentHits > 0) score -= RECENT_ARTIST_PENALTY * recentHits;
+            Boolean moreSimilar = WaveFilterSpec.SIMILAR_MORE.equals(similarity) ? Boolean.TRUE
+                    : WaveFilterSpec.SIMILAR_LESS.equals(similarity) ? Boolean.FALSE : null;
+            if (moreSimilar != null && taste != null && !taste.isEmpty() && traitsOf != null) {
+                double closeness = taste.similarity(traitsOf.apply(urn));
+                score += (moreSimilar ? closeness : 1.0 - closeness) * SIMILARITY_WEIGHT;
+            }
             ranked.put(urn, score);
             artists.put(urn, artist);
         }
@@ -150,7 +188,8 @@ final class WaveMixer {
                 if (picked.contains(urn)) continue;
                 String artist = artists.getOrDefault(urn, "");
                 if (!artist.isEmpty()) {
-                    if (enforceCap && usedByArtist.getOrDefault(artist, 0) >= maxPerArtist) continue;
+                    int cap = maxPerArtist + (boostedArtists.contains(artist) ? 1 : 0);
+                    if (enforceCap && usedByArtist.getOrDefault(artist, 0) >= cap) continue;
                     if (enforceGap && appearedWithin(resultArtists, artist, MIN_ARTIST_GAP)) continue;
                 }
                 picked.add(urn);
