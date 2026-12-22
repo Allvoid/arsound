@@ -260,6 +260,50 @@ public final class ListeningStats {
 
     // region Reading
 
+    /** One line of the listening history, with the track's name when it is known. */
+    public static final class HistoryItem {
+        public final long start;
+        public final String urn;
+        public final long playedMs;
+        public final String artist;
+        public final String title;
+
+        HistoryItem(ListenRecord record, String artist, String title) {
+            this.start = record.start;
+            this.urn = record.urn;
+            this.playedMs = record.playedMs;
+            this.artist = artist == null ? "" : artist;
+            this.title = title == null || title.trim().isEmpty() ? record.urn : title;
+        }
+    }
+
+    /** The newest stored listens, newest first. Blocks: reads the file and may ask SoundCloud for titles. */
+    public static List<HistoryItem> recentHistory(int limit) {
+        List<ListenRecord> recent = ListenHistory.newestFirst(HistoryFile.readAll(), limit);
+        Map<String, Entry> entries = new HashMap<>();
+        for (ListenRecord record : recent) entry(entries, record.urn);
+        List<Entry> resolve = new ArrayList<>(entries.values());
+        TrackTitleResolver.resolve(resolve, preferences());
+        List<HistoryItem> result = new ArrayList<>(recent.size());
+        for (ListenRecord record : recent) {
+            Entry name = entries.get(record.urn);
+            result.add(new HistoryItem(record, name.artist, name.title));
+        }
+        return result;
+    }
+
+    /** Deletes one stored listen. */
+    public static boolean deleteHistory(long start, String urn, long playedMs) {
+        if (urn == null) return false;
+        return HistoryFile.deleteRecord(new ListenRecord(start, urn, playedMs));
+    }
+
+    /** Changes the time played of one stored listen. */
+    public static boolean editHistoryPlayed(long start, String urn, long oldPlayedMs, long newPlayedMs) {
+        if (urn == null) return false;
+        return HistoryFile.editRecordPlayed(new ListenRecord(start, urn, oldPlayedMs), newPlayedMs);
+    }
+
     /** A track or an artist in the statistics, with what was played of it. */
     public static final class Entry {
         public final String key;

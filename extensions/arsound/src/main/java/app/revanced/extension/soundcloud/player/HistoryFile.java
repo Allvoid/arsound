@@ -6,6 +6,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 import app.revanced.extension.shared.Logger;
@@ -55,6 +57,66 @@ final class HistoryFile {
             } catch (Exception ex) {
                 Logger.printException(() -> "Listening stats: could not read", ex);
             }
+        }
+    }
+
+    /** Reads the whole history. Blocks: call from a background thread. */
+    static List<ListenRecord> readAll() {
+        List<ListenRecord> records = new ArrayList<>();
+        forEachLine(line -> {
+            ListenRecord record = ListenRecord.parse(line);
+            if (record != null) records.add(record);
+        });
+        return records;
+    }
+
+    /** Rewrites the file under the lock, keeping the history format and the order of the records. */
+    private static void rewrite(List<ListenRecord> records) {
+        File file = file();
+        if (file == null) return;
+        synchronized (LOCK) {
+            //noinspection ResultOfMethodCallIgnored
+            file.getParentFile().mkdirs();
+            File temp = new File(file.getParentFile(), file.getName() + ".tmp");
+            try (FileWriter writer = new FileWriter(temp)) {
+                for (ListenRecord record : records) writer.write(record.format() + "\n");
+            } catch (Exception ex) {
+                Logger.printException(() -> "Listening stats: could not rewrite", ex);
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+                return;
+            }
+            if (!temp.renameTo(file)) {
+                // Some file systems do not replace an existing file with rename.
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                if (!temp.renameTo(file)) {
+                    Logger.printInfo(() -> "Listening stats: could not replace the history file");
+                    //noinspection ResultOfMethodCallIgnored
+                    temp.delete();
+                }
+            }
+        }
+    }
+
+    /** Removes one stored record. */
+    static boolean deleteRecord(ListenRecord target) {
+        synchronized (LOCK) {
+            List<ListenRecord> records = readAll();
+            if (!ListenHistory.delete(records, target)) return false;
+            rewrite(records);
+            return true;
+        }
+    }
+
+    /** Corrects the played time of one stored record. */
+    static boolean editRecordPlayed(ListenRecord target, long playedMs) {
+        if (!ListenHistory.validPlayedMs(playedMs)) return false;
+        synchronized (LOCK) {
+            List<ListenRecord> records = readAll();
+            if (!ListenHistory.editPlayed(records, target, playedMs)) return false;
+            rewrite(records);
+            return true;
         }
     }
 
