@@ -48,6 +48,18 @@ private val BytecodePatchContext.localFileAwareTracksMethod by gettingFirstMetho
     definingClass("Lcom/soundcloud/android/data/track/LocalFileAwareTrackRepository;")
 }
 
+/** Single-track lookup; re-reads tags from disk on every player/miniplayer/notification call unless cached. */
+private val BytecodePatchContext.localFileAwareTrackMethod by gettingFirstMethodDeclaratively {
+    name("track")
+    definingClass("Lcom/soundcloud/android/data/track/LocalFileAwareTrackRepository;")
+}
+
+/** StreamPreloader's queue-item filter: tries to HTTP-preload sc-local: files if not filtered out (#242). */
+private val BytecodePatchContext.streamPreloaderTrackFilterMethod by gettingFirstMethodDeclaratively {
+    name("test")
+    definingClass("Lcom/soundcloud/android/playback/StreamPreloader\$subscribe\$6;")
+}
+
 /** The native "Remove from playlist" action of the track menu. */
 private val BytecodePatchContext.removeFromPlaylistMethod by gettingFirstMethodDeclaratively {
     name("removeFromPlaylist")
@@ -125,6 +137,16 @@ internal val playlistTracksPatch = bytecodePatch {
         localFileAwareTracksMethod.insertGuard(
             "invoke-static { p0, p1, p2 }, $ADDITIONS_DESCRIPTOR->tracksWithLocalFiles(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
             GuardExit.ReturnAnswer(castTo = "Lio/reactivex/rxjava3/core/Observable;"),
+        )
+
+        localFileAwareTrackMethod.insertGuard(
+            "invoke-static { p1 }, $ADDITIONS_DESCRIPTOR->trackForLocalFile(Ljava/lang/Object;)Ljava/lang/Object;",
+            GuardExit.ReturnAnswer(castTo = "Lio/reactivex/rxjava3/core/Observable;"),
+        )
+
+        streamPreloaderTrackFilterMethod.insertGuard(
+            "invoke-static { p1 }, $ADDITIONS_DESCRIPTOR->shouldSkipPreload(Ljava/lang/Object;)Z",
+            GuardExit.ReturnFalse,
         )
 
         removeFromPlaylistMethod.insertGuard(

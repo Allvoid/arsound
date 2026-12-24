@@ -42,4 +42,14 @@ public class DrmLicenseRenewalTest {
         assertFalse(DrmLicenseRenewal.shouldCancelOnBlocked(T0 + DrmLicenseRenewal.CANCEL_WINDOW_MS, T0));
         assertFalse(DrmLicenseRenewal.shouldCancelOnBlocked(T0 - 1_000, T0));
     }
+
+    @Test
+    public void detectsWorkManagerNotInitializedThroughReflectionWrapper() {
+        IllegalStateException root = new IllegalStateException("WorkManager is not initialized properly.");
+        java.lang.reflect.InvocationTargetException wrapped = new java.lang.reflect.InvocationTargetException(root);
+        assertTrue(DrmLicenseRenewal.isWorkManagerUninitialized(root));
+        assertTrue(DrmLicenseRenewal.isWorkManagerUninitialized(wrapped));
+        assertFalse(DrmLicenseRenewal.isWorkManagerUninitialized(new IllegalStateException("other error")));
+        assertFalse(DrmLicenseRenewal.isWorkManagerUninitialized(null));
+    }
 }

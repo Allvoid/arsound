@@ -1,20 +1,45 @@
 package app.arsound.patches.soundcloud.player
 
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
+import app.arsound.patches.soundcloud.misc.hooks.GuardExit
+import app.arsound.patches.soundcloud.misc.hooks.insertGuard
 import app.arsound.util.findFreeRegister
+import app.arsound.util.indexOfFirstInstructionOrThrow
 import app.arsound.util.p0Register
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.ExternalLabel
+import app.revanced.patcher.extensions.addInstruction
+import app.revanced.patcher.extensions.addInstructions
 import app.revanced.patcher.extensions.addInstructionsWithLabels
+import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.extensions.methodReference
+import app.revanced.patcher.extensions.replaceInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
+import app.revanced.patcher.instructions
+import app.revanced.patcher.method
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
 import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.returnType
+import app.revanced.patcher.string
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+
+private const val SWIPE_GUARD_DESCRIPTOR =
+    "Lapp/revanced/extension/soundcloud/player/TrackSwipeGuard;"
+
+private const val TRACK_PLAYER_PRESENTER =
+    "Lcom/soundcloud/android/playback/visual/ui/TrackPlayerPresenter;"
+
+private const val TRACK_PLAYER_PAGER_PRESENTER =
+    "Lcom/soundcloud/android/playback/visual/ui/TrackPlayerPagerPresenter;"
 
 private val BytecodePatchContext.scrollToPage by gettingFirstMethodDeclaratively {
     definingClass("Landroidx/viewpager/widget/ViewPager;")
@@ -23,8 +48,55 @@ private val BytecodePatchContext.scrollToPage by gettingFirstMethodDeclaratively
     returnType("V")
 }
 
-// PlayerPagerScrollListener commits the selection only when ViewPager becomes idle.
-// Keep that ordering and the native velocity calculation, but shorten the final settle.
+private val BytecodePatchContext.pagerScrollStateMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/playback/ui/PlayerPagerScrollListener;")
+    parameterTypes("I")
+    returnType("V")
+    instructions(
+        method { definingClass == "Lio/reactivex/rxjava3/subjects/ReplaySubject;" && name == "onNext" },
+    )
+}
+
+private val BytecodePatchContext.setFullQueueMethod by gettingFirstMethodDeclaratively {
+    definingClass(TRACK_PLAYER_PRESENTER)
+    parameterTypes()
+    returnType("V")
+    instructions(
+        string("SetFullQueue should be called on main thread"),
+    )
+}
+
+private val BytecodePatchContext.syncPagerToCurrentTrackMethod by gettingFirstMethodDeclaratively {
+    definingClass(TRACK_PLAYER_PRESENTER)
+    name("d")
+    parameterTypes()
+    returnType("V")
+    instructions(
+        method { definingClass == "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItemKt;" && name == "indexOfUnique" },
+    )
+}
+
+private val BytecodePatchContext.changeTracksHandleMessageMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/playback/visual/ui/TrackPlayerPresenter\$ChangeTracksHandler;")
+    name("handleMessage")
+    parameterTypes("Landroid/os/Message;")
+    returnType("V")
+}
+
+private val BytecodePatchContext.trackSwipeDebounceMethod by gettingFirstMethodDeclaratively {
+    name("accept")
+    parameterTypes("Ljava/lang/Object;")
+    returnType("V")
+    instructions(
+        method { definingClass == TRACK_PLAYER_PRESENTER && returnType == "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem;" },
+        method { definingClass == "Landroid/os/Handler;" && name == "sendEmptyMessageDelayed" },
+    )
+}
+
+// PlayerPagerScrollListener commits the selection only when ViewPager becomes idle, and SoundCloud then waits
+// another 350 ms in ChangeTracksHandler while PlayQueueEvent/CurrentPlayQueueItemEvent snap the pager back (#217).
+// Shorten the settle and debounce, defer ChangeTracksHandler while dragging, and keep queue/item updates from
+// snapping the pager back during active or pending swipes.
 val trackSwipePatch = bytecodePatch {
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
     apply {
@@ -53,6 +125,80 @@ val trackSwipePatch = bytecodePatch {
                 """,
                 ExternalLabel("scroll", insns[index]),
             )
+        }
+
+        pagerScrollStateMethod.addInstruction(
+            0,
+            "invoke-static { p0, p1 }, $SWIPE_GUARD_DESCRIPTOR->onScrollStateChanged(Ljava/lang/Object;I)V",
+        )
+
+        syncPagerToCurrentTrackMethod.insertGuard(
+            "invoke-static { p0 }, $SWIPE_GUARD_DESCRIPTOR->shouldSkipPagerSync(Ljava/lang/Object;)Z",
+            GuardExit.ReturnVoid,
+        )
+
+        setFullQueueMethod.apply {
+            val targetIndexPut = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.IPUT &&
+                    ((this as ReferenceInstruction).reference as? FieldReference)?.let {
+                        it.definingClass == TRACK_PLAYER_PAGER_PRESENTER && it.type == "I"
+                    } == true
+            }
+            val listPut = getInstruction(targetIndexPut + 1)
+            val listField = (listPut as? ReferenceInstruction)?.reference as? FieldReference
+            if (listPut.opcode != Opcode.IPUT_OBJECT ||
+                listField?.definingClass != TRACK_PLAYER_PAGER_PRESENTER ||
+                listField.type != "Ljava/util/List;"
+            ) {
+                throw PatchException("Unexpected TrackPlayerPagerPresenter fields in SetFullQueue")
+            }
+            val indexInsn = getInstruction<TwoRegisterInstruction>(targetIndexPut)
+            val listInsn = listPut as TwoRegisterInstruction
+            val indexReg = indexInsn.registerA
+            val pagerPresenterReg = indexInsn.registerB
+            val newListReg = listInsn.registerA
+            if (p0Register > 0xF || pagerPresenterReg > 0xF || newListReg > 0xF || indexReg > 0xF) {
+                throw PatchException("SetFullQueue registers do not fit invoke-static")
+            }
+            addInstructions(
+                targetIndexPut,
+                """
+                    invoke-static { p0, v$pagerPresenterReg, v$newListReg, v$indexReg }, $SWIPE_GUARD_DESCRIPTOR->targetIndexForQueueUpdate(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/List;I)I
+                    move-result v$indexReg
+                """,
+            )
+        }
+
+        changeTracksHandleMessageMethod.apply {
+            // .locals 0: p0 (v0) is read immediately, while p1 (Message) is unused and overwritten before read.
+            if (implementation!!.registerCount < 2) {
+                throw PatchException("Unexpected register count in ChangeTracksHandler.handleMessage")
+            }
+            addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0 }, $SWIPE_GUARD_DESCRIPTOR->deferIfScrolling(Landroid/os/Handler;)Z
+                    move-result p1
+                    if-eqz p1, :original
+                    return-void
+                """,
+                ExternalLabel("original", getInstruction(0)),
+            )
+        }
+
+        trackSwipeDebounceMethod.apply {
+            val sendIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    methodReference?.definingClass == "Landroid/os/Handler;" &&
+                    methodReference?.name == "sendEmptyMessageDelayed"
+            }
+            val delayConstIndex = (sendIndex - 1 downTo maxOf(0, sendIndex - 4)).firstOrNull { i ->
+                val insn = getInstruction(i)
+                insn.opcode == Opcode.CONST_WIDE_16 && (insn as WideLiteralInstruction).wideLiteral == 0x15eL
+            } ?: throw PatchException("350 ms ChangeTracksHandler delay not found before sendEmptyMessageDelayed")
+            val delayReg = getInstruction<OneRegisterInstruction>(delayConstIndex).registerA
+            // Reduce the post-settle debounce from 350 ms (0x15e) to 80 ms (0x50).
+            replaceInstruction(delayConstIndex, "const-wide/16 v$delayReg, 0x50")
         }
     }
 }

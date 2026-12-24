@@ -183,6 +183,17 @@ public final class Rx {
                 .invoke(null, first, second);
     }
 
+    /**
+     * An Observable that emits {@code value} immediately and never completes, matching SoundCloud's
+     * {@code OperatorsKt.a(Observable.just(value))} used by {@code LocalFileAwareTrackRepository.track()}.
+     */
+    public static Object justNever(ClassLoader loader, Object value) throws Exception {
+        Class<?> observable = type(loader, CORE + "Observable");
+        Object just = find(observable, true, "ObservableJust", Object.class).invoke(null, value);
+        Object never = type(loader, OPERATORS + "ObservableNever").getField("a").get(null);
+        return merge(just, never);
+    }
+
     /** A new {@code PublishRelay}: an Observable that emits whatever is passed to {@link #relayAccept}. */
     public static Object newRelay(ClassLoader loader) throws Exception {
         return type(loader, "com.jakewharton.rxrelay3.PublishRelay").getConstructor().newInstance();

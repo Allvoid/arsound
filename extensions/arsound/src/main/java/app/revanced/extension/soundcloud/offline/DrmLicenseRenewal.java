@@ -118,6 +118,32 @@ public final class DrmLicenseRenewal {
         return lastEnqueuedMs > 0 && nowMs >= lastEnqueuedMs && nowMs - lastEnqueuedMs < CANCEL_WINDOW_MS;
     }
 
+    /**
+     * SoundCloud initializes WorkManager later during startup, so an early {@link #onAppStart} check can see
+     * {@code IllegalStateException: WorkManager is not initialized properly}. That is benign: clear eligibility
+     * so {@link #onActivityResumed} retries right away instead of logging an error or backing off for 2 minutes (#257).
+     */
+    static boolean isWorkManagerUninitialized(Throwable ex) {
+        for (Throwable cur = ex; cur != null; cur = nextCause(cur)) {
+            if (cur instanceof IllegalStateException) {
+                String message = cur.getMessage();
+                if (message != null && message.contains("WorkManager is not initialized")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Throwable nextCause(Throwable ex) {
+        if (ex instanceof java.lang.reflect.InvocationTargetException) {
+            Throwable target = ((java.lang.reflect.InvocationTargetException) ex).getTargetException();
+            if (target != null && target != ex) return target;
+        }
+        Throwable cause = ex.getCause();
+        return cause == ex ? null : cause;
+    }
+
     private static boolean isRegionGuardActive() {
         return Settings.isRegionGuardEnabled() && !Settings.getRegionGuardCountries().isEmpty();
     }
@@ -185,10 +211,15 @@ public final class DrmLicenseRenewal {
             Logger.printInfo(() -> "Queued DRM license renewal (country "
                     + (country != null ? country : "unchecked") + ", delay " + INITIAL_DELAY_SECONDS + "s)");
         } catch (Throwable ex) {
+            boolean notReady = isWorkManagerUninitialized(ex);
             synchronized (LOCK) {
                 lastEnqueuedInRun = 0;
-                nextEligibleAt = now + CANCEL_WINDOW_MS;
+                nextEligibleAt = notReady ? 0 : now + CANCEL_WINDOW_MS;
                 preferences(context).edit().remove(KEY_LAST_ENQUEUED_AT).apply();
+            }
+            if (notReady) {
+                Logger.printInfo(() -> "DRM license renewal deferred: WorkManager is not initialized yet");
+                return;
             }
             throw ex;
         }

@@ -64,15 +64,57 @@ final class SignInHelp {
         }
     }
 
+    /** Pure helper: VPN exists on the phone, but Arsound's active route is not using it (split tunneling, #257). */
+    static boolean isSplitTunnelVpn(boolean activeHasVpn, boolean anyNetworkHasVpn) {
+        return !activeHasVpn && anyNetworkHasVpn;
+    }
+
+    /** Pure helper: last web-auth error points to Arsound itself failing to reach SoundCloud after browser return. */
+    static boolean isTokenFetchOrNetworkFailure(String failure) {
+        if (failure == null) return false;
+        return failure.contains("FailedToFetchToken")
+                || failure.contains("NetworkError")
+                || failure.contains("NetworkUnavailable");
+    }
+
     /** What this phone's settings say about the sign-in, one hint per paragraph; empty when nothing is known. */
     private static String environmentHints(Activity activity) {
         List<String> hints = new ArrayList<>();
+        if (isTokenFetchOrNetworkFailure(SignInStages.lastFailure())) {
+            hints.add(Lang.text(
+                    "Последняя попытка оборвалась при получении токена: браузер вернулся в Arsound, но само "
+                            + "приложение не смогло связаться с сервером SoundCloud. Обычно это блокировка DNS или "
+                            + "VPN не охватывает Arsound.",
+                    "The last attempt failed while fetching the token: the browser returned to Arsound, but Arsound "
+                            + "itself could not reach SoundCloud's server. This is usually a DNS block or a VPN not "
+                            + "covering Arsound."));
+        }
         try {
             ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
             Network active = manager == null ? null : manager.getActiveNetwork();
             NetworkCapabilities capabilities = active == null ? null : manager.getNetworkCapabilities(active);
             LinkProperties properties = active == null ? null : manager.getLinkProperties(active);
             boolean vpn = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            boolean anyVpn = vpn;
+            if (!vpn && manager != null) {
+                for (Network network : manager.getAllNetworks()) {
+                    NetworkCapabilities netCaps = manager.getNetworkCapabilities(network);
+                    if (netCaps != null && netCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        anyVpn = true;
+                        break;
+                    }
+                }
+            }
+            if (isSplitTunnelVpn(vpn, anyVpn)) {
+                hints.add(Lang.text(
+                        "На телефоне включён VPN, но Arsound идёт в обход него (раздельное туннелирование). "
+                                + "Браузер открывает SoundCloud через VPN, а сам Arsound — без него, поэтому вход "
+                                + "срывается. Добавьте Arsound в список VPN или выключите раздельное туннелирование "
+                                + "на время входа.",
+                        "A VPN is on, but Arsound is excluded from it (split tunneling). The browser reaches "
+                                + "SoundCloud through the VPN while Arsound does not, so the sign-in fails. Include "
+                                + "Arsound in your VPN or turn off split tunneling while signing in."));
+            }
             boolean privateDns = Build.VERSION.SDK_INT >= 28 && properties != null && properties.isPrivateDnsActive();
             if (vpn && privateDns) {
                 String server = properties.getPrivateDnsServerName();

@@ -91,14 +91,93 @@ final class LocalTrackLoader {
         return repository.getClass().getMethod("track", trackUrnClass, strategyClass(loader));
     }
 
-    /** The loaded track of an imported file, or null if it is not loaded yet. */
+    /** Cached reflection handles for building {@code SingleItemResponse$Found$Fresh} without repeated lookups. */
+    private static volatile Object freshCompanion;
+    private static volatile Method freshInvoke;
+
+    /** The loaded track of an imported file, or null if it is not loaded yet or its file changed on disk. */
     static Object cached(Object urn) {
-        return LOCAL_TRACK_CACHE.get(String.valueOf(urn));
+        if (urn == null) return null;
+        String key = String.valueOf(urn);
+        LoadedFile loaded = FILES.get(key);
+        if (loaded != null && loaded.isStale()) {
+            forgetKey(key);
+            return null;
+        }
+        return LOCAL_TRACK_CACHE.get(key);
     }
 
-    /** True once the track of an imported file is loaded, so a list can draw it right away. */
+    /** True once the track of an imported file is loaded and up to date, so a list can draw it right away. */
     static boolean isLoaded(Object urn) {
-        return LOCAL_TRACK_CACHE.containsKey(String.valueOf(urn));
+        return cached(urn) != null;
+    }
+
+    /**
+     * A fresh {@link android.media.MediaMetadataRetriever} per local file read.
+     * <p>
+     * SoundCloud injects one singleton {@code MediaMetadataRetriever} into {@code LocalFileMetadataExtractor}
+     * with no synchronization, and {@code LocalFileMetadata} swallows {@code setDataSource} failures. Concurrent
+     * player/pager/notification reads therefore raced and left the previous track's title, duration and cover on
+     * the next track (#242). Isolating each read removes the race and prevents stale-tag bleed.
+     */
+    static android.media.MediaMetadataRetriever newRetriever() {
+        return new android.media.MediaMetadataRetriever();
+    }
+
+    /** Releases a per-call {@link android.media.MediaMetadataRetriever} immediately after tags are read. */
+    static void releaseRetriever(android.media.MediaMetadataRetriever retriever) {
+        if (retriever == null) return;
+        try {
+            retriever.release();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Stores a freshly built local {@code Track} in the shared cache so later player/list lookups need no disk I/O. */
+    static void cacheTrack(Object track) {
+        if (track == null) return;
+        try {
+            Object urn = app.revanced.extension.soundcloud.shared.Getters.get(track, "getTrackUrn");
+            if (!Urns.isLocalFile(urn)) return;
+            String key = String.valueOf(urn);
+            File file = Urns.fileOf(urn);
+            if (file != null && file.isFile()) {
+                FILES.put(key, new LoadedFile(file));
+            }
+            LOCAL_TRACK_CACHE.put(key, track);
+            LOAD_FAILED_AT.remove(key);
+        } catch (Throwable ex) {
+            Logger.printDebug(() -> "Could not cache local file track: " + ex);
+        }
+    }
+
+    /**
+     * Returns an instant {@code Observable<SingleItemResponse<Track>>} for a cached imported file, or null to let
+     * {@code LocalFileAwareTrackRepository.track()} read the file on disk (which then populates the cache).
+     */
+    static Object cachedTrackObservable(Object urn) {
+        if (!Urns.isLocalFile(urn)) return null;
+        Object track = cached(urn);
+        if (track == null) return null;
+        try {
+            ClassLoader loader = track.getClass().getClassLoader();
+            Object companion = freshCompanion;
+            Method invoke = freshInvoke;
+            if (companion == null || invoke == null) {
+                Class<?> freshClass = Class.forName(
+                        "com.soundcloud.android.foundation.domain.repository.SingleItemResponse$Found$Fresh",
+                        false, loader);
+                companion = freshClass.getField("Companion").get(null);
+                invoke = companion.getClass().getMethod("invoke", Object.class);
+                freshCompanion = companion;
+                freshInvoke = invoke;
+            }
+            Object fresh = invoke.invoke(companion, track);
+            return Rx.justNever(loader, fresh);
+        } catch (Throwable ex) {
+            Logger.printDebug(() -> "Could not serve cached local track " + urn + ": " + ex);
+            return null;
+        }
     }
 
     /** Called when many imported files change at once, so no file is shown from a stale cache entry. */

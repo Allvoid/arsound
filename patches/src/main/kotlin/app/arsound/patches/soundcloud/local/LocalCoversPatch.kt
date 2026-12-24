@@ -1,6 +1,7 @@
 package app.arsound.patches.soundcloud.local
 
 import app.arsound.util.indexOfFirstInstructionOrThrow
+import app.arsound.util.indexOfFirstInstructionReversedOrThrow
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
 import app.revanced.patcher.extensions.addInstructions
@@ -8,6 +9,7 @@ import app.revanced.patcher.extensions.getInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.patch.BytecodePatchContext
+import app.revanced.patcher.patch.PatchException
 import app.revanced.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -15,6 +17,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 
 private const val COVERS_DESCRIPTOR = "Lapp/revanced/extension/soundcloud/local/LocalCovers;"
+private const val ADDITIONS_DESCRIPTOR = "Lapp/revanced/extension/soundcloud/local/LocalAdditions;"
 
 /** Reads a local file for the player: title, artist, duration and the picture embedded in it. */
 private val BytecodePatchContext.localTrackMethod by gettingFirstMethodDeclaratively {
@@ -32,24 +35,36 @@ private val BytecodePatchContext.playlistArtworkMethod by gettingFirstMethodDecl
 internal val localCoversPatch = bytecodePatch {
     apply {
         // Imported files without an embedded picture get their stored cover (one file per album).
+        // Each read also gets its own MediaMetadataRetriever (SoundCloud shares one unsynchronized singleton,
+        // causing concurrent reads to mix titles/durations/covers between adjacent tracks, #242) and caches the
+        // built Track into LocalTrackLoader.
         localTrackMethod.apply {
+            val retrieverCheckIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.CHECK_CAST &&
+                    (this as ReferenceInstruction).reference.toString() == "Landroid/media/MediaMetadataRetriever;"
+            }
+            val retrieverRegister = getInstruction<OneRegisterInstruction>(retrieverCheckIndex).registerA
+
             val pictureIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL &&
                     (this as ReferenceInstruction).reference.toString().endsWith("->getEmbeddedPicture()[B")
             }
             val pictureRegister = getInstruction<OneRegisterInstruction>(pictureIndex + 1).registerA
+
             val fileIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL &&
                     (this as ReferenceInstruction).reference.toString().endsWith("LocalTrackUrn;->getFile()Ljava/io/File;")
             }
             val fileRegister = getInstruction<OneRegisterInstruction>(fileIndex + 1).registerA
-            addInstructions(
-                pictureIndex + 2,
-                """
-                    invoke-static { v$pictureRegister, v$fileRegister }, $COVERS_DESCRIPTOR->coverOr([BLjava/io/File;)[B
-                    move-result-object v$pictureRegister
-                """,
-            )
+
+            val lastExtractIndex = indexOfFirstInstructionReversedOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    (this as ReferenceInstruction).reference.toString() ==
+                    "Landroid/media/MediaMetadataRetriever;->extractMetadata(I)Ljava/lang/String;"
+            }
+            if (getInstruction(lastExtractIndex + 1).opcode != Opcode.MOVE_RESULT_OBJECT) {
+                throw PatchException("Unexpected instruction after last extractMetadata in $definingClass")
+            }
 
             // Track lists load artwork by URL, so the track also gets the address of its cover file.
             val trackIndex = indexOfFirstInstructionOrThrow {
@@ -57,9 +72,32 @@ internal val localCoversPatch = bytecodePatch {
                     (this as ReferenceInstruction).reference.toString().startsWith("Lcom/soundcloud/android/foundation/domain/tracks/Track;-><init>")
             }
             val trackRegister = getInstruction<RegisterRangeInstruction>(trackIndex).startRegister
-            addInstruction(
+
+            // Insert from highest index to lowest so earlier indices stay valid.
+            addInstructions(
                 trackIndex + 1,
-                "invoke-static/range { v$trackRegister .. v$trackRegister }, $COVERS_DESCRIPTOR->addCoverUrl(Ljava/lang/Object;)V",
+                """
+                    invoke-static/range { v$trackRegister .. v$trackRegister }, $COVERS_DESCRIPTOR->addCoverUrl(Ljava/lang/Object;)V
+                    invoke-static/range { v$trackRegister .. v$trackRegister }, $ADDITIONS_DESCRIPTOR->cacheLocalTrack(Ljava/lang/Object;)V
+                """,
+            )
+            addInstruction(
+                lastExtractIndex + 2,
+                "invoke-static/range { v$retrieverRegister .. v$retrieverRegister }, $ADDITIONS_DESCRIPTOR->releaseLocalMetadataRetriever(Landroid/media/MediaMetadataRetriever;)V",
+            )
+            addInstructions(
+                pictureIndex + 2,
+                """
+                    invoke-static { v$pictureRegister, v$fileRegister }, $COVERS_DESCRIPTOR->coverOr([BLjava/io/File;)[B
+                    move-result-object v$pictureRegister
+                """,
+            )
+            addInstructions(
+                retrieverCheckIndex + 1,
+                """
+                    invoke-static {}, $ADDITIONS_DESCRIPTOR->newLocalMetadataRetriever()Landroid/media/MediaMetadataRetriever;
+                    move-result-object v$retrieverRegister
+                """,
             )
         }
 

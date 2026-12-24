@@ -241,6 +241,59 @@ public final class LocalAdditions {
     }
 
     /**
+     * Injection point at the start of {@code LocalFileAwareTrackRepository.track()}: serves already-loaded
+     * imported files straight from {@link LocalTrackLoader}'s cache instead of re-reading tags from disk on
+     * every player page, miniplayer, notification, and playback start (#242).
+     *
+     * @return An {@code Observable<SingleItemResponse<Track>>}, or null to run the original method.
+     */
+    public static Object trackForLocalFile(Object urn) {
+        return LocalTrackLoader.cachedTrackObservable(urn);
+    }
+
+    /** Injection point in {@code LocalFileAwareTrackRepository$track$2}: isolated retriever per read (#242). */
+    public static android.media.MediaMetadataRetriever newLocalMetadataRetriever() {
+        return LocalTrackLoader.newRetriever();
+    }
+
+    /** Injection point in {@code LocalFileAwareTrackRepository$track$2}: releases the per-read retriever (#242). */
+    public static void releaseLocalMetadataRetriever(android.media.MediaMetadataRetriever retriever) {
+        LocalTrackLoader.releaseRetriever(retriever);
+    }
+
+    /** Injection point in {@code LocalFileAwareTrackRepository$track$2}: caches the built local {@code Track}. */
+    public static void cacheLocalTrack(Object track) {
+        LocalTrackLoader.cacheTrack(track);
+    }
+
+    /**
+     * Injection point in {@code StreamPreloader$subscribe$6.test}: imported files are already on disk and have no
+     * remote stream payload, so SoundCloud's stream preloader should skip them instead of failing with HTTP errors.
+     */
+    public static boolean shouldSkipPreload(Object playQueueItem) {
+        if (playQueueItem == null) return false;
+        try {
+            Object urn = Urns.of(playQueueItem);
+            return Urns.isLocalFile(urn);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Upgrades a plain {@code sc-local:} urn to a runtime {@code LocalTrackUrn} when needed for playback items.
+     */
+    public static Object localTrackUrnFor(ClassLoader loader, File file, Object fallbackUrn) {
+        if (Urns.isLocalTrackUrn(fallbackUrn)) return fallbackUrn;
+        try {
+            Object localUrn = Urns.forFile(loader, file);
+            if (localUrn != null) return localUrn;
+        } catch (Throwable ignored) {
+        }
+        return fallbackUrn;
+    }
+
+    /**
      * Removes local additions from a track set before SoundCloud saves an edited playlist.
      *
      * @param playlistUrn The playlist {@code Urn}.

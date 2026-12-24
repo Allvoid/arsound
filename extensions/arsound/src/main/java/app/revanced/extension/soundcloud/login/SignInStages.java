@@ -32,8 +32,14 @@ public final class SignInStages {
     /** When the browser was opened for a sign-in (uptime), 0 when none is open; cleared by the returning link. */
     private static volatile long browserOpenedAt;
     private static volatile String browserPackage = "unknown";
+    /** Last auth failure kind or error name observed in this session, for {@link SignInHelp}. */
+    private static volatile String lastFailure;
 
     private SignInStages() {
+    }
+
+    static String lastFailure() {
+        return lastFailure;
     }
 
     /**
@@ -46,6 +52,7 @@ public final class SignInStages {
             if (host == null || !host.contains("soundcloud.com")) return;
             SignInStages.browserPackage = browserPackage == null ? "none" : browserPackage;
             browserOpenedAt = SystemClock.uptimeMillis();
+            lastFailure = null;
             Logger.printInfo(() -> "Sign-in: opening the browser " + SignInStages.browserPackage + " for " + host);
         } catch (Throwable ex) {
             Logger.printException(() -> "Sign-in: could not note the browser", ex);
@@ -129,6 +136,7 @@ public final class SignInStages {
             final String kind = simpleName(result.getClass());
             final String stage = stageOf(kind);
             if ("Success".equals(kind)) {
+                lastFailure = null;
                 Logger.printInfo(() -> "Sign-in: SoundCloud let the account in (the browser's token was taken)");
                 app.revanced.extension.soundcloud.local.SavedPlaylist.onSignedIn();
                 return;
@@ -137,6 +145,7 @@ public final class SignInStages {
             if ("Failure".equals(kind) || "FailedToRegister".equals(kind)) {
                 reason = reasonOf(result, kindsOfFailure(kind));
             }
+            lastFailure = reason.isEmpty() ? kind : reason;
             final String why = reason;
             Logger.printInfo(() -> "Sign-in: SoundCloud's answer is \"" + kind + "\"" + stage + why);
         } catch (Throwable ex) {

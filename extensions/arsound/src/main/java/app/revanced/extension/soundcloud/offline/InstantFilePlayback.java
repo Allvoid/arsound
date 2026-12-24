@@ -45,9 +45,11 @@ public final class InstantFilePlayback {
     private InstantFilePlayback() {
     }
 
-    /** The path of the downloaded file of the track, or the address of its media store row; null if none can be opened. */
-    private static String downloadedSource(Object trackUrn) {
+    /** The path of a local (imported or downloaded) file of the track, or its media store URI; null if none can be opened. */
+    static String playableFileSource(Object trackUrn) {
         if (trackUrn == null) return null;
+        java.io.File imported = app.revanced.extension.soundcloud.local.LocalAdditions.importedFileOf(trackUrn);
+        if (imported != null && imported.isFile()) return imported.getPath();
         return DownloadTrackPatch.playableSource(DownloadTrackPatch.parseTrackId(trackUrn));
     }
 
@@ -93,11 +95,16 @@ public final class InstantFilePlayback {
      * @return A {@code Maybe} with a file playback item, or the original one.
      */
     private static Object playbackItem(Object maybe, Object trackSourceInfo, long position, Object trackUrn) {
-        String source = downloadedSource(trackUrn);
+        java.io.File imported = app.revanced.extension.soundcloud.local.LocalAdditions.importedFileOf(trackUrn);
+        String source = imported != null && imported.isFile()
+                ? imported.getPath()
+                : DownloadTrackPatch.playableSource(DownloadTrackPatch.parseTrackId(trackUrn));
         if (source == null) return maybe;
         // The smooth transition already plays its beginning in a second player: it goes on from there.
-        position = app.revanced.extension.soundcloud.player.CrossfadeOverlap.startPosition(
-                DownloadTrackPatch.parseTrackId(trackUrn), position);
+        if (imported == null) {
+            position = app.revanced.extension.soundcloud.player.CrossfadeOverlap.startPosition(
+                    DownloadTrackPatch.parseTrackId(trackUrn), position);
+        }
         try {
             ClassLoader loader = maybe.getClass().getClassLoader();
             Class<?> streamClass = Reflect.type(loader, "com.soundcloud.android.playback.core.stream.Stream");
@@ -105,6 +112,9 @@ public final class InstantFilePlayback {
             Class<?> knownClass = Reflect.type(loader, "com.soundcloud.android.playback.core.stream.Metadata$Known");
             Class<?> streamsClass = Reflect.type(loader, "com.soundcloud.android.playback.core.stream.Streams");
             Class<?> itemClass = Reflect.type(loader, "com.soundcloud.android.playback.AudioPlaybackItem");
+            Object itemUrn = imported != null
+                    ? app.revanced.extension.soundcloud.local.LocalAdditions.localTrackUrnFor(loader, imported, trackUrn)
+                    : trackUrn;
 
             // Same arguments as SoundCloud uses for imported files: no metadata, default flags.
             Object fileStream = fileStreamClass.getConstructor(String.class, knownClass, int.class)
@@ -116,20 +126,21 @@ public final class InstantFilePlayback {
                             Reflect.type(loader, "com.soundcloud.android.playback.core.PlaybackItem$FadeOut"),
                             Reflect.type(loader, "com.soundcloud.android.foundation.attribution.TrackSourceInfo"),
                             Reflect.type(loader, "com.soundcloud.android.foundation.domain.TrackUrn"))
-                    .newInstance(streams, position, 0L, null, trackSourceInfo, trackUrn);
+                    .newInstance(streams, position, 0L, null, trackSourceInfo, itemUrn);
 
             Class<?> maybeClass = Reflect.type(loader, "io.reactivex.rxjava3.core.Maybe");
             for (Method method : maybeClass.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())
                         && method.getReturnType().getSimpleName().equals("MaybeJust")) {
-                    Logger.printInfo(() -> "Playing downloaded file right away: " + trackUrn + " via "
-                            + DownloadedPlaybackPatch.route(source));
+                    final boolean isImported = imported != null;
+                    Logger.printInfo(() -> (isImported ? "Playing imported file right away: " : "Playing downloaded file right away: ")
+                            + trackUrn + " via " + DownloadedPlaybackPatch.route(source));
                     return method.invoke(null, item);
                 }
             }
             throw new IllegalStateException("Maybe.just not found");
         } catch (Exception ex) {
-            Logger.printException(() -> "Could not play downloaded file right away", ex);
+            Logger.printException(() -> "Could not play local file right away", ex);
             return maybe;
         }
     }
