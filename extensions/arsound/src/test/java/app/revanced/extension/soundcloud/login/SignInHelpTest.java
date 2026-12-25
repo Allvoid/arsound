@@ -1,5 +1,6 @@
 package app.revanced.extension.soundcloud.login;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -16,11 +17,15 @@ public class SignInHelpTest {
     }
 
     @Test
-    public void recognizesTokenFetchAndNetworkAuthFailures() {
-        assertTrue(SignInHelp.isTokenFetchOrNetworkFailure(": WebAuthError$FailedToFetchToken \"Failed to fetch auth token\""));
-        assertTrue(SignInHelp.isTokenFetchOrNetworkFailure(": WebAuthError$NetworkError"));
-        assertTrue(SignInHelp.isTokenFetchOrNetworkFailure("NetworkUnavailable"));
-        assertFalse(SignInHelp.isTokenFetchOrNetworkFailure(": SignUpError$EmailError$Taken"));
-        assertFalse(SignInHelp.isTokenFetchOrNetworkFailure(null));
+    public void noConnectionBeforeOpeningBrowserHasItsOwnHint() {
+        assertEquals(SignInHelp.FailureHint.OFFLINE, SignInHelp.failureHint("NetworkUnavailable"));
+    }
+
+    @Test
+    public void onlyTokenFetchFailureGetsTokenAdvice() {
+        assertEquals(SignInHelp.FailureHint.TOKEN, SignInHelp.failureHint("WebAuthError$FailedToFetchToken"));
+        assertEquals(SignInHelp.FailureHint.NETWORK, SignInHelp.failureHint("WebAuthError$NetworkError"));
+        assertEquals(SignInHelp.FailureHint.NONE, SignInHelp.failureHint("SignUpError$EmailError$Taken"));
+        assertEquals(SignInHelp.FailureHint.NONE, SignInHelp.failureHint(null));
     }
 }

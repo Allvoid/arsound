@@ -141,12 +141,14 @@ public final class SignInStages {
                 app.revanced.extension.soundcloud.local.SavedPlaylist.onSignedIn();
                 return;
             }
-            String reason = "";
+            Object error = null;
             if ("Failure".equals(kind) || "FailedToRegister".equals(kind)) {
-                reason = reasonOf(result, kindsOfFailure(kind));
+                Object event = field(result, kindsOfFailure(kind));
+                if (event != null) error = field(event, "error", "a");
             }
-            lastFailure = reason.isEmpty() ? kind : reason;
-            final String why = reason;
+            // Keep the error type separate from arbitrary text in the diagnostic log.
+            lastFailure = error == null ? kind : simpleName(error.getClass());
+            final String why = error == null ? "" : reasonOf(error);
             Logger.printInfo(() -> "Sign-in: SoundCloud's answer is \"" + kind + "\"" + stage + why);
         } catch (Throwable ex) {
             Logger.printException(() -> "Sign-in: could not read SoundCloud's answer", ex);
@@ -181,11 +183,7 @@ public final class SignInStages {
      * The name of SoundCloud's error and its text: the answer holds an {@code ErroredEvent} whose first field is the
      * {@code Error} itself. Read by reflection and read defensively: a shape that changed only leaves the line shorter.
      */
-    private static String reasonOf(Object answer, String[] names) {
-        Object event = field(answer, names);
-        if (event == null) return "";
-        Object error = field(event, "error", "a");
-        if (error == null) return "";
+    private static String reasonOf(Object error) {
         String name = simpleName(error.getClass());
         String text = textOf(error);
         return ": " + name + (text.isEmpty() ? "" : " \"" + text + "\"");

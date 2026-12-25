@@ -69,25 +69,34 @@ final class SignInHelp {
         return !activeHasVpn && anyNetworkHasVpn;
     }
 
-    /** Pure helper: last web-auth error points to Arsound itself failing to reach SoundCloud after browser return. */
-    static boolean isTokenFetchOrNetworkFailure(String failure) {
-        if (failure == null) return false;
-        return failure.contains("FailedToFetchToken")
-                || failure.contains("NetworkError")
-                || failure.contains("NetworkUnavailable");
+    enum FailureHint { OFFLINE, NETWORK, TOKEN, NONE }
+
+    static FailureHint failureHint(String failure) {
+        if (failure == null) return FailureHint.NONE;
+        switch (failure.substring(failure.lastIndexOf('$') + 1)) {
+            case "NetworkUnavailable": return FailureHint.OFFLINE;
+            case "NetworkError": return FailureHint.NETWORK;
+            case "FailedToFetchToken": return FailureHint.TOKEN;
+            default: return FailureHint.NONE;
+        }
     }
 
     /** What this phone's settings say about the sign-in, one hint per paragraph; empty when nothing is known. */
     private static String environmentHints(Activity activity) {
         List<String> hints = new ArrayList<>();
-        if (isTokenFetchOrNetworkFailure(SignInStages.lastFailure())) {
+        FailureHint hint = failureHint(SignInStages.lastFailure());
+        if (hint == FailureHint.OFFLINE) {
             hints.add(Lang.text(
-                    "Последняя попытка оборвалась при получении токена: браузер вернулся в Arsound, но само "
-                            + "приложение не смогло связаться с сервером SoundCloud. Обычно это блокировка DNS или "
-                            + "VPN не охватывает Arsound.",
-                    "The last attempt failed while fetching the token: the browser returned to Arsound, but Arsound "
-                            + "itself could not reach SoundCloud's server. This is usually a DNS block or a VPN not "
-                            + "covering Arsound."));
+                    "При последней попытке входа не было подключения к интернету. Проверьте Wi-Fi или мобильную сеть и повторите вход.",
+                    "There was no internet connection when you last tried to sign in. Check Wi-Fi or mobile data and try again."));
+        } else if (hint == FailureHint.NETWORK) {
+            hints.add(Lang.text(
+                    "При входе произошла сетевая ошибка. Проверьте подключение к интернету и доступ к SoundCloud.",
+                    "A network error interrupted sign-in. Check your internet connection and access to SoundCloud."));
+        } else if (hint == FailureHint.TOKEN) {
+            hints.add(Lang.text(
+                    "Arsound не удалось получить токен входа. Проверьте настройки DNS. Если используете VPN, убедитесь, что он включён для Arsound.",
+                    "Arsound could not fetch the sign-in token. Check your DNS settings. If you use a VPN, make sure it covers Arsound."));
         }
         try {
             ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
