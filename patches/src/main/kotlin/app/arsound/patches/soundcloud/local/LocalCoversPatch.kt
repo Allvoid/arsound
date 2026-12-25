@@ -34,7 +34,7 @@ private val BytecodePatchContext.playlistArtworkMethod by gettingFirstMethodDecl
 /** Covers: the stored cover of an imported file, and a picture from the gallery for a playlist. */
 internal val localCoversPatch = bytecodePatch {
     apply {
-        // Imported files without an embedded picture get their stored cover (one file per album).
+        // All local tracks use the stored cover URL (one file per album).
         // Each read also gets its own MediaMetadataRetriever (SoundCloud shares one unsynchronized singleton,
         // causing concurrent reads to mix titles/durations/covers between adjacent tracks, #242) and caches the
         // built Track into LocalTrackLoader.
@@ -50,6 +50,12 @@ internal val localCoversPatch = bytecodePatch {
                     (this as ReferenceInstruction).reference.toString().endsWith("->getEmbeddedPicture()[B")
             }
             val pictureRegister = getInstruction<OneRegisterInstruction>(pictureIndex + 1).registerA
+
+            if (getInstruction(pictureIndex + 2).opcode != Opcode.IF_EQZ ||
+                getInstruction<OneRegisterInstruction>(pictureIndex + 2).registerA != pictureRegister
+            ) {
+                throw PatchException("Expected a null check before constructing EmbeddedTrackImage")
+            }
 
             val fileIndex = indexOfFirstInstructionOrThrow {
                 opcode == Opcode.INVOKE_VIRTUAL &&
@@ -85,11 +91,13 @@ internal val localCoversPatch = bytecodePatch {
                 lastExtractIndex + 2,
                 "invoke-static/range { v$retrieverRegister .. v$retrieverRegister }, $ADDITIONS_DESCRIPTOR->releaseLocalMetadataRetriever(Landroid/media/MediaMetadataRetriever;)V",
             )
+            // Take the original no-image branch. Keeping the array in EmbeddedTrackImage
+            // would defeat the byte limit on LocalCovers' memory cache.
             addInstructions(
                 pictureIndex + 2,
                 """
-                    invoke-static { v$pictureRegister, v$fileRegister }, $COVERS_DESCRIPTOR->coverOr([BLjava/io/File;)[B
-                    move-result-object v$pictureRegister
+                    invoke-static { v$pictureRegister, v$fileRegister }, $COVERS_DESCRIPTOR->storeEmbedded([BLjava/io/File;)V
+                    const/4 v$pictureRegister, 0x0
                 """,
             )
             addInstructions(

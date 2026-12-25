@@ -64,7 +64,7 @@ final class LocalFileTracks {
             return Rx.mapObservable(response, value -> {
                 try {
                     return merge(loader, value, requested, urn -> {
-                        Object cached = LocalTrackLoader.cached(urn);
+                        Object cached = LocalTrackLoader.cachedForList(urn);
                         if (cached == null) LocalTrackLoader.queue(repository, track, urn, strategy);
                         return cached;
                     });

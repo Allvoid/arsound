@@ -17,7 +17,7 @@
  * addDownloadedCount}; {@code SavedPlaylist.hideFromLists/setPlaylistOperations/setPostsStorage/useStoredPlaylist}.</li>
  * <li>{@code ImportedLikes.pagedLikes/playItems/withImportedCount/withoutLocalTracks/setTrackRepository} and
  * {@code LikeHearts.isFilled/isLocalTrack/setStateProvider/toggle}
- * (the choice per file is {@code LikeChoices}: liked on import while {@code like_on_import} is on, liked or unliked by the user; the track menu row "Like" is in {@code AdditionsMenus}); {@code LocalCovers.addCoverUrl/coverOr/
+ * (the choice per file is {@code LikeChoices}: liked on import while {@code like_on_import} is on, liked or unliked by the user; the track menu row "Like" is in {@code AdditionsMenus}); {@code LocalCovers.addCoverUrl/storeEmbedded/
  * playlistArtwork}; {@code PlaylistOrder.applyOrder/attach/orderScreenItems}, {@code TrackOrder.attach};
  * {@code TrackCellMarks.addImportedIcon/cellModifier/onTap}.</li>
  * <li>Screen hook (no patch, in {@code update.UpdateChecker}): {@code WatchFolder.onActivityResumed}.</li>

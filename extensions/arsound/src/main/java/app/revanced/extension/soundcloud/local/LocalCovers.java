@@ -28,9 +28,7 @@ import app.revanced.extension.soundcloud.shared.AtomicFiles;
  * Covers of imported tracks and of playlists on this device, kept apart from the audio files.
  * <p>
  * A cover is stored once, named by the hash of its bytes: all tracks of an album point to the same
- * file, and the same cover in memory is shared too. SoundCloud shows a picture embedded in a local
- * file; for files without one, the stored cover is given instead. A cover the user picked replaces
- * the embedded picture as well.
+ * file. The player and lists share its URL. A user-picked cover takes priority.
  */
 @SuppressWarnings("unused")
 public final class LocalCovers {
@@ -38,9 +36,7 @@ public final class LocalCovers {
     private static final String DIRECTORY = "arsound/covers";
     /** Most bytes of covers kept in memory: the rest is read from the files again. */
     private static final int MEMORY_LIMIT_BYTES = 6 * 1024 * 1024;
-    /** Longest side of a stored cover in pixels: the cells and the player show it far smaller. */
-        /** A picture that cannot be decoded is stored as it is only up to this size. */
-        /** Marks a file whose cover the user picked: it replaces the picture embedded in the file. */
+    /** Marks a file whose cover the user picked: it replaces the picture embedded in the file. */
     private static final String USER_PREFIX = "user:";
     /** The cover a file had before the user picked one, given back when the picked one is removed. */
     private static final String PREVIOUS_PREFIX = "previous:";
@@ -81,29 +77,19 @@ public final class LocalCovers {
     }
 
     /**
-     * Called where SoundCloud reads the picture embedded in a local file.
-     * <p>
-     * An embedded picture is also kept in the cover store so track lists (which load artwork by URL
-     * only) and playlist covers can show it.
-     *
-     * @return The cover picked by the user, else the embedded picture, else the stored cover.
+     * The patch drops the source bytes after this call so a loaded playlist cannot retain
+     * a separate copy of the picture for every row.
      */
-    public static byte[] coverOr(byte[] embedded, File audio) {
-        if (audio == null) return embedded;
-        squareStoredCoversOnce();
+    public static void storeEmbedded(byte[] embedded, File audio) {
+        if (audio == null || embedded == null || embedded.length == 0) return;
         try {
+            squareStoredCoversOnce();
             SharedPreferences preferences = preferences();
-            if (preferences == null) return embedded;
-            if (embedded != null && embedded.length > 0 && !isUserCover(preferences, audio)) {
+            if (preferences != null && !isUserCover(preferences, audio)) {
                 keepEmbedded(preferences, audio, embedded);
-                return embedded;
             }
-            String hash = preferences.getString(audio.getName(), null);
-            byte[] cover = hash == null ? null : read(hash);
-            return cover != null ? cover : embedded;
         } catch (Exception | OutOfMemoryError ex) {
-            Logger.printException(() -> "Could not read the cover of " + audio, ex);
-            return embedded;
+            Logger.printException(() -> "Could not store the cover of " + audio, ex);
         }
     }
 
@@ -169,8 +155,8 @@ public final class LocalCovers {
     }
 
     /**
-     * Track lists load artwork by URL only; the embedded picture reaches just the player screen. A
-     * local track with a stored cover gets the address of that one file, shared by the whole album.
+     * BlurringPlayerArtworkLoader falls back to this URL when directImage() is null.
+     * Lists and the player share the same cover file, including for user-picked covers.
      *
      * @param track The {@code Track} made from a local file.
      */
