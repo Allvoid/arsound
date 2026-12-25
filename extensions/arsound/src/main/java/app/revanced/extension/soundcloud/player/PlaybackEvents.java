@@ -80,6 +80,11 @@ public final class PlaybackEvents {
 
     /** Injection point: start of {@code BaseExoPlayer$exoPlayerEventListener$1.onPlayerStateChanged(boolean, int)}. */
     public static void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
+        try {
+            MediaForegroundGuard.onPlayerStateChanged(playWhenReady, playbackState);
+        } catch (Throwable ex) {
+            failed("foreground guard, state", ex);
+        }
         // Player.STATE_READY == 3
         if (playWhenReady && playbackState == 3) {
             try {

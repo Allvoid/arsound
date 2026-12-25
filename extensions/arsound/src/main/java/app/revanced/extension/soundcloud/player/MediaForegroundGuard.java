@@ -24,7 +24,7 @@ public final class MediaForegroundGuard {
     private static volatile WeakReference<Object> notificationManager = new WeakReference<>(null);
     private static volatile WeakReference<Service> mediaService = new WeakReference<>(null);
     private static volatile long lastCheckAt;
-    private static volatile boolean pinnedWhileVisible;
+    private static final PlaybackPromotion promotion = new PlaybackPromotion();
 
     private MediaForegroundGuard() {
     }
@@ -56,7 +56,7 @@ public final class MediaForegroundGuard {
     @SuppressWarnings("unused")
     public static void onNotificationControllerReady(Object manager, Service service) {
         if (mediaService.get() == service && notificationManager.get() == manager) return;
-        pinnedWhileVisible = false;
+        promotion.reset();
         lastCheckAt = 0;
         notificationManager = new WeakReference<>(manager);
         mediaService = new WeakReference<>(service);
@@ -66,13 +66,30 @@ public final class MediaForegroundGuard {
     @SuppressWarnings("unused")
     public static void onPromoted(Service service) {
         if (mediaService.get() == service && UpdateChecker.resumedActivity() != null) {
-            pinnedWhileVisible = true;
+            promotion.pinnedWhileVisible = true;
         }
     }
 
     @SuppressWarnings("unused")
     public static void onDemoted(Service service) {
-        if (mediaService.get() == service) pinnedWhileVisible = false;
+        if (mediaService.get() == service) promotion.reset();
+    }
+
+    /**
+     * A focus interruption can leave the same mediaPlayback service running for the whole pause.
+     * Its type does not tell us whether it still has while-in-use capabilities. On focus gain
+     * LocalPlayback resumes ExoPlayer directly, without going through onPlaybackRequested.
+     */
+    static void onPlayerStateChanged(boolean playWhenReady, int state) {
+        if (Build.VERSION.SDK_INT < 37) return;
+        promotion.onPlayerStateChanged(playWhenReady, state);
+        if (!playWhenReady) lastCheckAt = 0;
+        if (promotion.needsRefresh()) repinIfVisible();
+    }
+
+    /** A background resume gets its first opportunity to refresh when an activity returns. */
+    public static void onActivityResumed() {
+        if (Build.VERSION.SDK_INT >= 37 && promotion.needsRefresh()) repinIfVisible();
     }
 
     /** Promote on a successful play request while the window is still visible, before stream preparation. */
@@ -111,11 +128,14 @@ public final class MediaForegroundGuard {
      */
     static void repinIfVisible() {
         if (Build.VERSION.SDK_INT < 29) return;
+        if (!promotion.allowProgressCheck()) return;
         if (UpdateChecker.resumedActivity() == null) return;
         long now = SystemClock.uptimeMillis();
         if (lastCheckAt != 0 && now - lastCheckAt < REPIN_COOLDOWN_MS) return;
         lastCheckAt = now;
-        Utils.runOnMainThreadNowOrLater(MediaForegroundGuard::promoteIfNeeded);
+        Utils.runOnMainThreadNowOrLater(() -> {
+            if (promotion.allowProgressCheck()) promoteIfNeeded();
+        });
     }
 
     private static void promoteIfNeeded() {
@@ -124,7 +144,7 @@ public final class MediaForegroundGuard {
         Object manager = notificationManager.get();
         if (service == null || manager == null) return;
         int fgsType = readForegroundServiceType(service);
-        if (!needsVisiblePromotion(Build.VERSION.SDK_INT, fgsType, pinnedWhileVisible)) return;
+        if (!needsVisiblePromotion(Build.VERSION.SDK_INT, fgsType, promotion.pinnedWhileVisible)) return;
         try {
             Logger.printInfo(() -> "MediaService: promoting during visible playback (fgsType=" + fgsType + ")");
             Method startNotification = manager.getClass().getMethod(START_NOTIFICATION_METHOD);

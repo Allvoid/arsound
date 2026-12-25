@@ -30,6 +30,7 @@ import app.revanced.extension.soundcloud.local.WatchFolder;
 import app.revanced.extension.soundcloud.login.LoginLogsButton;
 import app.revanced.extension.soundcloud.network.NetworkBanner;
 import app.revanced.extension.soundcloud.permissions.WelcomePermissions;
+import app.revanced.extension.soundcloud.player.MediaForegroundGuard;
 import app.revanced.extension.soundcloud.player.MiniPlayerRipple;
 import app.revanced.extension.soundcloud.player.VivoMusicCard;
 import app.revanced.extension.soundcloud.search.SearchSourceSwitch;
@@ -87,6 +88,7 @@ public final class UpdateChecker {
     /** The features that follow the screens, in the order they run on each screen. */
     private static ScreenHooks screenHooks() {
         return new ScreenHooks()
+                .add("media service", activity -> MediaForegroundGuard.onActivityResumed())
                 // The network of an app that is not on screen yet is blocked, so the check starts here.
                 .add("update check", activity -> startCheckOnce())
                 .add("update sheet", activity -> showPendingRelease())

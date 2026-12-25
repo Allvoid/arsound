@@ -10,6 +10,49 @@ import org.junit.Test;
 public class MediaForegroundGuardTest {
 
     @Test
+    public void focusResumeNeedsOneNewVisiblePromotionEvenWithTheSameServiceType() {
+        PlaybackPromotion promotion = new PlaybackPromotion();
+        promotion.pinnedWhileVisible = true;
+        promotion.onPlayerStateChanged(true, 3);
+        assertFalse(promotion.needsRefresh());
+
+        promotion.onPlayerStateChanged(false, 3);
+        assertFalse(promotion.needsRefresh());
+        assertFalse(promotion.allowProgressCheck());
+
+        // Focus returns in the background. The service type is still mediaPlayback.
+        promotion.onPlayerStateChanged(true, 3);
+        assertTrue(promotion.needsRefresh());
+        int media = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+        assertTrue(MediaForegroundGuard.needsVisiblePromotion(37, media, promotion.pinnedWhileVisible));
+        assertFalse(MediaForegroundGuard.needsVisiblePromotion(36, media, promotion.pinnedWhileVisible));
+
+        // Returning to the activity permits a promotion. Only success consumes the refresh.
+        promotion.pinnedWhileVisible = true;
+        assertFalse(promotion.needsRefresh());
+        promotion.onPlayerStateChanged(true, 3);
+        assertFalse(promotion.needsRefresh());
+    }
+
+    @Test
+    public void initialBufferingAndAutomaticTransitionsKeepTheVisiblePromotion() {
+        PlaybackPromotion promotion = new PlaybackPromotion();
+        promotion.pinnedWhileVisible = true;
+        promotion.onPlayerStateChanged(false, 2);
+        promotion.onPlayerStateChanged(true, 2);
+        promotion.onPlayerStateChanged(true, 3);
+        assertFalse(promotion.needsRefresh());
+        promotion.onPlayerStateChanged(true, 4);
+        promotion.onPlayerStateChanged(true, 2);
+        promotion.onPlayerStateChanged(true, 3);
+        assertFalse(promotion.needsRefresh());
+        promotion.reset();
+        assertFalse(promotion.needsRefresh());
+        assertTrue(promotion.allowProgressCheck());
+        assertFalse(promotion.pinnedWhileVisible);
+    }
+
+    @Test
     public void uncachedServiceIsNeverConsideredInForeground() {
         assertFalse(MediaForegroundGuard.isActuallyInForeground(false, 37, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK));
         assertFalse(MediaForegroundGuard.isActuallyInForeground(false, 28, 0));
