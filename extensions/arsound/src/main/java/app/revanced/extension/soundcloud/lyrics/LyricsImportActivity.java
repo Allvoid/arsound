@@ -162,7 +162,7 @@ public final class LyricsImportActivity extends Activity {
 
     static LyricsFile.Failure save(TrackInfo track, LyricsFile.Result parsed, Lyrics lyrics) {
         try {
-            if (track == null || PastedLyrics.saveImported(track, parsed.plain, lyrics) == null) {
+            if (track == null || !LyricsTiming.importLyrics(track, parsed.plain, lyrics)) {
                 return LyricsFile.Failure.NOT_KEPT;
             }
             LyricsRepository.rememberPasted(track, lyrics);

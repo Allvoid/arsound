@@ -109,17 +109,12 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     private int timingLoadToken;
     private LyricsSyncDock syncDock;
     private boolean syncDockOpen;
-    private String pendingSaveUrn;
-    private LyricsTiming.Adjustment pendingSaveAdjustment;
-    private final Runnable flushTimingSave = new Runnable() {
-        @Override
-        public void run() {
-            final String urn = pendingSaveUrn;
-            final LyricsTiming.Adjustment adj = pendingSaveAdjustment;
-            pendingSaveUrn = null;
-            pendingSaveAdjustment = null;
-            if (urn != null) Utils.runOnBackgroundThread(() -> LyricsTiming.save(urn, adj));
-        }
+    private LyricsTiming.Track timingTrack;
+    private Runnable pendingSave;
+    private final Runnable flushTimingSave = () -> {
+        Runnable save = pendingSave;
+        pendingSave = null;
+        if (save != null) Utils.runOnBackgroundThread(save);
     };
     /** The signature of the track whose words are loaded or on the way; null when none is wanted. */
     private String loadedSignature;
@@ -559,6 +554,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         timingLoadToken++;
         ai.release();
         loadedSignature = null;
+        timingTrack = null;
         baseLyrics = null;
         lyrics = null;
         timingAdjustment = LyricsTiming.Adjustment.NONE;
@@ -847,6 +843,13 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             return;
         }
         pendingWords = null;
+        if (baseLyrics != null && baseLyrics != words && timingTrack != null
+                && (!java.util.Arrays.equals(baseLyrics.lines, words.lines)
+                || !java.util.Arrays.equals(baseLyrics.times, words.times))) {
+            removeCallbacks(flushTimingSave);
+            pendingSave = null;
+            timingTrack.edit(null);
+        }
         baseLyrics = words;
         timingAdjustment = LyricsTiming.Adjustment.NONE;
         lyrics = words;
@@ -885,11 +888,13 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     private void loadSavedTiming(final TrackInfo track, final Lyrics expectedBase) {
         if (track == null) return;
         final int token = ++timingLoadToken;
+        LyricsTiming.Track storage = timingTrack = LyricsTiming.track(track.urn);
+        LyricsTiming.Revision revision = storage.revision();
         Utils.runOnBackgroundThread(() -> {
-            LyricsTiming.Adjustment saved = LyricsTiming.load(track.urn);
+            LyricsTiming.Adjustment saved = storage.load(expectedBase);
             if (saved == null || saved.isEmpty()) return;
             Utils.runOnMainThread(() -> {
-                if (token != timingLoadToken || baseLyrics != expectedBase || info == null || !track.urn.equals(info.urn)) {
+                if (revision != storage.revision() || token != timingLoadToken || baseLyrics != expectedBase || info == null || !track.urn.equals(info.urn)) {
                     return;
                 }
                 applyAdjustment(saved, false);
@@ -910,10 +915,13 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         updateLoop();
     }
 
-    private void scheduleTimingSave(String urn, LyricsTiming.Adjustment adjustment) {
+    private void scheduleTimingSave(LyricsTiming.Adjustment adjustment) {
+        if (timingTrack == null) return;
+        timingLoadToken++;
         removeCallbacks(flushTimingSave);
-        pendingSaveUrn = urn;
-        pendingSaveAdjustment = adjustment;
+        LyricsTiming.Track storage = timingTrack;
+        LyricsTiming.Revision revision = storage.edit(adjustment);
+        pendingSave = () -> storage.save(revision);
         postDelayed(flushTimingSave, 250L);
     }
 
@@ -967,34 +975,35 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     @Override
     public void onOffsetChanged(long newOffsetMs) {
         if (info == null) return;
-        LyricsTiming.Adjustment next = new LyricsTiming.Adjustment(newOffsetMs, timingAdjustment.customTimes);
+        LyricsTiming.Adjustment next = LyricsTiming.Adjustment.edited(baseLyrics, newOffsetMs, timingAdjustment.customTimes);
         applyAdjustment(next, true);
-        scheduleTimingSave(info.urn, next);
+        scheduleTimingSave(next);
     }
 
     @Override
     public void onResetTiming() {
         if (info == null) return;
         applyAdjustment(LyricsTiming.Adjustment.NONE, true);
-        scheduleTimingSave(info.urn, LyricsTiming.Adjustment.NONE);
+        scheduleTimingSave(LyricsTiming.Adjustment.NONE);
     }
 
     @Override
     public void onOpenLineEditor() {
         if (info == null || lyrics == null || lyrics.lines.length == 0) return;
         final TrackInfo track = info;
+        final Lyrics original = baseLyrics;
         LyricsLineEditor.show(getContext(), track, lyrics, titleFace(), new LyricsLineEditor.Done() {
             @Override
             public void onSave(long[] editedTimes) {
-                if (info == null || !track.urn.equals(info.urn)) return;
-                LyricsTiming.Adjustment next = new LyricsTiming.Adjustment(0L, editedTimes);
+                if (info == null || original != baseLyrics || !track.urn.equals(info.urn)) return;
+                LyricsTiming.Adjustment next = LyricsTiming.Adjustment.edited(original, 0L, editedTimes);
                 applyAdjustment(next, true);
-                scheduleTimingSave(track.urn, next);
+                scheduleTimingSave(next);
             }
 
             @Override
             public void onResetAll() {
-                if (info == null || !track.urn.equals(info.urn)) return;
+                if (info == null || original != baseLyrics || !track.urn.equals(info.urn)) return;
                 onResetTiming();
             }
         });

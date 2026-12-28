@@ -47,9 +47,57 @@ public class LyricsTimingTest {
         assertEquals(2, spread.length);
         assertTrue(spread[1] > spread[0]);
 
-        Lyrics timed = LyricsTiming.apply(plain, new LyricsTiming.Adjustment(0L, spread));
+        Lyrics timed = LyricsTiming.apply(plain, LyricsTiming.Adjustment.edited(plain, 0L, spread));
         assertTrue(timed.isTimed());
         assertArrayEquals(spread, timed.times);
+    }
+
+    @Test
+    public void editsMatchWordsAndOriginalTimesAfterRestart() throws Exception {
+        File folder = Files.createTempDirectory("lyrics-version").toFile();
+        String urn = "track";
+        Lyrics base = new Lyrics(new String[]{"a", "b"}, new long[]{4000, 8000});
+        long[] edits = {100, 200};
+        try {
+            LyricsTiming.write(folder, urn, LyricsTiming.Adjustment.edited(base, 0, edits));
+            LyricsTiming.Adjustment saved = LyricsTiming.read(folder, urn);
+            assertArrayEquals(edits, LyricsTiming.apply(new Lyrics(base.lines.clone(), base.times.clone()), saved).times);
+            Lyrics other = new Lyrics(new String[]{"x", "y"}, base.times);
+            assertSame(other, LyricsTiming.apply(other, saved));
+            Lyrics retimed = new Lyrics(base.lines, new long[]{4200, 9000});
+            assertSame(retimed, LyricsTiming.apply(retimed, saved));
+            Files.write(LyricsTiming.fileOf(folder, urn).toPath(), """
+                    {"offsetMs":300,"customTimes":[100,200]}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertArrayEquals(new long[]{4500, 9300}, LyricsTiming.apply(retimed, LyricsTiming.read(folder, urn)).times);
+        } finally {
+            LyricsTiming.delete(folder, urn);
+            folder.delete();
+        }
+    }
+
+    @Test
+    public void resetAndImportSupersedeDelayedReadsAndWrites() throws Exception {
+        File folder = Files.createTempDirectory("lyrics-import").toFile();
+        LyricsTiming.Track track = LyricsTiming.track("test-track");
+        Lyrics base = new Lyrics(new String[]{"a", "b"}, new long[]{4200, 9000});
+        try {
+            LyricsTiming.Revision reading = track.revision();
+            LyricsTiming.Revision edit = track.edit(LyricsTiming.Adjustment.edited(base, 500, new long[]{100, 200}));
+            assertTrue(reading != track.revision());
+            track.save(edit, folder);
+            assertTrue(track.imported(folder));
+            track.save(edit, folder);
+            assertSame(base, LyricsTiming.apply(base, LyricsTiming.read(folder, track.urn)));
+            LyricsTiming.Revision another = track.edit(edit.adjustment);
+            track.save(another, folder);
+            track.save(track.edit(LyricsTiming.Adjustment.NONE), folder);
+            track.save(another, folder);
+            assertTrue(LyricsTiming.read(folder, track.urn).isEmpty());
+        } finally {
+            LyricsTiming.delete(folder, track.urn);
+            folder.delete();
+        }
     }
 
     @Test

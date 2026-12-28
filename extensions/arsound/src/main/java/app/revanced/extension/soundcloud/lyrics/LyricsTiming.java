@@ -12,6 +12,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
+import java.lang.ref.WeakReference;
+import java.util.WeakHashMap;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.nio.ByteBuffer;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
@@ -34,9 +39,28 @@ final class LyricsTiming {
         /** Optional per-line timestamps (before {@link #offsetMs}); null when only a global offset is stored. */
         final long[] customTimes;
 
+        final String baseId;
+
         Adjustment(long offsetMs, long[] customTimes) {
+            this(offsetMs, customTimes, "");
+        }
+
+        private Adjustment(long offsetMs, long[] customTimes, String baseId) {
+            this.baseId = baseId;
             this.offsetMs = offsetMs;
             this.customTimes = customTimes == null ? null : Arrays.copyOf(customTimes, customTimes.length);
+        }
+
+        static Adjustment edited(Lyrics base, long offset, long[] times) {
+            return new Adjustment(offset, times, times == null ? "" : fingerprint(base));
+        }
+
+        Adjustment forBase(Lyrics base) {
+            if (customTimes == null) return this;
+            if (base != null && customTimes.length == base.lines.length && !baseId.isEmpty()
+                    && baseId.equals(fingerprint(base))) return this;
+            // Legacy files have no trustworthy line identity. Only the track-wide offset survives.
+            return offsetMs == 0 ? NONE : new Adjustment(offsetMs, null);
         }
 
         boolean isEmpty() {
@@ -49,14 +73,31 @@ final class LyricsTiming {
 
     // region Pure timing math
 
-    /**
-     * Applies an adjustment to {@code base}. Per-line custom times are used only when their length matches
-     * {@code base.lines.length} (otherwise a different lyrics text was loaded and only {@code offsetMs} applies).
-     */
+    private static String fingerprint(Lyrics base) {
+        try {
+            MessageDigest hash = MessageDigest.getInstance("SHA-256");
+            ByteBuffer number = ByteBuffer.allocate(8);
+            for (String line : base.lines) {
+                byte[] bytes = line.getBytes(StandardCharsets.UTF_8);
+                hash.update(number.putLong(0, bytes.length).array());
+                hash.update(bytes);
+            }
+            hash.update(number.putLong(0, -1).array());
+            if (base.times != null) {
+                for (long time : base.times) hash.update(number.putLong(0, time).array());
+            }
+            return new java.math.BigInteger(1, hash.digest()).toString(16);
+        } catch (NoSuchAlgorithmException missing) {
+            throw new AssertionError(missing);
+        }
+    }
+
     static Lyrics apply(Lyrics base, Adjustment adjustment) {
-        if (base == null || adjustment == null || adjustment.isEmpty()) return base;
+        if (base == null || adjustment == null) return base;
+        adjustment = adjustment.forBase(base);
+        if (adjustment.isEmpty()) return base;
         long[] sourceTimes = null;
-        if (adjustment.customTimes != null && adjustment.customTimes.length == base.lines.length) {
+        if (adjustment.customTimes != null) {
             sourceTimes = adjustment.customTimes;
         } else if (base.isTimed()) {
             sourceTimes = base.times;
@@ -155,27 +196,79 @@ final class LyricsTiming {
 
     // region Persistence
 
-    static Adjustment load(String urn) {
-        File folder = folder();
-        return folder == null || urn == null ? Adjustment.NONE : read(folder, urn);
+    // A page and its queued work share the same track revision. No page or file is held by the registry.
+    private static final WeakHashMap<String, WeakReference<Track>> tracks = new WeakHashMap<>();
+
+    static synchronized Track track(String urn) {
+        WeakReference<Track> ref = tracks.get(urn);
+        Track track = ref == null ? null : ref.get();
+        if (track == null) {
+            track = new Track(urn);
+            tracks.remove(urn);
+            tracks.put(urn, new WeakReference<>(track));
+        }
+        return track;
     }
 
-    static boolean save(String urn, Adjustment adjustment) {
-        File folder = folder();
-        if (folder == null || urn == null) return false;
-        if (adjustment == null || adjustment.isEmpty()) return delete(folder, urn);
-        try {
-            write(folder, urn, adjustment);
-            return true;
-        } catch (IOException | RuntimeException ex) {
-            Logger.printException(() -> "Lyrics: could not save timing adjustment", ex);
-            return false;
+    static final class Revision {
+        final Adjustment adjustment;
+
+        Revision(Adjustment adjustment) {
+            this.adjustment = adjustment;
         }
     }
 
-    static boolean clear(String urn) {
-        File folder = folder();
-        return folder == null || urn == null || delete(folder, urn);
+    static final class Track {
+        final String urn;
+        private volatile Revision revision = new Revision(null);
+
+        Track(String urn) {
+            this.urn = urn;
+        }
+
+        Revision revision() { return revision; }
+
+        synchronized Adjustment load(Lyrics base) {
+            File folder = folder();
+            Adjustment current = revision.adjustment;
+            if (current == null) current = folder == null ? Adjustment.NONE : read(folder, urn);
+            return current.forBase(base);
+        }
+
+        // Called on the UI thread, including for reset. Supersede any read or write already queued.
+        Revision edit(Adjustment next) {
+            return revision = new Revision(next);
+        }
+
+        synchronized void save(Revision expected, File folder) {
+            if (folder == null || expected != revision || expected.adjustment == null) return;
+            Adjustment adjustment = expected.adjustment;
+            try {
+                if (adjustment.isEmpty()) {
+                    if (!delete(folder, urn)) throw new IOException("Could not clear timing");
+                } else write(folder, urn, adjustment);
+            } catch (IOException | RuntimeException ex) {
+                Logger.printException(() -> "Lyrics: could not save timing adjustment", ex);
+            }
+        }
+
+        void save(Revision expected) {
+            save(expected, folder());
+        }
+
+        // Import supersedes even edits of identical words and times, including the global offset.
+        synchronized boolean imported(File folder) {
+            revision = new Revision(null);
+            return folder != null && delete(folder, urn);
+        }
+    }
+
+    static boolean importLyrics(TrackInfo info, String raw, Lyrics lyrics) {
+        Track track = track(info.urn);
+        synchronized (track) {
+            if (PastedLyrics.saveImported(info, raw, lyrics) == null) return false;
+            return track.imported(folder());
+        }
     }
 
     private static File folder() {
@@ -190,7 +283,8 @@ final class LyricsTiming {
     static void write(File folder, String urn, Adjustment adjustment) throws IOException {
         try {
             JSONObject json = new JSONObject();
-            json.put("version", 1);
+            json.put("version", 2);
+            json.put("baseId", adjustment.baseId);
             json.put("offsetMs", adjustment.offsetMs);
             if (adjustment.customTimes != null) {
                 JSONArray array = new JSONArray();
@@ -222,7 +316,7 @@ final class LyricsTiming {
                 for (int i = 0; i < customTimes.length; i++) customTimes[i] = Math.max(0L, array.getLong(i));
             }
             if (offsetMs == 0L && customTimes == null) return Adjustment.NONE;
-            return new Adjustment(offsetMs, customTimes);
+            return new Adjustment(offsetMs, customTimes, json.optInt("version") == 2 ? json.optString("baseId") : "");
         } catch (IOException | org.json.JSONException | RuntimeException ex) {
             return Adjustment.NONE;
         }
