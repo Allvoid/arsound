@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -43,7 +44,7 @@ import app.revanced.extension.soundcloud.shared.Dimens;
  */
 public final class AnimatedTrackCover {
     private static final float WHOLE_COVER_CORNER_DP = 10f;
-    private static final Map<View, Slot> SLOTS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<View, WeakReference<Slot>> SLOTS = Collections.synchronizedMap(new WeakHashMap<>());
     private static int artworkId = -1, holderId, imageId;
     private static volatile boolean appResumed = true;
     private static volatile float lastExpand = 1f;
@@ -57,7 +58,7 @@ public final class AnimatedTrackCover {
         try {
             File audio = LocalCovers.localFileForUrnText(urn);
             LocalCovers.AnimatedCover media = audio == null ? null : LocalCovers.animatedCoverFor(audio);
-            Slot slot = SLOTS.get(page);
+            Slot slot = slotFor(page);
             if (media == null) {
                 if (slot != null) slot.bind(null, null, false);
                 return;
@@ -65,7 +66,7 @@ public final class AnimatedTrackCover {
             if (slot == null) {
                 slot = Slot.create(page);
                 if (slot == null) return;
-                SLOTS.put(page, slot);
+                SLOTS.put(page, new WeakReference<>(slot));
             }
             slot.bind(audio, media, current);
         } catch (Throwable ex) {
@@ -76,7 +77,7 @@ public final class AnimatedTrackCover {
     /** Called from {@code LyricsHooks.onSlide} as the player sheet opens or closes. */
     public static void onSlide(View page, float fraction) {
         lastExpand = fraction;
-        Slot slot = SLOTS.get(page);
+        Slot slot = slotFor(page);
         if (slot != null) slot.onSlide(fraction);
     }
 
@@ -130,9 +131,20 @@ public final class AnimatedTrackCover {
         }
     }
 
+    // The holder owns its child. A strong map value would retain the weak key through the parent chain.
+    private static Slot slotFor(View page) {
+        WeakReference<Slot> ref = SLOTS.get(page);
+        return ref == null ? null : ref.get();
+    }
+
     private static List<Slot> snapshotSlots() {
         synchronized (SLOTS) {
-            return new ArrayList<>(SLOTS.values());
+            List<Slot> slots = new ArrayList<>();
+            for (WeakReference<Slot> ref : SLOTS.values()) {
+                Slot slot = ref.get();
+                if (slot != null) slots.add(slot);
+            }
+            return slots;
         }
     }
 
@@ -162,8 +174,7 @@ public final class AnimatedTrackCover {
         private SurfaceTexture texture;
         private int videoWidth, videoHeight;
         private AnimatedImageDrawable animation;
-        private int generation;
-        private int decodingFor = -1;
+        private WeakReference<Slot> pendingDecode;
 
         static Slot create(View page) {
             loadIds();
@@ -192,7 +203,6 @@ public final class AnimatedTrackCover {
                 setClipToOutline(true);
             }
             holder.addView(this, copyImageParams());
-            image.addOnLayoutChangeListener(this);
         }
 
         private FrameLayout.LayoutParams copyImageParams() {
@@ -283,6 +293,8 @@ public final class AnimatedTrackCover {
         @Override
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            image.addOnLayoutChangeListener(this);
+            syncBounds();
             windowVisible = getWindowVisibility() == VISIBLE;
             updatePlayback();
         }
@@ -296,12 +308,13 @@ public final class AnimatedTrackCover {
 
         @Override
         protected void onDetachedFromWindow() {
-            super.onDetachedFromWindow();
+            windowVisible = false;
+            image.removeOnLayoutChangeListener(this);
             stopPlaying();
+            super.onDetachedFromWindow();
         }
 
         private void buildMedia(LocalCovers.AnimatedCover media) {
-            generation++;
             if (media.video) {
                 TextureView tv = new TextureView(getContext());
                 tv.setOpaque(false);
@@ -344,6 +357,7 @@ public final class AnimatedTrackCover {
 
         private void dropMedia() {
             if (mediaView != null) {
+                if (mediaView instanceof TextureView) ((TextureView) mediaView).setSurfaceTextureListener(null);
                 mediaView.animate().cancel();
                 removeView(mediaView);
             }
@@ -380,12 +394,13 @@ public final class AnimatedTrackCover {
                 created.setLooping(true);
                 created.setVolume(0f, 0f);
                 created.setOnVideoSizeChangedListener((mp, width, height) -> {
+                    if (mp != player) return;
                     videoWidth = width;
                     videoHeight = height;
                     applyCrop();
                 });
                 created.setOnInfoListener((mp, what, extra) -> {
-                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && mediaView != null && mediaView.getAlpha() < 1f) {
+                    if (mp == player && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && mediaView != null && mediaView.getAlpha() < 1f) {
                         mediaView.animate().alpha(1f).setDuration(150).start();
                     }
                     return false;
@@ -394,6 +409,7 @@ public final class AnimatedTrackCover {
                     if (player == mp && mayPlay()) mp.start();
                 });
                 created.setOnErrorListener((mp, what, extra) -> {
+                    if (mp != player) return true;
                     Logger.printInfo(() -> "Animated cover: video error " + what + "/" + extra);
                     broken = true;
                     stopPlaying();
@@ -427,9 +443,13 @@ public final class AnimatedTrackCover {
                 animation.start();
                 return;
             }
-            if (decodingFor == generation) return;
-            int expected = generation;
-            decodingFor = expected;
+            if (pendingDecode != null) return;
+            pendingDecode = new WeakReference<>(this);
+            decode(file, pendingDecode);
+        }
+
+        // Each request is its own identity. Neither the decoder nor its completion owns the page.
+        private static void decode(File file, WeakReference<Slot> request) {
             Utils.runOnBackgroundThread(() -> {
                 try {
                     Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
@@ -441,27 +461,35 @@ public final class AnimatedTrackCover {
                         }
                     });
                     Utils.runOnMainThread(() -> {
-                        if (decodingFor == expected) decodingFor = -1;
-                        if (expected != generation || animation != null || !(mediaView instanceof ImageView)
-                                || !(drawable instanceof AnimatedImageDrawable)) {
-                            return;
-                        }
-                        animation = (AnimatedImageDrawable) drawable;
-                        animation.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
-                        ((ImageView) mediaView).setImageDrawable(animation);
-                        if (mayPlay()) animation.start();
+                        Slot slot = request.get();
+                        if (slot != null) slot.finishDecode(request, drawable);
                     });
                 } catch (Exception | OutOfMemoryError ex) {
                     Logger.printException(() -> "Animated cover: could not decode animation", ex);
-                    broken = true;
                     Utils.runOnMainThread(() -> {
-                        if (decodingFor == expected) decodingFor = -1;
+                        Slot slot = request.get();
+                        if (slot != null) slot.finishDecode(request, null);
                     });
                 }
             });
         }
 
+        private void finishDecode(WeakReference<Slot> request, Drawable drawable) {
+            if (pendingDecode != request) return;
+            pendingDecode = null;
+            if (!(drawable instanceof AnimatedImageDrawable)) {
+                broken = true;
+                return;
+            }
+            if (!mayPlay() || !(mediaView instanceof ImageView)) return;
+            animation = (AnimatedImageDrawable) drawable;
+            animation.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+            ((ImageView) mediaView).setImageDrawable(animation);
+            animation.start();
+        }
+
         private void stopPlaying() {
+            pendingDecode = null;
             if (animation != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 animation.stop();
             }
@@ -472,6 +500,7 @@ public final class AnimatedTrackCover {
                     old.setOnPreparedListener(null);
                     old.setOnErrorListener(null);
                     old.setOnInfoListener(null);
+                    old.setOnVideoSizeChangedListener(null);
                     old.reset();
                     old.release();
                 } catch (Exception ignored) {
