@@ -159,6 +159,7 @@ final class ProxyRows {
         password.setSingleLine(true);
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setHint(text("необязательно", "optional"));
+        password.setSelectAllOnFocus(true);
         password.setText(current.password);
         form.addView(password);
 
@@ -173,11 +174,13 @@ final class ProxyRows {
                         username.getText().toString(), password.getText().toString(), passwordEdited);
             }
 
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                // Appending to the pre-filled value must not forward any of the old secret to another server.
+                if (s == password.getText() && start == 0 && count == s.length()) passwordEdited = true;
+            }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
 
             @Override public void afterTextChanged(Editable s) {
-                if (s == password.getText()) passwordEdited = true;
                 boolean inline = host.getText().toString().contains("@");
                 if (inline != masked) {
                     masked = inline;
