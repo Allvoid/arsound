@@ -57,4 +57,4 @@ settings {
     }
 }
 
-include(":patches:stub")
+include(":patches:stub", ":webkit")

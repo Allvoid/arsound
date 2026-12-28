@@ -13,7 +13,7 @@
  * <ul>
  * <li>{@code ProxyRuntime.route(ProxyConfig)} / {@code refresh()} - carries the manual proxy settings to the loopback
  * relay ({@code network.proxy.LocalProxyRelay}) and to the WebView proxy override ({@code WebViewProxy}, through
- * AndroidX WebKit when SoundCloud includes it). {@code RoutingProxySelector} returns the relay's loopback HTTP address
+ * a relocated AndroidX WebKit copy). {@code RoutingProxySelector} returns the relay's loopback HTTP address
  * for every request while a valid proxy is on, and otherwise delegates to the sanitized system selector. It is
  * installed both as the JVM default (HttpURLConnection, ExoPlayer data sources, the extension's own requests) and on
  * every OkHttp builder; the builder's explicit {@code proxy} is cleared so no client can pin itself direct.</li>

@@ -4,6 +4,7 @@ dependencies {
     compileOnly(project(":extensions:arsound-shared:library"))
     compileOnly(project(":extensions:arsound:stub"))
     compileOnly(libs.annotation)
+    implementation(project(":webkit", configuration = "shadowRuntimeElements"))
     implementation("org.yaml:snakeyaml:2.4")
     implementation(project(":extensions:arsound:newpipe", configuration = "shadowRuntimeElements"))
     // JVM tests of the pure logic (no Android): ./gradlew :extensions:arsound:testDebugUnitTest

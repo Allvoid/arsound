@@ -1,78 +1,80 @@
 package app.revanced.extension.soundcloud.network;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.concurrent.Executor;
+import static app.revanced.extension.soundcloud.shared.Lang.text;
 
+import android.webkit.WebView;
+
+import java.util.WeakHashMap;
+
+import app.arsound.shaded.webkit.ProxyConfig;
+import app.arsound.shaded.webkit.ProxyController;
+import app.arsound.shaded.webkit.WebViewFeature;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 
-/**
- * Points the app's WebViews (the sign-in pages and the hidden player script WebViews) at the loopback relay.
- * <p>
- * WebView ignores {@code ProxySelector}, so this uses AndroidX WebKit's {@code ProxyController} through reflection:
- * it is present only when SoundCloud ships that library, and no compile-time dependency is added for it. Without
- * the library, or on a WebView that does not support proxy override, this does nothing and the rest of the app
- * still uses the manual proxy.
- */
-final class WebViewProxy {
-    private static boolean applied;
-
-    private WebViewProxy() {
-    }
-
-    /** Makes every WebView request go to {@code 127.0.0.1:port}. May be called from any thread. */
-    static void apply(int port) {
-        Utils.runOnMainThread(() -> set(true, port));
-    }
-
-    /** Removes the override this class set, if any. May be called from any thread. */
-    static void clear() {
-        Utils.runOnMainThread(() -> set(false, -1));
-    }
-
-    private static void set(boolean enable, int port) {
-        if (!enable && !applied) return;
-        try {
-            Class<?> controllerClass = Class.forName("androidx.webkit.ProxyController");
-            Method getInstance = controllerClass.getMethod("getInstance");
-            Object controller = getInstance.invoke(null);
-            if (controller == null) return;
-            Executor direct = command -> command.run();
-            Runnable done = () -> {
-            };
-            if (enable) {
-                Class<?> configClass = Class.forName("androidx.webkit.ProxyConfig");
-                Class<?> builderClass = Class.forName("androidx.webkit.ProxyConfig$Builder");
-                Object builder = builderClass.getConstructor().newInstance();
-                builderClass.getMethod("addProxyRule", String.class)
-                        .invoke(builder, "http://127.0.0.1:" + port);
-                // Do not let WebView send local addresses or simple host names around the proxy.
-                // Older AndroidX WebKit versions do not have this builder method; the rule still applies then.
-                try {
-                    builderClass.getMethod("removeImplicitRules").invoke(builder);
-                } catch (NoSuchMethodException ignored) {
-                    // The older builder has only the explicit rules, which is enough for the common sites.
-                }
-                Object config = builderClass.getMethod("build").invoke(builder);
-                controllerClass.getMethod("setProxyOverride", configClass, Executor.class, Runnable.class)
-                        .invoke(controller, config, direct, done);
-                applied = true;
-            } else {
-                controllerClass.getMethod("clearProxyOverride", Executor.class, Runnable.class)
-                        .invoke(controller, direct, done);
-                applied = false;
+/** Serializes WebKit changes and gates network-enabled extension WebViews on their completion. */
+public final class WebViewProxy {
+    private static final WeakHashMap<WebView, Boolean> pages = new WeakHashMap<>();
+    private static final WebViewRoute route = new WebViewRoute(new WebViewRoute.Driver() {
+        @Override
+        public void start(int port, Runnable done) {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                throw new UnsupportedOperationException();
             }
-        } catch (ClassNotFoundException ex) {
-            Logger.printDebug(() -> "Manual proxy: AndroidX WebKit is not in the app, WebView uses its own route");
-            applied = false;
-        } catch (InvocationTargetException ex) {
-            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-            Logger.printInfo(() -> "Manual proxy: WebView proxy override failed: " + cause);
-            if (!enable) applied = false;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-            Logger.printInfo(() -> "Manual proxy: WebView proxy override is not available: " + ex);
-            if (!enable) applied = false;
+            ProxyController controller = ProxyController.getInstance();
+            if (port == WebViewRoute.DIRECT) {
+                controller.clearProxyOverride(Utils::runOnMainThread, done);
+            } else {
+                ProxyConfig config = new ProxyConfig.Builder().addProxyRule("http://127.0.0.1:" + port)
+                        .removeImplicitRules().build();
+                controller.setProxyOverride(config, Utils::runOnMainThread, done);
+            }
         }
+
+        @Override
+        public void warn() {
+            Logger.printInfo(() -> "WebView proxy unavailable, blocking embedded pages");
+            Utils.showToastLong(text("Не удалось настроить прокси WebView. Встроенные страницы заблокированы.",
+                    "WebView proxy setup failed. Embedded pages are blocked."));
+        }
+
+        @Override
+        public void timeout(Runnable check) {
+            Utils.runOnMainThreadDelayed(check, 10000);
+        }
+    });
+
+    private WebViewProxy() {}
+
+    static void refresh() {
+        Utils.runOnMainThreadNowOrLater(() -> {
+            int port = ProxyRuntime.webViewPort();
+            route.request(port, () -> {
+                for (WebView page : pages.keySet()) page.getSettings().setBlockNetworkLoads(false);
+            }, () -> {});
+            if (!route.ready()) {
+                for (WebView page : pages.keySet()) {
+                    page.getSettings().setBlockNetworkLoads(true);
+                    page.stopLoading();
+                }
+            }
+        });
+    }
+
+    /** Called on the UI thread. A dismissed page is removed before its WebView is destroyed. */
+    public static void load(WebView page, Runnable load, Runnable blocked) {
+        pages.put(page, true);
+        page.getSettings().setBlockNetworkLoads(true);
+        route.request(ProxyRuntime.webViewPort(), () -> {
+            if (!pages.containsKey(page)) return;
+            page.getSettings().setBlockNetworkLoads(false);
+            load.run();
+        }, () -> {
+            if (pages.containsKey(page)) blocked.run();
+        });
+    }
+
+    public static void forget(WebView page) {
+        pages.remove(page);
     }
 }

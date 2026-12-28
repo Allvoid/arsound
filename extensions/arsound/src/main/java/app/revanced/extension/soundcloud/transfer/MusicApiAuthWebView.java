@@ -26,6 +26,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import app.revanced.extension.soundcloud.network.WebViewProxy;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -70,8 +72,11 @@ public final class MusicApiAuthWebView {
             try {
                 showDialog(activity, provider, url);
             } catch (RuntimeException | LinkageError ex) {
-                Logger.printException(() -> "In-app MusicAPI WebView failed, falling back to browser", ex);
-                openInBrowser(activity, url);
+                Logger.printException(() -> "In-app MusicAPI WebView failed", ex);
+                if (app.revanced.extension.soundcloud.settings.Settings.isProxyEnabled()) {
+                    android.widget.Toast.makeText(activity, text("Встроенная страница недоступна",
+                            "Embedded page unavailable"), android.widget.Toast.LENGTH_LONG).show();
+                } else openInBrowser(activity, url);
             }
         });
         return true;
@@ -203,7 +208,7 @@ public final class MusicApiAuthWebView {
         retryBtn.setOnClickListener(v -> {
             errorOverlay.setVisibility(View.GONE);
             web.setVisibility(View.VISIBLE);
-            web.loadUrl(currentUrl[0]);
+            WebViewProxy.load(web, () -> web.loadUrl(currentUrl[0]), dialog::dismiss);
         });
         errorOverlay.addView(retryBtn);
 
@@ -220,7 +225,7 @@ public final class MusicApiAuthWebView {
         reloadBtn.setOnClickListener(v -> {
             errorOverlay.setVisibility(View.GONE);
             web.setVisibility(View.VISIBLE);
-            web.reload();
+            WebViewProxy.load(web, () -> web.reload(), dialog::dismiss);
         });
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -306,7 +311,7 @@ public final class MusicApiAuthWebView {
             destroyWebView(webRef);
         });
         dialog.show();
-        web.loadUrl(startUrl);
+        WebViewProxy.load(web, () -> web.loadUrl(startUrl), dialog::dismiss);
     }
 
     /** Takes an open auth dialog down with its activity; the WebView itself is destroyed by the dismiss listener. */
@@ -411,6 +416,7 @@ public final class MusicApiAuthWebView {
         try {
             if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
             w.stopLoading();
+            WebViewProxy.forget(w);
             w.destroy();
         } catch (RuntimeException ignored) {
         }

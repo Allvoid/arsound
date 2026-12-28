@@ -30,6 +30,16 @@ public final class ProxyRuntime {
     private ProxyRuntime() {
     }
 
+    /** Re-check under the relay lock on the main thread. An obsolete worker update must never clear a newer route. */
+    static int webViewPort() {
+        synchronized (LOCK) {
+            ProxyConfig config = loadConfig();
+            if (!config.enabled) return WebViewRoute.DIRECT;
+            if (relay == null || !relay.isRunning() || !relay.upstream().equals(config)) return WebViewRoute.BLOCKED;
+            return relay.port();
+        }
+    }
+
     /** The proxy saved in the preferences, including the switch. */
     public static ProxyConfig loadConfig() {
         return new ProxyConfig(
@@ -92,8 +102,7 @@ public final class ProxyRuntime {
             }
         }
         closeAsync(update.stopped);
-        if (update.running != null) WebViewProxy.apply(update.running.port());
-        else WebViewProxy.clear();
+        WebViewProxy.refresh();
     }
 
     /**
@@ -112,7 +121,7 @@ public final class ProxyRuntime {
             update = ensureLocked(null);
         }
         if (update.stopped != null) update.stopped.close();
-        WebViewProxy.clear();
+        WebViewProxy.refresh();
     }
 
     private static final class RelayUpdate {
@@ -162,8 +171,7 @@ public final class ProxyRuntime {
     private static void finishAsync(RelayUpdate update) {
         closeAsync(update.stopped);
         if (!update.changed) return;
-        if (update.running != null) WebViewProxy.apply(update.running.port());
-        else WebViewProxy.clear();
+        WebViewProxy.refresh();
     }
 
     /** Stops an old relay off the caller's thread so UI interactions never wait on accept-thread shutdown. */

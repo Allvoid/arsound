@@ -16,6 +16,8 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import app.revanced.extension.soundcloud.network.WebViewProxy;
 import android.widget.Toast;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -71,6 +73,7 @@ public final class VkLoginActivity extends Activity {
                     Logger.printInfo(() -> "VK login WebView render process gone");
                     try {
                         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+                        WebViewProxy.forget(view);
                         view.destroy();
                     } catch (RuntimeException ex) {
                         Logger.printException(() -> "Could not close the crashed sign-in page", ex);
@@ -89,7 +92,7 @@ public final class VkLoginActivity extends Activity {
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             setContentView(web);
             web.requestFocus(View.FOCUS_DOWN);
-            web.loadUrl(START_URL);
+            WebViewProxy.load(web, () -> web.loadUrl(START_URL), this::finish);
         } catch (RuntimeException | LinkageError ex) {
             // No usable system WebView (disabled, removed, being updated): the screen closes, the app stays.
             Logger.printException(() -> "WebView is not available", ex);
@@ -130,6 +133,7 @@ public final class VkLoginActivity extends Activity {
     @Override
     protected void onDestroy() {
         done = true;
+        WebViewProxy.forget(web);
         if (web != null) web.destroy();
         super.onDestroy();
     }

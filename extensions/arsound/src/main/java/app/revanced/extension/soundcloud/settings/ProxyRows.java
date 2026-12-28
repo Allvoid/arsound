@@ -42,17 +42,15 @@ final class ProxyRows {
         ProxyConfig saved = ProxyRuntime.loadConfig();
         toggleRow = ui.createToggleRow(
                 text("Свой прокси", "Custom proxy"),
-                text("Весь трафик приложения идёт через указанный прокси: SoundCloud, обложки, загрузки, обновления, "
-                                + "проверки и поиск. Поддерживаются HTTP, HTTPS, SOCKS4 и SOCKS5, в том числе с логином и "
-                                + "паролем. Прокси с авторизацией проверяется кнопкой ниже.",
-                        "All traffic of the app goes through the chosen proxy: SoundCloud, covers, downloads, updates, "
-                                + "checks and search. HTTP, HTTPS, SOCKS4 and SOCKS5 are supported, with or without a "
-                                + "login and password. Use the button below to check an authenticated proxy."),
+                text("Запросы Arsound и встроенные страницы используют прокси. Внешний браузер использует свои настройки. "
+                                + "Поддерживаются HTTP, HTTPS, SOCKS4 и SOCKS5. Настройки можно проверить кнопкой ниже.",
+                        "Arsound requests and embedded pages use the proxy. External browsers use their own settings. "
+                                + "HTTP, HTTPS, SOCKS4 and SOCKS5 are supported. Use the button below to test the settings."),
                 saved.enabled,
                 this::onToggle);
         toggleRow.icon("network")
-                .brief(text("Весь трафик приложения идёт через указанный прокси.",
-                        "All traffic of the app goes through the chosen proxy."))
+                .brief(text("Запросы Arsound и встроенные страницы используют прокси. Внешний браузер использует свои настройки.",
+                        "Arsound requests and embedded pages use the proxy. External browsers use their own settings."))
                 .keywords(text("прокси http https socks4 socks5 авторизация логин пароль",
                         "proxy http https socks4 socks5 authentication login password"));
         list.addView(toggleRow);
