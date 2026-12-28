@@ -24,6 +24,7 @@ import java.util.function.Consumer;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
+import app.revanced.extension.soundcloud.login.SignInAccount;
 import app.revanced.extension.soundcloud.shared.AppResources;
 import app.revanced.extension.soundcloud.shared.AtomicFiles;
 
@@ -191,7 +192,8 @@ public final class DailyLikeQueue {
                     LikeQueueState current = load();
                     if (current == null || current.isEmpty() || current.allowance(moment()) == 0) break;
                     urn = current.peek();
-                    owner = stateOwner;
+                    if (owner == null) owner = stateOwner;
+                    else if (!owner.equals(stateOwner)) break;
                 }
                 Set<String> liked = SoundCloudLikes.alreadyLiked(Collections.singletonList(urn));
                 if (liked == null) break;
@@ -222,6 +224,7 @@ public final class DailyLikeQueue {
                     Logger.printInfo(() -> "Like queue: the count could not be written, no like is given");
                     break;
                 }
+                if (!LikeQueueState.ownerStillSame(owner, currentOwner())) break;
                 Throwable failure = likeMarkedOwn(urn);
                 if (failure == null) {
                     failures = 0;
@@ -284,17 +287,18 @@ public final class DailyLikeQueue {
      * @return Null when it went through; what went wrong otherwise (also when the count could not be written: no like then).
      */
     public static Throwable likeCounted(String urn) throws Exception {
-        if (!countOne()) return new IllegalStateException("The like could not be counted");
-        return likeMarkedOwn(urn);
-    }
-
-    /** Counts one like now in the window of the account signed in; false when that could not be written. */
-    static boolean countOne() {
+        String owner;
         synchronized (LOCK) {
             LikeQueueState current = load();
-            if (current == null) return false;
-            return current.countAndKeep(moment(), DailyLikeQueue::save);
+            if (current == null || !current.countAndKeep(moment(), DailyLikeQueue::save)) {
+                return new IllegalStateException("The like could not be counted");
+            }
+            owner = stateOwner;
         }
+        if (!LikeQueueState.ownerStillSame(owner, currentOwner())) {
+            return new IllegalStateException("The account changed before the like");
+        }
+        return likeMarkedOwn(urn);
     }
 
     /** Called when SoundCloud's like service is ready (and by the timer): gives what today allows, off the main thread. */
@@ -352,9 +356,11 @@ public final class DailyLikeQueue {
             if (isOwnLike(urn)) return;
             long now = System.currentTimeMillis();
             // A heart by hand counts in the window too, or the limit would be passed by it and the queue together.
+            String owner = currentOwner();
+            if (owner == null) return;
             Utils.runOnBackgroundThread(() -> {
                 synchronized (LOCK) {
-                    LikeQueueState counting = load();
+                    LikeQueueState counting = queueOf(owner);
                     if (counting == null) return;
                     counting.count(moment());
                     save();
@@ -620,7 +626,7 @@ public final class DailyLikeQueue {
         try {
             int id = AppResources.identifier(context, "account_type", "string");
             String type = id != 0 ? context.getString(id) : context.getPackageName() + ".account";
-            Account[] accounts = AccountManager.get(context).getAccountsByType(type);
+            Account[] accounts = SignInAccount.getAccountsByType(AccountManager.get(context), type);
             return accounts.length == 0 ? null : accounts[0].name;
         } catch (RuntimeException ex) {
             Logger.printException(() -> "Like queue: could not read the account", ex);

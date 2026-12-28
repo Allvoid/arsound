@@ -183,6 +183,22 @@ public class LikeQueueStateTest {
     }
 
     @Test
+    public void queueAndAllowanceFollowAccountNameAcrossStorageAndSwitches() {
+        LikeQueueState first = new LikeQueueState();
+        first.add(urns(3), Collections.emptySet());
+        first.count(NOW);
+        java.util.Map<String, String> files = new java.util.HashMap<>();
+        files.put(LikeQueueState.keyOf("alice-1"), first.serialize());
+        assertEquals("alice-1", LikeQueueState.keyOf("alice-1"));
+        LikeQueueState second = LikeQueueState.parse(files.get(LikeQueueState.keyOf("bob-2")));
+        assertEquals(50, second.allowance(NOW));
+        assertEquals(0, second.remaining());
+        LikeQueueState reopened = LikeQueueState.parse(files.get(LikeQueueState.keyOf("alice-1")));
+        assertEquals(49, reopened.allowance(NOW));
+        assertEquals(3, reopened.remaining());
+    }
+
+    @Test
     public void skippedTracksTakeNothingFromTheDay() {
         LikeQueueState state = new LikeQueueState();
         state.add(urns(3), Collections.emptySet());
