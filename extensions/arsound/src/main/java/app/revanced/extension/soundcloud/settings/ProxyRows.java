@@ -2,7 +2,10 @@ package app.revanced.extension.soundcloud.settings;
 
 import static app.revanced.extension.soundcloud.shared.Lang.text;
 
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -159,11 +162,41 @@ final class ProxyRows {
         password.setText(current.password);
         form.addView(password);
 
+        TextView preview = label("");
+        form.addView(preview);
+        class Editor implements TextWatcher {
+            boolean passwordEdited;
+            boolean masked;
+
+            ProxyConfig entered() {
+                return current.fromEditor(host.getText().toString(), port.getText().toString(),
+                        username.getText().toString(), password.getText().toString(), passwordEdited);
+            }
+
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override public void afterTextChanged(Editable s) {
+                if (s == password.getText()) passwordEdited = true;
+                boolean inline = host.getText().toString().contains("@");
+                if (inline != masked) {
+                    masked = inline;
+                    host.setTransformationMethod(inline ? PasswordTransformationMethod.getInstance() : null);
+                }
+                ProxyConfig config = entered();
+                preview.setText(config == null || config.error() != null ? ""
+                        : config.type.label() + " · " + serverSummary(config));
+            }
+        }
+        Editor editor = new Editor();
+        for (EditText field : new EditText[]{host, port, username, password}) field.addTextChangedListener(editor);
+        editor.afterTextChanged(host.getText());
+
         TextView note = ui.createText("Body.Secondary", text(
-                "Можно вставить адрес целиком: http://host:8080, https://host:443, socks4://host:1080 или "
+                "Логин и пароль из ссылки заменяют оба поля. При смене сервера введите пароль заново. Примеры: http://host:8080, https://host:443, socks4://host:1080 или "
                         + "socks5://логин:пароль@host:1080. Для SOCKS4 используется только логин (user ID). Пароль "
                         + "хранится только на этом телефоне и не попадает в резервную копию настроек.",
-                "You can paste a whole address: http://host:8080, https://host:443, socks4://host:1080 or "
+                "Credentials in the URL override both fields. Re-enter the password for a different server. Examples: http://host:8080, https://host:443, socks4://host:1080 or "
                         + "socks5://user:password@host:1080. SOCKS4 uses the username only (user ID). The password "
                         + "stays on this phone and is never written to a settings backup."));
         note.setPadding(0, ui.dp(10), 0, 0);
@@ -174,31 +207,10 @@ final class ProxyRows {
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButtonKeepingOpen(activity.getString(android.R.string.ok), (dialog, which) -> {
-                    String typedHost = host.getText().toString().trim();
-                    String typedPort = port.getText().toString().trim();
-                    ProxyConfig entered;
-                    if (typedHost.contains("://") || typedHost.contains("@") || hasHostAndPort(typedHost)) {
-                        entered = ProxyConfig.parse(typedHost, current.type, true);
-                        if (entered == null) {
-                            Toast.makeText(activity, text(
-                                            "Не удалось разобрать адрес. Пример: socks5://логин:пароль@host:1080",
-                                            "Could not read the address. Example: socks5://user:password@host:1080"),
-                                    Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                    } else {
-                        int number;
-                        if (typedPort.isEmpty()) {
-                            number = current.type.defaultPort();
-                        } else {
-                            try {
-                                number = Integer.parseInt(typedPort);
-                            } catch (NumberFormatException ex) {
-                                number = -1;
-                            }
-                        }
-                        entered = ProxyConfig.of(current.type, typedHost, number,
-                                username.getText().toString().trim(), password.getText().toString());
+                    ProxyConfig entered = editor.entered();
+                    if (entered == null) {
+                        Toast.makeText(activity, problemText("host"), Toast.LENGTH_LONG).show();
+                        return;
                     }
                     String problem = entered.error();
                     if (problem != null) {
@@ -224,16 +236,6 @@ final class ProxyRows {
         TextView label = ui.createText("Body.Secondary", value);
         label.setPadding(0, ui.dp(8), 0, 0);
         return label;
-    }
-
-    /** True when the server field holds {@code host:port} or {@code [ipv6]:port} rather than a bare IPv6 address. */
-    private static boolean hasHostAndPort(String text) {
-        if (text.startsWith("[")) {
-            int end = text.indexOf(']');
-            return end > 1 && end + 2 <= text.length() && text.charAt(end + 1) == ':';
-        }
-        int colon = text.indexOf(':');
-        return colon > 0 && colon == text.lastIndexOf(':') && colon + 1 < text.length();
     }
 
     private String problemText(String problem) {
@@ -269,6 +271,10 @@ final class ProxyRows {
             return text("Не указан: нажмите, чтобы ввести сервер, порт и логин с паролем",
                     "Not set: tap to enter the server, port and login with password");
         }
+        return serverSummary(config) + text(" (нажмите, чтобы изменить)", " (tap to change)");
+    }
+
+    private String serverSummary(ProxyConfig config) {
         String auth;
         if (!config.hasCredentials()) {
             auth = text("без авторизации", "no authentication");
@@ -277,7 +283,7 @@ final class ProxyRows {
         } else {
             auth = text("логин: ", "username: ") + config.username + text(", пароль задан", ", password set");
         }
-        return config.authority() + " · " + auth + text(" (нажмите, чтобы изменить)", " (tap to change)");
+        return config.authority() + " · " + auth;
     }
 
     private static String typeExplanation(ProxyType type) {

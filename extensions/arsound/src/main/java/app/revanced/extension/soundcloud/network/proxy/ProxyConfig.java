@@ -154,6 +154,31 @@ public final class ProxyConfig {
         return new ProxyConfig(enabled, type, uriHost, port, username, password);
     }
 
+    /** A pasted authority supplies its own port. Explicit URL credentials replace the entire pair. */
+    public ProxyConfig fromEditor(String address, String portText, String user, String secret, boolean passwordEdited) {
+        address = address.trim();
+        int colon = address.lastIndexOf(':');
+        boolean combined = address.contains("://") || address.contains("@")
+                || (colon > 0 && (address.indexOf(':') == colon || address.charAt(colon - 1) == ']'));
+        ProxyConfig endpoint;
+        if (combined) {
+            endpoint = parse(address, type, enabled);
+            if (endpoint == null || address.contains("@")) return endpoint;
+        } else {
+            int number;
+            try {
+                number = portText.trim().isEmpty() ? type.defaultPort() : Integer.parseInt(portText.trim());
+            } catch (NumberFormatException invalid) {
+                number = -1;
+            }
+            endpoint = new ProxyConfig(enabled, type, address, number, "", "");
+        }
+        // Never forward a pre-filled password to another server, even when only the port changed.
+        boolean same = endpoint.host.equalsIgnoreCase(host) && endpoint.port == port && endpoint.type == type;
+        return new ProxyConfig(enabled, endpoint.type, endpoint.host, endpoint.port, user.trim(),
+                same || passwordEdited ? secret : "");
+    }
+
     private static ProxyType typeOfScheme(String scheme) {
         if (scheme == null) return null;
         switch (scheme.toLowerCase(Locale.ROOT)) {

@@ -12,6 +12,28 @@ import java.nio.charset.StandardCharsets;
 
 public class ProxyConfigTest {
     @Test
+    public void addressAndSeparateCredentialsRoundTrip() {
+        ProxyConfig saved = ProxyConfig.of(ProxyType.HTTP, "old.example", 8080, "alice", "old");
+        for (String address : new String[]{"proxy.example", "proxy.example:8111", "http://proxy.example:8111",
+                "[2001:db8::1]", "[2001:db8::1]:8111"}) {
+            ProxyConfig value = saved.fromEditor(address, "8111", "bob", "new", true);
+            assertTrue(value.isValid());
+            assertEquals(8111, value.port);
+            assertEquals("bob", value.username);
+            assertEquals("new", value.password);
+            assertEquals("", saved.fromEditor(address, "8111", "alice", "old", false).password);
+            assertEquals(value, value.fromEditor(value.host, "8111", "bob", "new", false));
+            assertEquals("", value.fromEditor(address, "8111", "bob", "", true).password);
+        }
+        assertEquals(saved, saved.fromEditor("old.example:8080", "", "alice", "old", false));
+        assertEquals("", saved.fromEditor("old.example:9999", "", "alice", "old", false).password);
+        assertEquals(ProxyConfig.of(ProxyType.SOCKS5, "proxy.example", 1080, "url", "p@ss"),
+                saved.fromEditor("socks5://url:p%40ss@proxy.example", "8111", "form", "secret", true));
+        assertEquals("", saved.fromEditor("http://url@proxy.example", "", "form", "secret", true).password);
+        assertNull(saved.fromEditor("https://bad host", "", "", "", false));
+    }
+
+    @Test
     public void everyProxyTypeHasItsStoredNameDefaultPortAndLabel() {
         assertEquals("http", ProxyType.HTTP.stored());
         assertEquals("https", ProxyType.HTTPS.stored());
