@@ -24,6 +24,7 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.player.PlayerSheet;
 import app.revanced.extension.soundcloud.shared.Dimens;
 import app.revanced.extension.soundcloud.theme.ArsoundTheme;
@@ -39,7 +40,7 @@ import app.revanced.extension.soundcloud.theme.ArsoundTheme;
  * {@link #bind} what the page shows now. It works only for the page of the playing track, only while the player is
  * open and the lyrics are on; otherwise it does nothing at all: no lookup, no frame callbacks.
  */
-final class LyricsLayer extends FrameLayout implements LyricsListView.Host, LyricsAi.Host {
+final class LyricsLayer extends FrameLayout implements LyricsListView.Host, LyricsAi.Host, LyricsSyncDock.Host {
     /** What the page shows. */
     private enum Phase {
         /** Nothing: another track's page, or the lyrics are off. */
@@ -101,7 +102,25 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     /** Whether the page shows the track that plays. */
     private boolean current;
     private Phase phase = Phase.IDLE;
+    /** Unadjusted words as fetched/stored; {@link #lyrics} holds {@link #baseLyrics} with {@link #timingAdjustment}. */
+    private Lyrics baseLyrics;
     private Lyrics lyrics;
+    private LyricsTiming.Adjustment timingAdjustment = LyricsTiming.Adjustment.NONE;
+    private int timingLoadToken;
+    private LyricsSyncDock syncDock;
+    private boolean syncDockOpen;
+    private String pendingSaveUrn;
+    private LyricsTiming.Adjustment pendingSaveAdjustment;
+    private final Runnable flushTimingSave = new Runnable() {
+        @Override
+        public void run() {
+            final String urn = pendingSaveUrn;
+            final LyricsTiming.Adjustment adj = pendingSaveAdjustment;
+            pendingSaveUrn = null;
+            pendingSaveAdjustment = null;
+            if (urn != null) Utils.runOnBackgroundThread(() -> LyricsTiming.save(urn, adj));
+        }
+    };
     /** The signature of the track whose words are loaded or on the way; null when none is wanted. */
     private String loadedSignature;
     private View displayed;
@@ -311,12 +330,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         shimmer.setVisibility(GONE);
         content.addView(shimmer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        toggle.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                LyricsManager.toggle();
-            }
-        });
+        LyricsHoldHelper.attach(toggle, LyricsManager::toggle, this::openSyncDock);
         page.addOnLayoutChangeListener(pageLayout);
 
         // The player opens by sliding: before the first slide is seen it is closed, or it opened without telling.
@@ -456,6 +470,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             toggle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(new OvershootInterpolator(2.2f)).start();
         }
         animateShown(LyricsManager.isVisible() ? 1f : 0f);
+        if (!LyricsManager.isVisible()) closeSyncDock(false);
         refresh();
     }
 
@@ -540,9 +555,13 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
 
     /** Drops the words of the track this page had, so the next track starts clean. */
     private void forgetWords() {
+        closeSyncDock(false);
+        timingLoadToken++;
         ai.release();
         loadedSignature = null;
+        baseLyrics = null;
         lyrics = null;
+        timingAdjustment = LyricsTiming.Adjustment.NONE;
         pendingWords = null;
         removeCallbacks(showShimmer);
         phase = Phase.IDLE;
@@ -551,6 +570,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
 
     /** The page is not the playing one any more: its words stay for a swipe back, a lookup or a message does not. */
     private void leaveCurrent() {
+        closeSyncDock(false);
         if (phase != Phase.LIST) forgetWords();
     }
 
@@ -693,6 +713,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             aiParams.topMargin = params.topMargin + Math.round(dp(12));
             aiParams.bottomMargin = params.bottomMargin;
             ai.view().setLayoutParams(aiParams);
+            updateSyncDockMargins(params.bottomMargin);
         }
         // Status messages stand above the middle of the page so the play button does not cover them.
         int height = Math.max(0, artwork.getHeight() - top - bottom);
@@ -826,10 +847,23 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             return;
         }
         pendingWords = null;
+        baseLyrics = words;
+        timingAdjustment = LyricsTiming.Adjustment.NONE;
         lyrics = words;
         phase = Phase.LIST;
         removeCallbacks(showShimmer);
-        Typeface face = title instanceof TextView ? ((TextView) title).getTypeface() : null;
+        bindList(words);
+        status.setClickable(false);
+        // Put at the singing line before it is seen, then faded in.
+        tick(false);
+        show(list);
+        updateLoop();
+        if (syncDock != null) syncDock.setState(timingAdjustment, words.lines.length > 0);
+        loadSavedTiming(info, words);
+    }
+
+    private void bindList(Lyrics words) {
+        Typeface face = titleFace();
         // Words a network heard can be heard again, in another language when the first answer was wrong.
         boolean neural = words.source == Lyrics.Source.NEURAL;
         boolean pasted = words.isPasted();
@@ -842,11 +876,133 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
                 pasted ? () -> {
                     if (forTrack != null) ai.removePasted(forTrack);
                 } : null);
-        status.setClickable(false);
-        // Put at the singing line before it is seen, then faded in.
-        tick(false);
-        show(list);
+    }
+
+    private Typeface titleFace() {
+        return title instanceof TextView ? ((TextView) title).getTypeface() : null;
+    }
+
+    private void loadSavedTiming(final TrackInfo track, final Lyrics expectedBase) {
+        if (track == null) return;
+        final int token = ++timingLoadToken;
+        Utils.runOnBackgroundThread(() -> {
+            LyricsTiming.Adjustment saved = LyricsTiming.load(track.urn);
+            if (saved == null || saved.isEmpty()) return;
+            Utils.runOnMainThread(() -> {
+                if (token != timingLoadToken || baseLyrics != expectedBase || info == null || !track.urn.equals(info.urn)) {
+                    return;
+                }
+                applyAdjustment(saved, false);
+            });
+        });
+    }
+
+    private void applyAdjustment(LyricsTiming.Adjustment next, boolean animate) {
+        timingAdjustment = next == null ? LyricsTiming.Adjustment.NONE : next;
+        if (baseLyrics == null) return;
+        Lyrics adjusted = LyricsTiming.apply(baseLyrics, timingAdjustment);
+        lyrics = adjusted;
+        if (!list.updateTimings(adjusted)) {
+            bindList(adjusted);
+        }
+        if (syncDock != null) syncDock.setState(timingAdjustment, baseLyrics.lines.length > 0);
+        tick(animate);
         updateLoop();
+    }
+
+    private void scheduleTimingSave(String urn, LyricsTiming.Adjustment adjustment) {
+        removeCallbacks(flushTimingSave);
+        pendingSaveUrn = urn;
+        pendingSaveAdjustment = adjustment;
+        postDelayed(flushTimingSave, 250L);
+    }
+
+    private void flushTimingSaveNow() {
+        removeCallbacks(flushTimingSave);
+        flushTimingSave.run();
+    }
+
+    private void openSyncDock() {
+        if (info == null || !current || !available()) return;
+        if (!LyricsManager.isVisible()) LyricsManager.setVisible(true);
+        if (syncDock == null) {
+            syncDock = new LyricsSyncDock(getContext(), titleFace(), this);
+            syncDock.setVisibility(GONE);
+            FrameLayout.LayoutParams contentParams = (FrameLayout.LayoutParams) content.getLayoutParams();
+            FrameLayout.LayoutParams dockParams = new FrameLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            int side = Math.round(dp(12));
+            dockParams.leftMargin = side;
+            dockParams.rightMargin = side;
+            dockParams.bottomMargin = contentParams.bottomMargin + Math.round(dp(6));
+            addView(syncDock, dockParams);
+        }
+        syncDockOpen = true;
+        syncDock.setState(timingAdjustment, baseLyrics != null && baseLyrics.lines.length > 0);
+        syncDock.showAnimated();
+    }
+
+    private void closeSyncDock(boolean animate) {
+        flushTimingSaveNow();
+        if (!syncDockOpen && (syncDock == null || syncDock.getVisibility() != VISIBLE)) return;
+        syncDockOpen = false;
+        if (syncDock == null) return;
+        if (animate) syncDock.hideAnimated(null);
+        else {
+            syncDock.animate().cancel();
+            syncDock.setVisibility(GONE);
+        }
+    }
+
+    private void updateSyncDockMargins(int bottomMargin) {
+        if (syncDock == null) return;
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) syncDock.getLayoutParams();
+        int next = bottomMargin + Math.round(dp(6));
+        if (p.bottomMargin != next) {
+            p.bottomMargin = next;
+            syncDock.setLayoutParams(p);
+        }
+    }
+
+    @Override
+    public void onOffsetChanged(long newOffsetMs) {
+        if (info == null) return;
+        LyricsTiming.Adjustment next = new LyricsTiming.Adjustment(newOffsetMs, timingAdjustment.customTimes);
+        applyAdjustment(next, true);
+        scheduleTimingSave(info.urn, next);
+    }
+
+    @Override
+    public void onResetTiming() {
+        if (info == null) return;
+        applyAdjustment(LyricsTiming.Adjustment.NONE, true);
+        scheduleTimingSave(info.urn, LyricsTiming.Adjustment.NONE);
+    }
+
+    @Override
+    public void onOpenLineEditor() {
+        if (info == null || lyrics == null || lyrics.lines.length == 0) return;
+        final TrackInfo track = info;
+        LyricsLineEditor.show(getContext(), track, lyrics, titleFace(), new LyricsLineEditor.Done() {
+            @Override
+            public void onSave(long[] editedTimes) {
+                if (info == null || !track.urn.equals(info.urn)) return;
+                LyricsTiming.Adjustment next = new LyricsTiming.Adjustment(0L, editedTimes);
+                applyAdjustment(next, true);
+                scheduleTimingSave(track.urn, next);
+            }
+
+            @Override
+            public void onResetAll() {
+                if (info == null || !track.urn.equals(info.urn)) return;
+                onResetTiming();
+            }
+        });
+    }
+
+    @Override
+    public void onCloseSyncDock() {
+        closeSyncDock(true);
     }
 
     private void hearAgain() {
@@ -931,6 +1087,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        closeSyncDock(false);
         LyricsManager.unregister(this);
         active = false;
         // A recognition under way must not hold this page, and the screen it is on, until it ends: the page lets it go.

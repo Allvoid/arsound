@@ -55,6 +55,8 @@ public final class SquarePlayerWidget extends AppWidgetProvider {
      */
     private static final SerialWork WORK = new SerialWork("arsound-square-widget");
     private static final AtomicInteger latest = new AtomicInteger();
+    /** Logs an oversized RemoteViews rejection once per process instead of crashing the app repeatedly. */
+    private static volatile boolean loggedOversizedWidget;
     /**
      * The longest side the cover is cut to for the square. SoundCloud hands the widget the cover in full size, and the
      * square sent it once more, serialized for the home screen; the square is never bigger than this on a screen.
@@ -134,6 +136,23 @@ public final class SquarePlayerWidget extends AppWidgetProvider {
             });
         } catch (Throwable ex) {
             Logger.printException(() -> "Square widget: could not update", ex);
+        }
+    }
+
+    /**
+     * Guards SoundCloud's own {@code AppWidgetManager.updateAppWidget(ComponentName, RemoteViews)} inside
+     * {@code PlayerWidgetPresenter.b}: oversized cover bitmaps on small screens trigger an
+     * {@code IllegalArgumentException} from the system widget service and crash the app.
+     */
+    public static void safeUpdateAppWidget(AppWidgetManager manager, ComponentName provider, RemoteViews views) {
+        if (manager == null || provider == null || views == null) return;
+        try {
+            manager.updateAppWidget(provider, views);
+        } catch (IllegalArgumentException ex) {
+            if (!loggedOversizedWidget) {
+                loggedOversizedWidget = true;
+                Logger.printException(() -> "Player widget update rejected by system", ex);
+            }
         }
     }
 

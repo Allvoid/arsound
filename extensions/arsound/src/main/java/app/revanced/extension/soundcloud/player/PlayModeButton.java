@@ -70,6 +70,23 @@ public final class PlayModeButton {
         queueManager = new WeakReference<>(manager);
     }
 
+    /**
+     * Injection point at the start of {@code PlayQueueManager.F()} (unshuffle). A rapid double-tap on the unshuffle
+     * button calls it a second time after the queue is already unshuffled, which throws {@code IllegalStateException}.
+     *
+     * @return {@code true} when the queue is already unshuffled and the call should be skipped.
+     */
+    public static boolean skipUnshuffleIfNotShuffled(Object manager) {
+        if (manager == null) return false;
+        try {
+            Object queue = PlayQueueApi.queue(manager);
+            return queue != null && !PlayQueueApi.isShuffled(queue);
+        } catch (Throwable ex) {
+            Logger.printDebug(() -> "Play mode: could not check shuffle state before unshuffle: " + ex);
+            return false;
+        }
+    }
+
     /** SoundCloud's queue manager, or null before it is made. */
     static Object queueManager() {
         return queueManager.get();

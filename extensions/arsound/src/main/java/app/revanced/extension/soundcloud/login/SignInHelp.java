@@ -1,11 +1,13 @@
 package app.revanced.extension.soundcloud.login;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
 
 import java.util.ArrayList;
@@ -56,11 +58,22 @@ final class SignInHelp {
                                     + "to us. The log now says where SoundCloud stopped and what it answered.")
                             + environmentHints(activity))
                     .setPositiveButton(Lang.text("Понятно", "OK"), null)
+                    .setNeutralButton(Lang.text("Сменить аккаунт в браузере", "Switch browser session"),
+                            (dialog, which) -> openBrowserLogout(activity))
                     .setNegativeButton(Lang.text("Сохранить логи", "Save logs"),
                             (dialog, which) -> LogExport.save(activity, false))
                     .show();
         } catch (RuntimeException ex) {
             Logger.printException(() -> "Sign-in: the help was not shown", ex);
+        }
+    }
+
+    /** Opens SoundCloud's sign-out page in the browser so a stuck auto-login session can be changed. */
+    private static void openBrowserLogout(Activity activity) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://soundcloud.com/logout")));
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "Sign-in: could not open browser sign-out page", ex);
         }
     }
 
@@ -152,6 +165,20 @@ final class SignInHelp {
         } catch (PackageManager.NameNotFoundException ignored) {
             // Not installed.
         }
+        hints.add(Lang.text(
+                "Если страница пишет «Our robots think you are a robot» (чаще при регистрации): смените сервер VPN "
+                        + "и отключите блокировщик рекламы, либо создайте аккаунт на soundcloud.com в обычном браузере "
+                        + "или через Google, а затем войдите здесь.",
+                "If the page says \"Our robots think you are a robot\" (most often during sign-up): switch the VPN "
+                        + "server and turn off any ad-blocker, or create the account on soundcloud.com in a regular "
+                        + "browser or via Google, then sign in here."));
+        hints.add(Lang.text(
+                "Если браузер сразу возвращает обратно и не даёт выбрать способ входа или регистрации — в нём "
+                        + "уже сохранён вход в SoundCloud. Нажмите «Сменить аккаунт в браузере» ниже (или очистите "
+                        + "cookie для soundcloud.com в браузере) и попробуйте снова.",
+                "If the browser immediately bounces back without letting you choose a sign-in or sign-up method, "
+                        + "it already has a saved SoundCloud session. Tap \"Switch browser session\" below (or clear "
+                        + "cookies for soundcloud.com in your browser) and try again."));
         hints.add(Lang.text(
                 "Если страница входа открылась на русском, отключите автоперевод страницы.",
                 "If the sign-in page is translated, turn the page translation off."));

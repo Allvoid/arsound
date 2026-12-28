@@ -257,6 +257,15 @@ public final class Rx {
         return map(observable, "Observable", "ObservableMap", mapper);
     }
 
+    /** Filters items emitted by an {@code Observable} without relying on R8-obfuscated operator names. */
+    public static Object filterObservable(Object observable, java.util.function.Predicate<Object> predicate) throws Exception {
+        ClassLoader loader = observable.getClass().getClassLoader();
+        Class<?> base = type(loader, CORE + "Observable");
+        Class<?> predicateClass = type(loader, FUNCTIONS + "Predicate");
+        Object rxPredicate = function(loader, "Predicate", args -> predicate.test(args[0]));
+        return find(base, false, "ObservableFilter", predicateClass).invoke(observable, rxPredicate);
+    }
+
     private static Object map(Object source, String baseName, String operatorName,
                               java.util.function.Function<Object, Object> mapper) throws Exception {
         ClassLoader loader = source.getClass().getClassLoader();

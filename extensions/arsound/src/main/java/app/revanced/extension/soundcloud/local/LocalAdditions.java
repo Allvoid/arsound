@@ -144,6 +144,62 @@ public final class LocalAdditions {
         return appendToTrackUrns(single, playlistUrn, true);
     }
 
+    private static volatile java.lang.reflect.Method playlistWithTracksUrnMethod;
+    private static volatile java.lang.reflect.Method playlistWithTracksTracksMethod;
+
+    /**
+     * Reads {@code PlaylistWithTracks.getTracks()} and appends the playlist's local additions and
+     * imported tracks in playback order. Called from {@code DefaultPlaylistEngagements}
+     * ({@code shufflePlay}, {@code playAll}, {@code playTrack}, {@code getSortedTracks}) so
+     * playlists whose tracks live only on this phone play and shuffle properly without altering
+     * playlist editors.
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Object> playbackTracksOf(Object playlistWithTracks) {
+        if (playlistWithTracks == null) return java.util.Collections.emptyList();
+        List<Object> baseTracks = java.util.Collections.emptyList();
+        try {
+            java.lang.reflect.Method getTracks = playlistWithTracksTracksMethod;
+            java.lang.reflect.Method getPlaylistUrn = playlistWithTracksUrnMethod;
+            if (getTracks == null || getPlaylistUrn == null) {
+                Class<?> type = playlistWithTracks.getClass();
+                getTracks = type.getMethod("getTracks");
+                getPlaylistUrn = type.getMethod("getPlaylistUrn");
+                playlistWithTracksTracksMethod = getTracks;
+                playlistWithTracksUrnMethod = getPlaylistUrn;
+            }
+            Object raw = getTracks.invoke(playlistWithTracks);
+            if (raw instanceof List) baseTracks = (List<Object>) raw;
+            Object playlistUrn = getPlaylistUrn.invoke(playlistWithTracks);
+            if (playlistUrn == null) return baseTracks;
+            Object combined = withLocalAdditions(
+                    String.valueOf(playlistUrn), baseTracks, playlistWithTracks.getClass().getClassLoader(), true);
+            return combined instanceof List ? (List<Object>) combined : baseTracks;
+        } catch (Exception ex) {
+            Logger.printException(() -> "Could not resolve playback tracks for playlist", ex);
+            return baseTracks;
+        }
+    }
+
+    /**
+     * Restores a plain or corrupted local-file urn ({@code sc-local:tracks:local_...} or
+     * {@code soundcloud:tracks:local_...}) into SoundCloud's runtime {@code LocalTrackUrn}.
+     * Called from {@code UrnKt.toTrack} and {@code UrnKt.toNullableTrack} so PlayQueue items
+     * restored from storage keep the {@code sc-local:} namespace required by player page matching.
+     */
+    public static Object toLocalTrack(Object urn) {
+        if (urn == null) return null;
+        if (Urns.isLocalTrackUrn(urn)) return urn;
+        try {
+            File file = Urns.decodeLocalFileUrn(String.valueOf(urn));
+            if (file == null) return null;
+            return Urns.forFile(urn.getClass().getClassLoader(), file);
+        } catch (Throwable ex) {
+            Logger.printDebug(() -> "Could not restore LocalTrackUrn for " + urn + ": " + ex);
+            return null;
+        }
+    }
+
     private static Object appendToTrackUrns(Object single, Object playlistUrn, boolean playback) {
         String key = String.valueOf(playlistUrn);
         try {

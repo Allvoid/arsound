@@ -1,6 +1,7 @@
 package app.revanced.extension.soundcloud.login;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -38,5 +39,27 @@ public class SignInAccountTest {
         assertNull(SignInAccount.alternateName(null, 1));
         assertNull(SignInAccount.alternateName("", 1));
         assertNull(SignInAccount.alternateName("name", 0));
+    }
+
+    @Test
+    public void fallbackStoreMatchesExactAccountNameAndType() {
+        assertTrue(FallbackAccountStore.isSameAccount("kirill-102535188", "com.kugou.viper.account",
+                "kirill-102535188", "com.kugou.viper.account"));
+        assertFalse(FallbackAccountStore.isSameAccount("kirill-102535188", "com.kugou.viper.account",
+                "other", "com.kugou.viper.account"));
+        assertFalse(FallbackAccountStore.isSameAccount("kirill-102535188", "com.kugou.viper.account",
+                "kirill-102535188", "com.arsound.app.account"));
+        assertFalse(FallbackAccountStore.isSameAccount(null, "com.kugou.viper.account",
+                "kirill-102535188", "com.kugou.viper.account"));
+        assertFalse(FallbackAccountStore.isSameAccount("", "com.kugou.viper.account",
+                "", "com.kugou.viper.account"));
+    }
+
+    @Test
+    public void fallbackStoreNamespacesUserDataAndAuthTokensSeparately() {
+        assertEquals("ud:currentUserId", FallbackAccountStore.userDataKey("currentUserId"));
+        assertEquals("at:access_token", FallbackAccountStore.authTokenKey("access_token"));
+        assertNull(FallbackAccountStore.userDataKey(null));
+        assertNull(FallbackAccountStore.authTokenKey(null));
     }
 }

@@ -93,7 +93,7 @@ final class SynonymTable {
                     "сердечко heart обложка cover плеер"},
             {"COVER",
                     "обложка обложки cover covers artwork арт",
-                    "цвет color плеер виджет трек картинка"},
+                    "цвет color плеер виджет трек картинка квадрат квадратная square обои"},
             {"PLAYLIST",
                     "плейлист плейлисты playlist playlists альбом album подборка",
                     "библиотека library порядок order импортированные трек"},

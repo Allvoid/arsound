@@ -74,12 +74,12 @@ final class LocalTrackLoader {
 
     /** The loaded track of an imported file, or null if it is not loaded yet or its file changed on disk. */
     static Object cached(Object urn) {
-        return urn == null ? null : CACHE.get(String.valueOf(urn), false);
+        return urn == null ? null : CACHE.get(Urns.cacheKey(urn), false);
     }
 
     /** Keep this row available across refreshes of a playlist or the likes. */
     static Object cachedForList(Object urn) {
-        return urn == null ? null : CACHE.get(String.valueOf(urn), true);
+        return urn == null ? null : CACHE.get(Urns.cacheKey(urn), true);
     }
 
     /** True once the track of an imported file is loaded and up to date, so a list can draw it right away. */
@@ -114,7 +114,7 @@ final class LocalTrackLoader {
         try {
             Object urn = app.revanced.extension.soundcloud.shared.Getters.get(track, "getTrackUrn");
             if (!Urns.isLocalFile(urn)) return;
-            String key = String.valueOf(urn);
+            String key = Urns.cacheKey(urn);
             if (CACHE.put(key, track, Urns.fileOf(urn), false)) LOAD_FAILED_AT.remove(key);
         } catch (Throwable ex) {
             Logger.printDebug(() -> "Could not cache local file track: " + ex);
@@ -181,7 +181,7 @@ final class LocalTrackLoader {
      */
     static Object loadWithin(Object repository, Method track, Object urn, Object strategy, long timeoutMs) {
         boolean locked = false;
-        String key = String.valueOf(urn);
+        String key = Urns.cacheKey(urn);
         // A timeout can leave the native read running. Return the slot only after that read ends.
         java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
         Runnable release = () -> {
@@ -244,7 +244,7 @@ final class LocalTrackLoader {
     }
 
     static void queue(Object repository, Method track, Object urn, Object strategy) {
-        String key = String.valueOf(urn);
+        String key = Urns.cacheKey(urn);
         // Being read right now (by a list that ran out of time): the read in flight brings it.
         if (CACHE.contains(key) || IN_FLIGHT.contains(key)) return;
         Long failedAt = LOAD_FAILED_AT.get(key);

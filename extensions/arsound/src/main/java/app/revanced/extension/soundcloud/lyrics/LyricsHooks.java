@@ -3,6 +3,7 @@ package app.revanced.extension.soundcloud.lyrics;
 import android.view.View;
 
 import app.revanced.extension.shared.Logger;
+import app.revanced.extension.soundcloud.player.AnimatedTrackCover;
 import app.revanced.extension.soundcloud.player.PlayerArtworkLayers;
 import app.revanced.extension.soundcloud.player.VersionsButton;
 
@@ -31,12 +32,22 @@ public final class LyricsHooks {
             if (page == null) return;
             // The versions button is the player's, not the lyrics': it is there whatever the lyrics are set to.
             VersionsButton.attach(page);
+            PlayerStateReader.TrackSnapshot snapshot = STATE_READER.readSnapshot(item);
+            if (snapshot != null) {
+                AnimatedTrackCover.onBind(page, snapshot.urn, snapshot.current);
+            } else {
+                AnimatedTrackCover.onBind(page, null, false);
+            }
             LyricsLayer layer = LyricsLayer.forPage(page);
             if (layer == null) {
                 LyricsLayer.hideButton(page);
                 return;
             }
-            if (!STATE_READER.read(item, layer)) layer.bind(null, null, null, 0, false);
+            if (snapshot != null) {
+                layer.bind(snapshot.urn, snapshot.title, snapshot.uploader, snapshot.durationMs, snapshot.current);
+            } else {
+                layer.bind(null, null, null, 0, false);
+            }
         } catch (Throwable ex) {
             Logger.printException(() -> "Lyrics: could not bind a player page", ex);
         }
@@ -54,6 +65,7 @@ public final class LyricsHooks {
             if (PlayerArtworkLayers.skipSlide(view, fraction)) return;
             View page = LyricsLayer.pageOf(view);
             if (page == null) return;
+            AnimatedTrackCover.onSlide(page, fraction);
             LyricsLayer layer = LyricsLayer.forPage(page);
             if (layer != null) layer.onSlide(fraction);
         } catch (Throwable ex) {

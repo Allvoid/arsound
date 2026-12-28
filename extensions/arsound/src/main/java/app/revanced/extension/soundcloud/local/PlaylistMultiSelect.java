@@ -575,8 +575,11 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
     private void openActionsMenu() {
         Context context = root.getContext();
         int count = selectedUrns.size();
+        boolean offerUnlike = shouldOfferUnlike();
         CharSequence[] items = {
-                text("Лайкнуть все (" + count + ")", "Like all (" + count + ")"),
+                offerUnlike
+                        ? text("Убрать лайки (" + count + ")", "Remove likes (" + count + ")")
+                        : text("Лайкнуть все (" + count + ")", "Like all (" + count + ")"),
                 text("Добавить все в плейлист (" + count + ")", "Add all to playlist (" + count + ")"),
                 text("Скачать выбранные (" + count + ")", "Download selected (" + count + ")"),
                 recycler == null ? text("Выбрать просмотренные треки", "Select viewed tracks")
@@ -586,13 +589,130 @@ final class PlaylistMultiSelect implements DragReorder.ModeHost {
         new ArsoundDialog(context)
                 .setTitle(text("Выбрано треков: " + count, "Selected tracks: " + count))
                 .setItems(items, (dialog, which) -> {
-                    if (which == 0) likeAllSelected(context);
-                    else if (which == 1) pickPlaylistAndAdd(context);
+                    if (which == 0) {
+                        if (offerUnlike) unlikeAllSelected(context);
+                        else likeAllSelected(context);
+                    } else if (which == 1) pickPlaylistAndAdd(context);
                     else if (which == 2) downloadAllSelected(context);
                     else if (which == 3) selectAllTracks();
                     else if (which == 4) reorder.exitMode();
                 })
                 .show();
+    }
+
+    private boolean shouldOfferUnlike() {
+        if (selectedUrns.isEmpty()) return false;
+        List<String> remote = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : selectedUrns.entrySet()) {
+            if (Urns.isLocalFile(entry.getValue())) {
+                try {
+                    java.io.File file = Urns.fileOf(entry.getValue());
+                    if (file == null || !ImportedLikes.isLiked(file)) return false;
+                } catch (Exception ex) {
+                    return false;
+                }
+            } else if (entry.getKey().startsWith("soundcloud:tracks:")) {
+                remote.add(entry.getKey());
+            } else {
+                return false;
+            }
+        }
+        if (remote.isEmpty()) return true;
+        try {
+            Set<String> liked = SoundCloudLikes.alreadyLiked(remote);
+            if (liked != null) return liked.size() == remote.size();
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Could not check liked status for selection: " + ex);
+        }
+        return isLikesScreen();
+    }
+
+    private boolean isLikesScreen() {
+        try {
+            Class<?> fmClass = Class.forName("androidx.fragment.app.FragmentManager", false,
+                    root.getClass().getClassLoader());
+            java.lang.reflect.Method find = fmClass.getMethod("findFragment", View.class);
+            Object fragment = find.invoke(null, root);
+            return fragment != null && fragment.getClass().getName().contains("TrackLikes");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void unlikeAllSelected(Context context) {
+        if (selectedUrns.isEmpty()) {
+            Toasts.showLong(context, text("Сначала выберите треки", "Select tracks first"));
+            return;
+        }
+        Map<String, Object> urns = new LinkedHashMap<>(selectedUrns);
+        if (urns.size() > 5) {
+            int count = urns.size();
+            new ArsoundDialog(context)
+                    .setTitle(text("Убрать лайки у " + count + " треков?", "Remove likes from " + count + " tracks?"))
+                    .setMessage(text("Выбранные треки будут удалены из «Ваших лайков».",
+                            "The selected tracks will be removed from \"Your likes\"."))
+                    .setPositiveButton(text("Убрать", "Remove"), (d, w) -> startUnlikeSelected(context, urns))
+                    .setNegativeButton(text("Отмена", "Cancel"), null)
+                    .show();
+            return;
+        }
+        startUnlikeSelected(context, urns);
+    }
+
+    private void startUnlikeSelected(Context context, Map<String, Object> urns) {
+        reorder.exitMode();
+        Toasts.showLong(context, text("Убираю лайки: " + urns.size() + "…", "Removing likes: " + urns.size() + "…"));
+        Context appContext = context.getApplicationContext();
+        Utils.runOnBackgroundThread(() -> {
+            int removed = 0;
+            int failed = 0;
+            boolean remoteNotReady = false;
+            try {
+                for (Map.Entry<String, Object> entry : urns.entrySet()) {
+                    String urn = entry.getKey();
+                    if (Urns.isLocalFile(entry.getValue())) {
+                        java.io.File file = Urns.fileOf(entry.getValue());
+                        if (file != null && ImportedLikes.setLiked(file, false)) removed++;
+                        else failed++;
+                    } else if (urn.startsWith("soundcloud:tracks:")) {
+                        if (!SoundCloudLikes.isReady()) {
+                            remoteNotReady = true;
+                            failed++;
+                            continue;
+                        }
+                        Throwable failure = SoundCloudLikes.unlike(urn);
+                        if (failure == null) removed++;
+                        else {
+                            Logger.printInfo(() -> "Multi-select unlike failed for " + urn + ": " + failure);
+                            failed++;
+                        }
+                        Thread.sleep(300);
+                    } else {
+                        failed++;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception ex) {
+                Logger.printException(() -> "Multi-select unlike failed", ex);
+                Toasts.showLongOnMainThread(appContext,
+                        text("Не удалось убрать лайки", "Could not remove likes"));
+                return;
+            }
+            HeartRefresh.emitAgain();
+            String msg;
+            if (remoteNotReady && removed == 0) {
+                msg = text("Сервис лайков ещё не готов, попробуйте чуть позже",
+                        "Like service is not ready yet, try again shortly");
+            } else if (failed == 0) {
+                msg = text("Убрано из лайков: " + removed, "Removed from likes: " + removed);
+            } else {
+                msg = text("Убрано из лайков: " + removed + ", ошибок: " + failed,
+                        "Removed from likes: " + removed + ", failed: " + failed);
+            }
+            Toasts.showLongOnMainThread(appContext, msg);
+        });
     }
 
     private void downloadAllSelected(Context context) {

@@ -149,8 +149,12 @@ public class Logger {
         return Utils.context == null || DEBUG.get();
     }
 
+    static boolean shouldShowErrorToast(boolean hasContext, boolean debugEnabled, boolean toastOnErrorEnabled) {
+        return hasContext && debugEnabled && toastOnErrorEnabled;
+    }
+
     private static boolean shouldShowErrorToast() {
-        return Utils.context != null && DEBUG_TOAST_ON_ERROR.get();
+        return shouldShowErrorToast(Utils.context != null, DEBUG.get(), DEBUG_TOAST_ON_ERROR.get());
     }
 
     private static boolean includeStackTrace() {

@@ -57,11 +57,25 @@ public final class SoundCloudLikes {
      * @return Null when it went through; what went wrong otherwise.
      */
     public static Throwable like(String urn) throws Exception {
+        return setLiked(urn, true);
+    }
+
+    /**
+     * Removes the like of one track, the way a tap on its filled heart does.
+     *
+     * @param urn The urn of the track, as {@code "soundcloud:tracks:123"}.
+     * @return Null when it went through; what went wrong otherwise.
+     */
+    public static Throwable unlike(String urn) throws Exception {
+        return setLiked(urn, false);
+    }
+
+    private static Throwable setLiked(String urn, boolean liked) throws Exception {
         Object current = toggler;
         if (current == null) return new IllegalStateException("No LikeToggler yet");
         Class<?> urnClass = Class.forName(URN, false, current.getClass().getClassLoader());
         Object answer = current.getClass().getMethod("toggleTrackLike", urnClass, boolean.class)
-                .invoke(current, trackUrn(urnClass, urn), true);
+                .invoke(current, trackUrn(urnClass, urn), liked);
         return Rx.awaitCompletable(answer, ANSWER_SECONDS, TimeUnit.SECONDS);
     }
 

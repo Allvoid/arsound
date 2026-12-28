@@ -18,10 +18,18 @@ import app.revanced.extension.shared.Utils;
  * cannot. The answers are remembered for a short while, because playback asks again and again while a queue loads.
  */
 final class OpenChecks {
-    /** How long the answer of opening a file stays good. */
+    /** How long a successful open answer stays good. */
     static final long GOOD_FOR_MS = 10_000;
+    /** How long a missing/unopenable row stays cached before trying again. */
+    static final long MISSING_GOOD_FOR_MS = 5 * 60_000L;
+    /** How long a permission-denied row (e.g. another app's DownloadProvider URI) stays cached. */
+    static final long DENIED_GOOD_FOR_MS = 30 * 60_000L;
 
-    /** When each row was last tried and what came of it: {time, 1 if it opened}. */
+    private static final int STATE_OK = 1;
+    private static final int STATE_FAILED = 0;
+    private static final int STATE_DENIED = -1;
+
+    /** When each row was last tried and what came of it: {time, STATE_*}. */
     private static final Map<String, long[]> openChecks = new ConcurrentHashMap<>();
     /** The rows that are being opened in the background right now, so a list that asks again does not queue the same check. */
     private static final Set<String> openChecking = ConcurrentHashMap.newKeySet();
@@ -43,15 +51,15 @@ final class OpenChecks {
         String key = uri.toString();
         long now = SystemClock.elapsedRealtime();
         long[] known = openChecks.get(key);
-        if (known != null && now - known[0] < GOOD_FOR_MS) return known[1] == 1;
+        if (known != null && isFresh(now, known[0], (int) known[1])) return known[1] == STATE_OK;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             // Before the check starts: the check must not be overwritten by the guess when it is quick.
             if (known == null) {
                 if (openChecks.size() > 4096) {
-                    // An answer past GOOD_FOR_MS is not read any more: it is dropped instead of kept for the process's life.
-                    openChecks.entrySet().removeIf(entry -> now - entry.getValue()[0] >= GOOD_FOR_MS);
+                    // An answer past its TTL is not read any more: it is dropped instead of kept for the process's life.
+                    openChecks.entrySet().removeIf(entry -> !isFresh(now, entry.getValue()[0], (int) entry.getValue()[1]));
                 }
-                openChecks.put(key, new long[]{now, 1});
+                openChecks.put(key, new long[]{now, STATE_OK});
             }
             if (openChecking.add(key)) {
                 Utils.runOnBackgroundThread(() -> {
@@ -62,24 +70,46 @@ final class OpenChecks {
                     }
                 });
             }
-            return known == null || known[1] == 1;
+            return known == null || known[1] == STATE_OK;
         }
         return opens(context, uri);
     }
 
+    static boolean isFresh(long now, long checkedAt, int state) {
+        return now >= checkedAt && now - checkedAt < ttlFor(state);
+    }
+
+    static long ttlFor(int state) {
+        if (state == STATE_OK) return GOOD_FOR_MS;
+        if (state == STATE_DENIED) return DENIED_GOOD_FOR_MS;
+        return MISSING_GOOD_FOR_MS;
+    }
+
+    static int stateForFailure(Throwable ex) {
+        return ex instanceof SecurityException ? STATE_DENIED : STATE_FAILED;
+    }
+
     private static boolean opens(Context context, Uri uri) {
-        boolean ok;
+        String key = uri.toString();
+        long[] previous = openChecks.get(key);
+        boolean wasOk = previous == null || previous[1] == STATE_OK;
+        int state;
         try (AssetFileDescriptor descriptor = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
-            ok = descriptor != null;
+            state = descriptor != null ? STATE_OK : STATE_FAILED;
         } catch (Exception ex) {
-            Logger.printInfo(() -> "Download index: cannot open " + uri + ": " + ex);
-            ok = false;
+            state = stateForFailure(ex);
+            if (wasOk) {
+                Logger.printInfo(() -> "Download index: cannot open " + uri + ": " + ex);
+            }
             // The listing may be out of date: the file can have been removed in a file manager. Not more often than a
             // listing is made anyway: each failed file of a list asked for a full listing of the folder.
-            DownloadIndex.refreshAsyncIfStale();
+            // A SecurityException on another app's DownloadProvider URI will not be fixed by re-listing.
+            if (state != STATE_DENIED) {
+                DownloadIndex.refreshAsyncIfStale();
+            }
         }
-        openChecks.put(uri.toString(), new long[]{SystemClock.elapsedRealtime(), ok ? 1 : 0});
-        return ok;
+        openChecks.put(key, new long[]{SystemClock.elapsedRealtime(), state});
+        return state == STATE_OK;
     }
 
     /** The files cannot be reached (a card that is out): the first tap on one of them already streams the track. */

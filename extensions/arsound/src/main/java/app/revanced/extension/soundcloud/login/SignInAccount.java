@@ -2,18 +2,28 @@ package app.revanced.extension.soundcloud.login;
 
 import android.accounts.Account;
 import android.accounts.AccountManager;
+import android.accounts.AccountManagerCallback;
+import android.accounts.AccountManagerFuture;
+import android.accounts.AuthenticatorDescription;
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.UserManager;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.concurrent.TimeUnit;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.shared.ArsoundDialog;
 import app.revanced.extension.soundcloud.shared.Lang;
+import app.revanced.extension.soundcloud.shared.Reflect;
 import app.revanced.extension.soundcloud.shared.Toasts;
 
 /**
@@ -21,11 +31,13 @@ import app.revanced.extension.soundcloud.shared.Toasts;
  * {@code misc/account/SignInAccountPatch}). Android can refuse it with a bare {@code false}: then SoundCloud shows only
  * "Could not sign in. Try again", although the token was already received.
  * <p>
- * Android 14 refuses ({@code AccountManagerService.addAccountInternal}) when the user is locked, when a row with the
- * same name and type is already in its database but hidden from the app (left over from an earlier install), when the
- * phone holds more than 100 accounts of all apps, or when its database does not take the row. Only the second can be
- * worked around from here: the account is put in under another name. The rest are explained to the user.
+ * Android 14 / HyperOS refuses ({@code AccountManagerService.addAccountInternal}) when the user is locked, when a row
+ * with the same name and type is already in its database but hidden from the app, when the phone holds more than 100
+ * accounts of all apps, or when the system account service fails to insert the row. First we retry under alternate
+ * names; if Android still refuses every name, we store the account in Arsound's private {@link FallbackAccountStore}
+ * and transparently serve SoundCloud's {@code AccountManager} reads/writes/removals from it so sign-in succeeds anyway.
  */
+@SuppressWarnings("unused")
 public final class SignInAccount {
     /** How many other names are tried after the usual one is refused. */
     static final int ALTERNATE_NAMES = 3;
@@ -36,6 +48,8 @@ public final class SignInAccount {
 
     /** The sign-in screen on top, to show the explanation over; set by {@link LoginLogsButton}. */
     private static WeakReference<Activity> signInScreen = new WeakReference<>(null);
+    /** SoundCloud's {@code AccountOperations} singleton, used to run {@code UserDataPurger} when removing a fallback account. */
+    private static volatile WeakReference<Object> accountOperationsRef = new WeakReference<>(null);
 
     private SignInAccount() {
     }
@@ -44,12 +58,26 @@ public final class SignInAccount {
         signInScreen = new WeakReference<>(activity);
     }
 
+    /** Injection point: remembers {@code AccountOperations} so fallback logout can invoke {@code UserDataPurger}. */
+    public static void onAccountOperationsCreated(Object accountOperations) {
+        if (accountOperations != null) accountOperationsRef = new WeakReference<>(accountOperations);
+    }
+
     /**
      * Injection point: replaces {@code AccountManager.addAccountExplicitly} in SoundCloud's sign-in. Returns the
-     * account that went in (the given one, or one under another name), or null when Android refused every name.
+     * account that went in (the given one, one under another name, or one kept in {@link FallbackAccountStore}),
+     * or null when neither Android nor local fallback could store it.
      */
     public static Account add(AccountManager manager, Account account, String password, Bundle extras) {
-        if (manager.addAccountExplicitly(account, password, extras)) return account;
+        Context context = Utils.getContext();
+        try {
+            if (manager.addAccountExplicitly(account, password, extras)) {
+                FallbackAccountStore.clear(context);
+                return account;
+            }
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "Sign-in: addAccountExplicitly threw", ex);
+        }
 
         Logger.printInfo(() -> "Sign-in: Android refused to add the account; " + describe(manager, account));
         for (int attempt = 1; attempt <= ALTERNATE_NAMES; attempt++) {
@@ -58,6 +86,7 @@ public final class SignInAccount {
             Account other = new Account(name, account.type);
             try {
                 if (manager.addAccountExplicitly(other, password, extras)) {
+                    FallbackAccountStore.clear(context);
                     Logger.printInfo(() -> "Sign-in: added under another name (" + name.length()
                             + " chars): Android keeps a hidden account under the usual one");
                     return other;
@@ -68,6 +97,10 @@ public final class SignInAccount {
             }
         }
         Logger.printInfo(() -> "Sign-in: Android refused every name too; " + describe(manager, account));
+        if (FallbackAccountStore.saveAccount(context, account)) {
+            Logger.printInfo(() -> "Sign-in: stored account in Arsound local fallback store");
+            return account;
+        }
         explainLater();
         return null;
     }
@@ -75,6 +108,161 @@ public final class SignInAccount {
     /** Injection point: SoundCloud's sign-in goes on as if {@code addAccountExplicitly} returned this. */
     public static boolean added(Object account) {
         return account != null;
+    }
+
+    /** Injection point: replaces {@code AccountManager.getAccountsByType} in SoundCloud's account code. */
+    public static Account[] getAccountsByType(AccountManager manager, String type) {
+        Account[] accounts = null;
+        try {
+            accounts = manager.getAccountsByType(type);
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "Sign-in: getAccountsByType failed", ex);
+        }
+        if (accounts != null && accounts.length > 0) return accounts;
+        Account fallback = FallbackAccountStore.getAccount(Utils.getContext(), type);
+        if (fallback != null) return new Account[]{fallback};
+        return accounts != null ? accounts : new Account[0];
+    }
+
+    /** Injection point: replaces {@code AccountManager.setUserData} in SoundCloud's account code. */
+    public static void setUserData(AccountManager manager, Account account, String key, String value) {
+        Context context = Utils.getContext();
+        if (FallbackAccountStore.owns(context, account)) {
+            FallbackAccountStore.setUserData(context, account, key, value);
+            return;
+        }
+        manager.setUserData(account, key, value);
+    }
+
+    /** Injection point: replaces {@code AccountManager.getUserData} in SoundCloud's account code. */
+    public static String getUserData(AccountManager manager, Account account, String key) {
+        Context context = Utils.getContext();
+        if (FallbackAccountStore.owns(context, account)) {
+            return FallbackAccountStore.getUserData(context, account, key);
+        }
+        return manager.getUserData(account, key);
+    }
+
+    /** Injection point: replaces {@code AccountManager.setAuthToken} in SoundCloud's account code. */
+    public static void setAuthToken(AccountManager manager, Account account, String authTokenType, String authToken) {
+        Context context = Utils.getContext();
+        if (FallbackAccountStore.owns(context, account)) {
+            FallbackAccountStore.setAuthToken(context, account, authTokenType, authToken);
+            return;
+        }
+        manager.setAuthToken(account, authTokenType, authToken);
+    }
+
+    /** Injection point: replaces {@code AccountManager.peekAuthToken} in SoundCloud's account code. */
+    public static String peekAuthToken(AccountManager manager, Account account, String authTokenType) {
+        Context context = Utils.getContext();
+        if (FallbackAccountStore.owns(context, account)) {
+            return FallbackAccountStore.peekAuthToken(context, account, authTokenType);
+        }
+        return manager.peekAuthToken(account, authTokenType);
+    }
+
+    /** Injection point: replaces {@code AccountManager.removeAccountExplicitly} in SoundCloud's account code. */
+    public static boolean removeAccountExplicitly(AccountManager manager, Account account) {
+        Context context = Utils.getContext();
+        if (FallbackAccountStore.owns(context, account)) {
+            FallbackAccountStore.clear(context);
+            return true;
+        }
+        return manager.removeAccountExplicitly(account);
+    }
+
+    /** Injection point: replaces {@code AccountManager.removeAccount} in SoundCloud's account code. */
+    @SuppressWarnings("deprecation")
+    public static AccountManagerFuture<Boolean> removeAccount(
+            AccountManager manager, Account account, AccountManagerCallback<Boolean> callback, Handler handler) {
+        Context context = Utils.getContext();
+        if (!FallbackAccountStore.owns(context, account)) {
+            return manager.removeAccount(account, callback, handler);
+        }
+        FallbackAccountStore.clear(context);
+        Logger.printInfo(() -> "Sign-in: removed fallback account, running user data purge");
+        triggerFallbackPurge();
+        AccountManagerFuture<Boolean> future = new CompletedAccountFuture();
+        if (callback != null) {
+            Handler target = handler != null ? handler : new Handler(Looper.getMainLooper());
+            target.post(() -> callback.run(future));
+        }
+        return future;
+    }
+
+    /** Injection point: skips system sync registration for a local fallback account that Android does not know about. */
+    public static void setIsSyncable(Account account, String authority, int syncable) {
+        if (FallbackAccountStore.owns(Utils.getContext(), account)) return;
+        ContentResolver.setIsSyncable(account, authority, syncable);
+    }
+
+    /** Injection point: skips system sync registration for a local fallback account. */
+    public static void setSyncAutomatically(Account account, String authority, boolean sync) {
+        if (FallbackAccountStore.owns(Utils.getContext(), account)) return;
+        ContentResolver.setSyncAutomatically(account, authority, sync);
+    }
+
+    /** Injection point: skips periodic sync registration for a local fallback account. */
+    public static void addPeriodicSync(Account account, String authority, Bundle extras, long pollFrequency) {
+        if (FallbackAccountStore.owns(Utils.getContext(), account)) return;
+        ContentResolver.addPeriodicSync(account, authority, extras, pollFrequency);
+    }
+
+    /**
+     * Runs SoundCloud's {@code UserDataPurger} when a fallback account is removed (Android's
+     * {@code AuthenticatorService.getAccountRemovalAllowed} is not invoked for accounts outside {@code AccountManager}).
+     */
+    private static void triggerFallbackPurge() {
+        Utils.runOnBackgroundThread(() -> {
+            try {
+                Object ops = accountOperationsRef.get();
+                if (ops == null) {
+                    Logger.printInfo(() -> "Sign-in: no AccountOperations reference for fallback purge");
+                    return;
+                }
+                Field purgerField = Reflect.field(ops.getClass(),
+                        f -> f.getType().getName().endsWith(".UserDataPurger"));
+                if (purgerField == null) return;
+                Object purger = purgerField.get(ops);
+                if (purger == null) return;
+                Method purgeMethod = Reflect.method(purger.getClass(),
+                        m -> m.getParameterTypes().length == 0
+                                && m.getReturnType().getName().contains("Completable"));
+                if (purgeMethod == null) return;
+                Object completable = purgeMethod.invoke(purger);
+                if (completable != null) AccountSwitch.subscribePurge(completable);
+            } catch (Throwable ex) {
+                Logger.printException(() -> "Sign-in: fallback user data purge failed", ex);
+            }
+        });
+    }
+
+    private static final class CompletedAccountFuture implements AccountManagerFuture<Boolean> {
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            return false;
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return false;
+        }
+
+        @Override
+        public boolean isDone() {
+            return true;
+        }
+
+        @Override
+        public Boolean getResult() {
+            return Boolean.TRUE;
+        }
+
+        @Override
+        public Boolean getResult(long timeout, TimeUnit unit) {
+            return Boolean.TRUE;
+        }
     }
 
     /**
@@ -96,6 +284,14 @@ public final class SignInAccount {
         try {
             text.append(", accounts of this type the app sees ").append(manager.getAccountsByType(account.type).length);
             text.append(", accounts of all apps the app sees ").append(manager.getAccounts().length);
+            boolean hasAuth = false;
+            for (AuthenticatorDescription desc : manager.getAuthenticatorTypes()) {
+                if (account.type != null && account.type.equals(desc.type)) {
+                    hasAuth = true;
+                    break;
+                }
+            }
+            text.append(", authenticator registered ").append(hasAuth);
         } catch (RuntimeException ex) {
             text.append(", accounts not readable: ").append(ex.getClass().getSimpleName());
         }
@@ -104,6 +300,7 @@ public final class SignInAccount {
             UserManager users = context == null ? null : (UserManager) context.getSystemService(Context.USER_SERVICE);
             if (users != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 text.append(", user unlocked ").append(users.isUserUnlocked());
+                text.append(", disallow modify ").append(users.hasUserRestriction(UserManager.DISALLOW_MODIFY_ACCOUNTS));
             }
         } catch (RuntimeException ignored) {
         }

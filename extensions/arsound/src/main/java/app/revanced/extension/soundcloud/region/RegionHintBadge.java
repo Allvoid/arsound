@@ -38,20 +38,30 @@ final class RegionHintBadge extends FrameLayout {
 
     private final TextView mark;
     private final Runnable wiggle = this::wiggle;
+    private RegionHintText.Reason reason;
     private ValueAnimator animator;
     private boolean hidden;
 
     RegionHintBadge(Context context) {
+        this(context, RegionHintText.Reason.UNKNOWN);
+    }
+
+    RegionHintBadge(Context context, RegionHintText.Reason reason) {
         super(context);
+        this.reason = reason == null ? RegionHintText.Reason.UNKNOWN : reason;
         setClipChildren(false);
         setClipToPadding(false);
         setPadding(dp(context, GAP_DP), 0, dp(context, GAP_DP), 0);
         int accent = ArsoundTheme.palette(context, "special");
         mark = HelpBadge.create(context, accent, RegionHintText.badgeDescription(Lang.russian()));
         // The tap of the mark is its own; this one is for the room around it.
-        mark.setOnClickListener(v -> RegionHintDialog.show(context));
-        setOnClickListener(v -> RegionHintDialog.show(context));
+        mark.setOnClickListener(v -> RegionHintDialog.show(context, this.reason));
+        setOnClickListener(v -> RegionHintDialog.show(context, this.reason));
         addView(mark, new LayoutParams(dp(context, MARK_DP), dp(context, MARK_DP), Gravity.CENTER_VERTICAL));
+    }
+
+    void setReason(RegionHintText.Reason reason) {
+        this.reason = reason == null ? RegionHintText.Reason.UNKNOWN : reason;
     }
 
     /** Hides every badge on screen. A badge shown later is not made at all while the hint is off. */

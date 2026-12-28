@@ -6,8 +6,12 @@ import app.arsound.patches.soundcloud.misc.resources.ensureValuesFile
 import app.arsound.util.ResourceGroup
 import app.arsound.util.copyResources
 import app.arsound.util.getNode
+import app.arsound.util.indexOfFirstInstruction
 import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstruction
+import app.revanced.patcher.extensions.getInstruction
+import app.revanced.patcher.extensions.methodReference
+import app.revanced.patcher.extensions.replaceInstruction
 import app.revanced.patcher.gettingFirstMethodDeclaratively
 import app.revanced.patcher.name
 import app.revanced.patcher.parameterTypes
@@ -15,6 +19,8 @@ import app.revanced.patcher.patch.BytecodePatchContext
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patcher.returnType
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 
 private const val EXTENSION_CLASS = "app.revanced.extension.soundcloud.widget.SquarePlayerWidget"
 private const val EXTENSION_CLASS_DESCRIPTOR = "Lapp/revanced/extension/soundcloud/widget/SquarePlayerWidget;"
@@ -91,9 +97,33 @@ val squarePlayerWidgetPatch = bytecodePatch {
     compatibleWith("com.soundcloud.android"(SOUNDCLOUD_VERSION))
 
     apply {
-        pushPlayerWidgetMethod.addInstruction(
-            0,
-            "invoke-static { p0, p1 }, $EXTENSION_CLASS_DESCRIPTOR->onPlayerWidget(Ljava/lang/Object;Landroid/widget/RemoteViews;)V",
-        )
+        pushPlayerWidgetMethod.apply {
+            // Wrap SoundCloud's own updateAppWidget(ComponentName, RemoteViews) so an oversized cover bitmap does
+            // not crash the app inside AppWidgetServiceImpl.
+            val updateIndex = indexOfFirstInstruction {
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.let {
+                    it.definingClass == "Landroid/appwidget/AppWidgetManager;" &&
+                        it.name == "updateAppWidget" &&
+                        it.returnType == "V" &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf(
+                            "Landroid/content/ComponentName;",
+                            "Landroid/widget/RemoteViews;",
+                        )
+                } == true
+            }
+            if (updateIndex >= 0) {
+                val call = getInstruction<FiveRegisterInstruction>(updateIndex)
+                replaceInstruction(
+                    updateIndex,
+                    "invoke-static { v${call.registerC}, v${call.registerD}, v${call.registerE} }, " +
+                        "$EXTENSION_CLASS_DESCRIPTOR->safeUpdateAppWidget(" +
+                        "Landroid/appwidget/AppWidgetManager;Landroid/content/ComponentName;Landroid/widget/RemoteViews;)V",
+                )
+            }
+            addInstruction(
+                0,
+                "invoke-static { p0, p1 }, $EXTENSION_CLASS_DESCRIPTOR->onPlayerWidget(Ljava/lang/Object;Landroid/widget/RemoteViews;)V",
+            )
+        }
     }
 }

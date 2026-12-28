@@ -115,6 +115,52 @@ public final class ClientProfiles {
         return found;
     }
 
+    /**
+     * Resolves an unencrypted 30-second preview stream URL (progressive MP3 first, then HLS) for a snipped
+     * Go/Go+ track via the public web API. SoundCloud's mobile stream selector may return a DRM URL that fails
+     * with HTTP 404 without a subscription licence.
+     */
+    public static String resolvePreviewUrl(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return null;
+        try {
+            String clientId = clientId();
+            if (clientId == null) return null;
+            String userAgent = USER_AGENTS[0];
+            String body = get("https://api-v2.soundcloud.com/tracks/" + trackId + "?client_id=" + clientId,
+                    userAgent, clientId);
+            if (body == null) return null;
+            JSONObject track = new JSONObject(body);
+            String authorization = track.optString("track_authorization");
+            JSONObject media = track.optJSONObject("media");
+            org.json.JSONArray transcodings = media == null ? null : media.optJSONArray("transcodings");
+            if (transcodings == null) return null;
+
+            String hlsEndpoint = null;
+            String progressiveEndpoint = null;
+            for (int i = 0; i < transcodings.length(); i++) {
+                JSONObject t = transcodings.optJSONObject(i);
+                if (t == null || !t.optBoolean("snipped")) continue;
+                String endpoint = t.optString("url", "");
+                if (endpoint.isEmpty()) continue;
+                JSONObject format = t.optJSONObject("format");
+                String protocol = format == null ? "" : format.optString("protocol", "");
+                String mime = format == null ? "" : format.optString("mime_type", "");
+                if ("progressive".equals(protocol) && mime.contains("mpeg")) {
+                    progressiveEndpoint = endpoint;
+                    break;
+                } else if ("hls".equals(protocol) && hlsEndpoint == null) {
+                    hlsEndpoint = endpoint;
+                }
+            }
+            String chosen = progressiveEndpoint != null ? progressiveEndpoint : hlsEndpoint;
+            if (chosen == null) return null;
+            return resolveStream(chosen, clientId, authorization, userAgent);
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Preview stream lookup failed for " + trackId + ": " + ex);
+            return null;
+        }
+    }
+
     /** A track found by the web search. */
     public static final class FoundTrack {
         public final String id;

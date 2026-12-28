@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
  * and the media store's " (1)" before the extension. The track id is in the name, so such a file belongs to its
  * track without asking the network.
  */
-final class EarlierDownloadNames {
+public final class EarlierDownloadNames {
     private static final Pattern ID_NAME = Pattern.compile("^soundcloud-(\\d+)(?:-\\d+)*(?: \\(\\d+\\))?\\.(?:m4a|mp3|aac|opus)$");
     private static final Pattern COPY_SUFFIX = Pattern.compile(" \\((\\d+)\\)(?=\\.[^.]*$)");
 
@@ -16,7 +16,7 @@ final class EarlierDownloadNames {
     }
 
     /** The id of the track the file is named after; null for any other name. */
-    static String trackIdOf(String fileName) {
+    public static String trackIdOf(String fileName) {
         Matcher matcher = ID_NAME.matcher(fileName);
         return matcher.matches() ? matcher.group(1) : null;
     }

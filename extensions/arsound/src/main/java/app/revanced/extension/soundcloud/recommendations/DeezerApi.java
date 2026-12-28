@@ -72,8 +72,14 @@ final class DeezerApi {
             } catch (JSONException ex) {
                 throw new IOException("Deezer sent a reply that is not JSON, HTTP " + code);
             }
-            // Deezer answers 200 with an "error" object for a wrong request.
-            if (json.has("error")) throw new IOException("Deezer error: " + json.optJSONObject("error"));
+            // Deezer answers 200 with an "error" object for a wrong request or missing artist radio (code 800).
+            if (json.has("error")) {
+                JSONObject error = json.optJSONObject("error");
+                if (error != null && error.optInt("code") == 800) {
+                    return new JSONObject();
+                }
+                throw new IOException("Deezer error: " + error);
+            }
             if (code / 100 != 2) throw new IOException("Deezer HTTP " + code);
             return json;
         } finally {

@@ -88,6 +88,22 @@ private val BytecodePatchContext.librarySectionsMethod by gettingFirstMethodDecl
     )
 }
 
+/** Handles tapping play on a track in lists, search suggestions, and profiles; routes UPSELLABLE to the paywall. */
+private val BytecodePatchContext.defaultTrackEngagementsPlayMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/libs/engagements/DefaultTrackEngagements;")
+    name("play")
+    parameterTypes("Lcom/soundcloud/android/foundation/actions/models/PlayParams;")
+    returnType("Lio/reactivex/rxjava3/core/Single;")
+}
+
+/** Filters blocked and snipped tracks out when building a PlayQueue. */
+private val BytecodePatchContext.playQueueFilterMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/features/playqueue/PlayQueueFactory;")
+    name("c")
+    parameterTypes("Ljava/util/List;", "I", "Lcom/soundcloud/android/foundation/domain/playqueue/RepeatMode;")
+    returnType("Lcom/soundcloud/android/foundation/playqueue/PlayQueue\$Simple;")
+}
+
 private val emptyActivityPatch = resourcePatch {
     apply {
         document("AndroidManifest.xml").use { document ->
@@ -155,6 +171,41 @@ internal val paywallScreensPatch = bytecodePatch {
             "invoke-static { p0 }, $HIDE_PAYWALL_DESCRIPTOR->hidePaywall(Landroid/app/Activity;)Z",
             GuardExit.ReturnVoid,
         )
+
+        // When the paywall is hidden, tapping a Go/Go+ track should play its 30s preview instead of doing nothing.
+        defaultTrackEngagementsPlayMethod.apply {
+            val availabilityCall = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    (this as ReferenceInstruction).reference.toString() ==
+                    "Lcom/soundcloud/android/foundation/domain/tracks/TrackAccess;->getAvailability()" +
+                    "Lcom/soundcloud/android/foundation/domain/tracks/Availability;"
+            }
+            val resultReg = getInstruction<OneRegisterInstruction>(availabilityCall + 1).registerA
+            addInstructions(
+                availabilityCall + 2,
+                """
+                    invoke-static { v$resultReg, p1 }, $HIDE_PAYWALL_DESCRIPTOR->allowGoPlusPreview(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+                    move-result-object v$resultReg
+                    check-cast v$resultReg, Lcom/soundcloud/android/foundation/domain/tracks/Availability;
+                """,
+            )
+        }
+        playQueueFilterMethod.apply {
+            val snippedCall = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    (this as ReferenceInstruction).reference.toString() ==
+                    "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem\$Playable\$Track;->getSnipped()Z"
+            }
+            val itemReg = getInstruction<com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction>(snippedCall).registerC
+            val resultReg = getInstruction<OneRegisterInstruction>(snippedCall + 1).registerA
+            addInstructions(
+                snippedCall + 2,
+                """
+                    invoke-static { v$resultReg, v$itemReg }, $HIDE_PAYWALL_DESCRIPTOR->filterSnippedForPreview(ZLjava/lang/Object;)Z
+                    move-result v$resultReg
+                """,
+            )
+        }
 
         // The Upgrade tab: an explanation instead of the shop that cannot sell anything here.
         paywallFragmentCreateViewMethod.insertGuard(

@@ -28,25 +28,49 @@ final class PlayerStateReader {
     private Method getUrn;
     private Method getContent;
 
-    /** Hands the track of the page's state to the layer. @return False if the state holds no track. */
-    boolean read(Object item, LyricsLayer layer) throws Exception {
-        if (item == null) return false;
+    /** Hands the track of the page's state to the layer (and returns its URN/current flag). */
+    static final class TrackSnapshot {
+        final String urn;
+        final String title;
+        final String uploader;
+        final long durationMs;
+        final boolean current;
+
+        TrackSnapshot(String urn, String title, String uploader, long durationMs, boolean current) {
+            this.urn = urn;
+            this.title = title;
+            this.uploader = uploader;
+            this.durationMs = durationMs;
+            this.current = current;
+        }
+    }
+
+    /** Reads the track from the page's state; returns null if the state holds no track. */
+    TrackSnapshot readSnapshot(Object item) throws Exception {
+        if (item == null) return null;
         Class<?> type = item.getClass();
-        if (type == trackless) return false;
+        if (type == trackless) return null;
         if (type != stateClass && !resolve(type)) {
             trackless = type;
-            return false;
+            return null;
         }
         Object track = trackField.get(item);
-        if (track == null) return false;
+        if (track == null) return null;
         resolveTrackAccess();
         Object urn = getUrn.invoke(track);
-        if (urn == null) return false;
+        if (urn == null) return null;
         String content = (String) getContent.invoke(urn);
-        if (content == null) return false;
+        if (content == null) return null;
         boolean current = currentField != null && currentField.getBoolean(item);
-        layer.bind(content, (String) getTitle.invoke(track), (String) getCreator.invoke(track),
+        return new TrackSnapshot(content, (String) getTitle.invoke(track), (String) getCreator.invoke(track),
                 (long) getDuration.invoke(track), current);
+    }
+
+    /** Hands the track of the page's state to the layer. @return False if the state holds no track. */
+    boolean read(Object item, LyricsLayer layer) throws Exception {
+        TrackSnapshot snap = readSnapshot(item);
+        if (snap == null) return false;
+        layer.bind(snap.urn, snap.title, snap.uploader, snap.durationMs, snap.current);
         return true;
     }
 

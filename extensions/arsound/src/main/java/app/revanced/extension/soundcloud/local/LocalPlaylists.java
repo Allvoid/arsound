@@ -10,8 +10,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import app.revanced.extension.shared.Logger;
@@ -49,6 +51,36 @@ public final class LocalPlaylists {
     public static boolean isLocal(Object urn) {
         String text = String.valueOf(urn);
         return IMPORTED.equals(text) || FOR_YOU.equals(text) || SAVED_QUEUE.equals(text);
+    }
+
+    /**
+     * Removes local-only playlist urns before a batch network fetch so SoundCloud never queries them
+     * or writes tombstones when the server omits them.
+     */
+    public static Set<?> withoutLocalUrns(Set<?> urns) {
+        if (urns == null || urns.isEmpty()) return urns;
+        boolean hasLocal = false;
+        for (Object urn : urns) {
+            if (isLocal(urn)) {
+                hasLocal = true;
+                break;
+            }
+        }
+        if (!hasLocal) return urns;
+        Set<Object> remote = new LinkedHashSet<>();
+        for (Object urn : urns) {
+            if (!isLocal(urn)) remote.add(urn);
+        }
+        return remote;
+    }
+
+    /** True when the set is non-empty and every urn belongs to a local-only playlist. */
+    public static boolean containsOnlyLocalUrns(Set<?> urns) {
+        if (urns == null || urns.isEmpty()) return false;
+        for (Object urn : urns) {
+            if (!isLocal(urn)) return false;
+        }
+        return true;
     }
 
     /**

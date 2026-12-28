@@ -33,6 +33,14 @@ public final class CurrentPlayState {
         return now != null && (now.c() || now.i());
     }
 
+    /** Whether the given track urn is the one currently playing or buffering in the media session. */
+    public static boolean isActiveTrack(Object urn) {
+        PlayState now = latest;
+        if (urn == null || now == null || (!now.c() && !now.i())) return false;
+        Object active = now.p();
+        return active != null && String.valueOf(urn).equals(String.valueOf(active));
+    }
+
     /**
      * Injection point. The play state a track's page is bound with.
      *

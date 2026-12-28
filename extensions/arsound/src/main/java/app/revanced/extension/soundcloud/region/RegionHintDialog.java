@@ -41,6 +41,10 @@ final class RegionHintDialog {
     }
 
     static void show(Context context) {
+        show(context, RegionHintText.Reason.UNKNOWN);
+    }
+
+    static void show(Context context, RegionHintText.Reason reason) {
         try {
             Context host = windowContext(context);
             boolean russian = Lang.russian();
@@ -53,7 +57,7 @@ final class RegionHintDialog {
             content.setTag(ArsoundDialog.KEEP_COLORS);
             content.setOrientation(LinearLayout.VERTICAL);
             content.setPadding(dp(host, 24), 0, dp(host, 24), 0);
-            for (RegionHintText.Paragraph paragraph : RegionHintText.paragraphs(russian)) {
+            for (RegionHintText.Paragraph paragraph : RegionHintText.paragraphs(reason, russian)) {
                 content.addView(paragraph(host, paragraph, primary, secondary));
             }
             TextView note = text(host, "Body.Secondary", RegionHintText.bringBack(russian), secondary, 13);
@@ -67,7 +71,7 @@ final class RegionHintDialog {
             box.setButtonTintList(ColorStateList.valueOf(accent));
 
             new ArsoundDialog(host)
-                    .setTitle(RegionHintText.title(russian))
+                    .setTitle(RegionHintText.title(reason, russian))
                     .setView(content)
                     .setButtonsStart(box)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> {

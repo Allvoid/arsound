@@ -44,7 +44,11 @@ final class LyricsManager {
     }
 
     static void toggle() {
-        boolean visible = !isVisible();
+        setVisible(!isVisible());
+    }
+
+    static void setVisible(boolean visible) {
+        if (visible == isVisible()) return;
         Settings.putBoolean(Settings.LYRICS_VISIBLE, visible);
         if (!visible) cancelLoading();
         for (LyricsLayer layer : layers()) {
@@ -87,6 +91,7 @@ final class LyricsManager {
         Utils.runOnMainThread(new Runnable() {
             @Override
             public void run() {
+                app.revanced.extension.soundcloud.player.AnimatedTrackCover.onClockChanged(LyricsClock.urn());
                 for (LyricsLayer layer : layers()) {
                     try {
                         layer.onClockChanged();

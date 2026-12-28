@@ -105,9 +105,13 @@ final class WaveBuilder {
 
         // The playing track weighs lightly so it does not lock the wave onto one artist; likes and heard tracks provide variety.
         Map<String, Integer> pool = new LinkedHashMap<>();
-        if (playing != null && !ledger.isSkipped(playing) && !disliked.contains(playing)) pool.put(playing, 2);
+        if (playing != null && TrackUrn.isTrack(playing) && !ledger.isSkipped(playing) && !disliked.contains(playing)) {
+            pool.put(playing, 2);
+        }
         for (String urn : ledger.heardNewestFirst()) {
-            if (!hardNever.contains(urn) && !pool.containsKey(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 2);
+            if (TrackUrn.isTrack(urn) && !hardNever.contains(urn) && !pool.containsKey(urn) && !isDislikedCopy(urn, dislikedSongs)) {
+                pool.put(urn, 2);
+            }
         }
         for (String urn : likes) {
             if (!hardNever.contains(urn) && !isDislikedCopy(urn, dislikedSongs)) pool.put(urn, 3);
@@ -334,6 +338,7 @@ final class WaveBuilder {
     /** What one source offers for one seed track. */
     private List<WaveMixer.Offer> ask(WaveSource source, String seed) throws Exception {
         List<WaveMixer.Offer> offers = new ArrayList<>();
+        if (!TrackUrn.isTrack(seed)) return offers;
         String id = seed.substring(seed.lastIndexOf(':') + 1);
         switch (source) {
             case SOUNDCLOUD:
@@ -361,8 +366,9 @@ final class WaveBuilder {
 
     /** The tracks SoundCloud calls related to the seed. */
     private static List<String> relatedOnSoundCloud(String id) throws Exception {
-        String[] response = DownloadTrackPatch.apiGet("https://api-v2.soundcloud.com/tracks/" + id + "/related?limit=30");
         List<String> urns = new ArrayList<>();
+        if (id == null || id.isEmpty() || id.startsWith("local_")) return urns;
+        String[] response = DownloadTrackPatch.apiGet("https://api-v2.soundcloud.com/tracks/" + id + "/related?limit=30");
         if (response[1] == null) return urns;
         JSONArray tracks = new JSONObject(response[1]).optJSONArray("collection");
         for (int i = 0; tracks != null && i < tracks.length(); i++) {

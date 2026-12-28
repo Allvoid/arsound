@@ -6,6 +6,7 @@ import android.net.Uri;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -23,6 +24,8 @@ import app.revanced.extension.soundcloud.network.StreamText;
  */
 final class CoverImages {
     private static final String EXTENSION = ".jpg";
+    static final String VIDEO_EXTENSION = ".vid";
+    static final String ANIM_EXTENSION = ".anim";
     /** The longest side of a stored cover. */
     private static final int MAX_SIDE = 1280;
     /** The longest side a picture may have while it is decoded: a picture of an extreme shape (very wide or very
@@ -46,6 +49,19 @@ final class CoverImages {
 
     static boolean isCoverFile(File file) {
         return file.getName().endsWith(EXTENSION);
+    }
+
+    static boolean isAnimatedCoverFile(File file) {
+        String name = file.getName();
+        return name.endsWith(VIDEO_EXTENSION) || name.endsWith(ANIM_EXTENSION);
+    }
+
+    static boolean isVideoFileName(String name) {
+        return name != null && name.endsWith(VIDEO_EXTENSION);
+    }
+
+    static File animatedCoverFile(File directory, String fileName) {
+        return new File(directory, fileName);
     }
 
     /** The hash a cover file is named by. */
@@ -161,6 +177,20 @@ final class CoverImages {
     static String hash(byte[] bytes) throws Exception {
         StringBuilder hex = new StringBuilder();
         for (byte b : MessageDigest.getInstance("SHA-1").digest(bytes)) hex.append(String.format(Locale.ROOT, "%02x", b));
+        return hex.toString();
+    }
+
+    /** Streaming SHA-1 of a file so large videos are hashed without loading them into memory. */
+    static String hashFile(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-1");
+        byte[] buffer = new byte[64 * 1024];
+        try (InputStream input = new FileInputStream(file)) {
+            for (int read; (read = input.read(buffer)) != -1; ) {
+                digest.update(buffer, 0, read);
+            }
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
         return hex.toString();
     }
 }

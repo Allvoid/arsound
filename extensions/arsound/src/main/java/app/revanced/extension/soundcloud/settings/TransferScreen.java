@@ -254,7 +254,34 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
             dailyRow.setVisibility(checked ? View.VISIBLE : View.GONE);
             if (!checked) daily.setChecked(false);
         });
+        TextView note = option.getChildCount() > 2 && option.getChildAt(2) instanceof TextView
+                ? (TextView) option.getChildAt(2) : null;
+        if (note != null) {
+            daily.setOnCheckedChangeListener((button, checked) -> note.setText(likeNote(checked)));
+        }
         return new LikeOptions(like, daily, option);
+    }
+
+    private static String likeNote(boolean daily) {
+        if (daily) {
+            return text("Для тех, кто слушает через лайки. Они видны в вашем профиле SoundCloud, плейлист остаётся "
+                            + "приватным.\n\nВсе найденные треки добавятся в очередь и будут лайкаться автоматически "
+                            + "по " + TransferJob.LIKE_LIMIT + " за любые 24 часа, пока не пролайкаются все (работает, "
+                            + "пока приложение запущено).",
+                    "For those who listen through their likes. They show on your SoundCloud profile, the playlist stays "
+                            + "private.\n\nAll tracks found join the queue and are liked automatically, "
+                            + TransferJob.LIKE_LIMIT + " in any 24 hours, until all of them are liked (runs while the "
+                            + "app is running).");
+        }
+        return text("Для тех, кто слушает через лайки. Они видны в вашем профиле SoundCloud, плейлист остаётся "
+                        + "приватным.\n\nSoundCloud ограничивает число лайков в сутки, а при превышении запрещает аккаунту "
+                        + "лайкать на время, и свои лайки тоже перестают сохраняться. Поэтому за один перенос ставится не "
+                        + "больше " + TransferJob.LIKE_LIMIT + " лайков, с начала списка; остальные треки лежат в плейлисте.",
+                "For those who listen through their likes. They show on your SoundCloud profile, the playlist stays "
+                        + "private.\n\nSoundCloud limits the likes of an account per day and, when it is passed, bars the "
+                        + "account from liking for a while: your own likes are then not kept either. So one transfer gives "
+                        + "at most " + TransferJob.LIKE_LIMIT + " likes, from the start of the list; the other tracks stay in "
+                        + "the playlist.");
     }
 
     /** The tick with a line under it on what it does. */
@@ -263,15 +290,7 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
         option.setOrientation(LinearLayout.VERTICAL);
         option.addView(tick);
         TextView note = new TextView(activity);
-        note.setText(text("Для тех, кто слушает через лайки. Они видны в вашем профиле SoundCloud, плейлист остаётся "
-                        + "приватным.\n\nSoundCloud ограничивает число лайков в сутки, а при превышении запрещает аккаунту "
-                        + "лайкать на время, и свои лайки тоже перестают сохраняться. Поэтому за один перенос ставится не "
-                        + "больше " + TransferJob.LIKE_LIMIT + " лайков, с начала списка; остальные треки лежат в плейлисте.",
-                "For those who listen through their likes. They show on your SoundCloud profile, the playlist stays "
-                        + "private.\n\nSoundCloud limits the likes of an account per day and, when it is passed, bars the "
-                        + "account from liking for a while: your own likes are then not kept either. So one transfer gives "
-                        + "at most " + TransferJob.LIKE_LIMIT + " likes, from the start of the list; the other tracks stay in "
-                        + "the playlist."));
+        note.setText(likeNote(false));
         note.setTextColor(ArsoundTheme.palette(activity, "secondary"));
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         note.setPadding(ui.dp(4), 0, 0, ui.dp(8));

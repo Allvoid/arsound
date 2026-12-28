@@ -72,14 +72,33 @@ final class Urns {
         return urn != null && urn.getClass().getName().endsWith(LOCAL_TRACK_URN_SUFFIX);
     }
 
-    /** True for the urn text of an imported file, e.g. {@code sc-local:tracks:local_<base64>}. */
+    /**
+     * True for the urn text of an imported file, e.g. {@code sc-local:tracks:local_<base64>}.
+     * Also recognizes {@code soundcloud:tracks:local_<base64>} left behind when stock
+     * {@code UrnKt.toTrack()} previously stripped the {@code sc-local} namespace on PlayQueue restore.
+     */
     static boolean isLocalFileUrnText(String urn) {
-        return urn != null && urn.startsWith("sc-local:") && urn.contains(":local_");
+        if (urn == null) return false;
+        int marker = urn.indexOf(":local_");
+        if (marker < 0 || marker + ":local_".length() >= urn.length()) return false;
+        return urn.startsWith("sc-local:") || urn.startsWith("soundcloud:");
     }
 
     /** True for the urn of an imported file (either {@code LocalTrackUrn} or plain {@code sc-local:} urn). */
     static boolean isLocalFile(Object urn) {
         return urn != null && (isLocalTrackUrn(urn) || isLocalFileUrnText(String.valueOf(urn)));
+    }
+
+    /**
+     * Canonical cache key for a local track urn so {@code sc-local:tracks:local_...} and any legacy
+     * {@code soundcloud:tracks:local_...} point to the same cache slot.
+     */
+    static String cacheKey(Object urn) {
+        String text = String.valueOf(urn);
+        if (text.startsWith("soundcloud:") && text.contains(":local_")) {
+            return "sc-local:" + text.substring("soundcloud:".length());
+        }
+        return text;
     }
 
     /** The imported file of a local file urn, or null if it cannot be resolved. */
@@ -95,8 +114,10 @@ final class Urns {
     static File decodeLocalFileUrn(String urn) {
         if (!isLocalFileUrnText(urn)) return null;
         int start = urn.indexOf(":local_");
+        String encoded = urn.substring(start + ":local_".length()).replace('+', '-').replace('/', '_');
         try {
-            byte[] path = java.util.Base64.getUrlDecoder().decode(urn.substring(start + ":local_".length()));
+            byte[] path = java.util.Base64.getUrlDecoder().decode(encoded);
+            if (path.length == 0) return null;
             return new File(new String(path, java.nio.charset.StandardCharsets.UTF_8));
         } catch (IllegalArgumentException ex) {
             return null;

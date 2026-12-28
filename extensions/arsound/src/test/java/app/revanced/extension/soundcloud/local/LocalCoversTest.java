@@ -59,6 +59,25 @@ public class LocalCoversTest {
         }
     }
 
+    @Test
+    public void coverImagesRecognizesAnimatedExtensionsAndStreamsHash() throws Exception {
+        File temp = Files.createTempFile("arsound-vid-cover", ".vid").toFile();
+        try {
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write("animated-cover-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            org.junit.Assert.assertTrue(CoverImages.isAnimatedCoverFile(temp));
+            org.junit.Assert.assertTrue(CoverImages.isVideoFileName("abc.vid"));
+            org.junit.Assert.assertFalse(CoverImages.isVideoFileName("abc.anim"));
+            org.junit.Assert.assertTrue(CoverImages.isAnimatedCoverFile(new File("abc.anim")));
+            org.junit.Assert.assertFalse(CoverImages.isAnimatedCoverFile(new File("abc.jpg")));
+            String expected = CoverImages.hash("animated-cover-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(expected, CoverImages.hashFile(temp));
+        } finally {
+            temp.delete();
+        }
+    }
+
     private static void writeByte(File file) throws Exception {
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write(1);

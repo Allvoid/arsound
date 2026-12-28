@@ -24,6 +24,10 @@ public final class HidePaywallPatch {
     private static final Set<String> UPGRADE_TABS = new HashSet<>(Arrays.asList(
             "GoNavigationTarget", "GoPlusNavigationTarget", "ProUnlimitedNavigationTarget"));
 
+    private static volatile String pendingPreviewUrn;
+    private static volatile long pendingPreviewUntilMs;
+    private static final long PREVIEW_WINDOW_MS = 15_000L;
+
     private HidePaywallPatch() {
     }
 
@@ -63,6 +67,83 @@ public final class HidePaywallPatch {
         activity.finish();
         activity.overridePendingTransition(0, 0);
         return true;
+    }
+
+    /**
+     * Injection point. Called in {@code DefaultTrackEngagements.play} with the track's {@code Availability}.
+     * While subscription offers are hidden, tapping a Go/Go+ ({@code UPSELLABLE}) track would otherwise open
+     * {@link EmptyActivity} and do nothing; treating it as {@code AVAILABLE} lets SoundCloud's own player play
+     * the 30-second preview stream instead. Geo-blocked ({@code BLOCKED}) and non-subscription tracks stay untouched.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static Object allowGoPlusPreview(Object availability, Object playParams) {
+        if (availability == null || !Settings.isHideSubscriptionOffersEnabled()) return availability;
+        if (!"UPSELLABLE".equals(String.valueOf(availability))) return availability;
+        try {
+            if (playParams != null) {
+                Object urn = playParams.getClass().getMethod("getTrackToPlay").invoke(playParams);
+                if (urn != null) {
+                    pendingPreviewUrn = String.valueOf(urn);
+                    pendingPreviewUntilMs = android.os.SystemClock.elapsedRealtime() + PREVIEW_WINDOW_MS;
+                }
+            }
+            Object available = Enum.valueOf((Class<Enum>) availability.getClass(), "AVAILABLE");
+            Logger.printInfo(() -> "GoPlusPreview: allowing 30s preview for " + pendingPreviewUrn);
+            return available;
+        } catch (Exception ex) {
+            Logger.printException(() -> "allowGoPlusPreview failure", ex);
+            return availability;
+        }
+    }
+
+    /**
+     * Injection point. Called in {@code PlayQueueFactory.c} with the result of {@code Track.getSnipped()}.
+     * Returns {@code false} only for the Go/Go+ track the user just tapped, so SoundCloud's queue filter keeps it
+     * and plays its 30-second preview while still skipping snipped tracks in normal playlists and autoplay.
+     */
+    public static boolean filterSnippedForPreview(boolean snipped, Object queueItem) {
+        if (!snipped || queueItem == null || !Settings.isHideSubscriptionOffersEnabled()) return snipped;
+        String pending = pendingPreviewUrn;
+        if (pending == null || android.os.SystemClock.elapsedRealtime() > pendingPreviewUntilMs) return true;
+        try {
+            Object urn = queueItem.getClass().getMethod("getUrn").invoke(queueItem);
+            if (urn != null && pending.equals(String.valueOf(urn))) {
+                Logger.printInfo(() -> "GoPlusPreview: keeping tapped preview in queue: " + pending);
+                return false;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "filterSnippedForPreview failure", ex);
+        }
+        return true;
+    }
+
+    /**
+     * Injection point. Called on a background thread in {@code PlaybackItemOperations$playbackItemForTrack$1.apply}
+     * when no downloaded file exists. For a Go/Go+ track the user just tapped, resolves the unencrypted 30-second
+     * preview stream via {@code api-v2} so playback does not fail on SoundCloud's DRM licence check (HTTP 404).
+     */
+    public static String previewStreamUrl(Object track) {
+        if (track == null || !Settings.isHideSubscriptionOffersEnabled()) return null;
+        String pending = pendingPreviewUrn;
+        if (pending == null || android.os.SystemClock.elapsedRealtime() > pendingPreviewUntilMs) return null;
+        try {
+            Object urnObj = track.getClass().getMethod("getTrackUrn").invoke(track);
+            String urn = urnObj == null ? null : String.valueOf(urnObj);
+            if (urn == null || !pending.equals(urn)) return null;
+            boolean blocked = Boolean.TRUE.equals(track.getClass().getMethod("getBlocked").invoke(track));
+            boolean snipped = Boolean.TRUE.equals(track.getClass().getMethod("getSnipped").invoke(track));
+            if (blocked || !snipped) return null;
+            int colon = urn.lastIndexOf(':');
+            String id = colon >= 0 ? urn.substring(colon + 1) : urn;
+            String url = app.revanced.extension.soundcloud.download.ClientProfiles.resolvePreviewUrl(id);
+            if (url != null) {
+                Logger.printInfo(() -> "GoPlusPreview: resolved 30s preview stream for " + urn);
+            }
+            return url;
+        } catch (Exception ex) {
+            Logger.printException(() -> "previewStreamUrl failure", ex);
+            return null;
+        }
     }
 
     /**

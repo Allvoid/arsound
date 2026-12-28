@@ -1,10 +1,26 @@
 package app.revanced.extension.soundcloud.region;
 
 /**
- * What the hint dialog says. The names of screens and buttons are those of the Arsound settings (see
+ * What the hint dialog and inline label say. The names of screens and buttons are those of the Arsound settings (see
  * {@code ReVancedSettingsActivity}); when one is renamed there, it is renamed here.
  */
 final class RegionHintText {
+    /**
+     * Why SoundCloud restricted a track, from {@code TrackAccess}, {@code Track} policy/monetization fields,
+     * and the geo-lock icon.
+     * <p>
+     * Real subscription tracks always carry {@code subMidTier}/{@code subHighTier} ({@code requiredPlan = GO/GO_PLUS}).
+     * When SoundCloud marks a track {@code blocked=true} OR {@code snipped=true} with NO subscription tier
+     * ({@code monetization=NOT_APPLICABLE} or {@code AD_SUPPORTED}), it is a regional restriction (or stale cached
+     * policy from a restricted region without ad-supported playback) — not Go/Go+.
+     */
+    enum Reason {
+        REGION_BLOCKED,
+        SUBSCRIPTION_GO,
+        SUBSCRIPTION_GO_PLUS,
+        UNKNOWN
+    }
+
     private RegionHintText() {
     }
 
@@ -19,8 +35,37 @@ final class RegionHintText {
         }
     }
 
+    /** Short text replacing SoundCloud's generic "Unavailable" label, or null to keep SoundCloud's text. */
+    static String inlineLabel(Reason reason, boolean russian) {
+        if (reason == null) return null;
+        switch (reason) {
+            case REGION_BLOCKED:
+                return russian ? "Недоступно в регионе" : "Region blocked";
+            case SUBSCRIPTION_GO:
+                return russian ? "Нужен Go (30 сек)" : "Go only (30s)";
+            case SUBSCRIPTION_GO_PLUS:
+                return russian ? "Нужен Go+ (30 сек)" : "Go+ only (30s)";
+            default:
+                return null;
+        }
+    }
+
     static String title(boolean russian) {
-        return russian ? "Почему трек недоступен" : "Why this track is unavailable";
+        return title(Reason.UNKNOWN, russian);
+    }
+
+    static String title(Reason reason, boolean russian) {
+        if (reason == null) reason = Reason.UNKNOWN;
+        switch (reason) {
+            case REGION_BLOCKED:
+                return russian ? "Недоступно в этом регионе" : "Not available in this region";
+            case SUBSCRIPTION_GO:
+                return russian ? "Трек по подписке Go" : "SoundCloud Go track";
+            case SUBSCRIPTION_GO_PLUS:
+                return russian ? "Трек по подписке Go+" : "SoundCloud Go+ track";
+            default:
+                return russian ? "Почему трек недоступен" : "Why this track is unavailable";
+        }
     }
 
     /** Where the settings of Arsound are, as the first run of the app tells it. */
@@ -31,7 +76,68 @@ final class RegionHintText {
     }
 
     static Paragraph[] paragraphs(boolean russian) {
+        return paragraphs(Reason.UNKNOWN, russian);
+    }
+
+    static Paragraph[] paragraphs(Reason reason, boolean russian) {
+        if (reason == null) reason = Reason.UNKNOWN;
         String path = settingsPath(russian);
+        if (reason == Reason.REGION_BLOCKED) {
+            if (russian) {
+                return new Paragraph[]{
+                        new Paragraph("", "Это НЕ подписка Go+: у трека нет флага подписки. SoundCloud закрыл или "
+                                + "урезал его для страны вашего подключения/аккаунта (либо эта пометка осталась в "
+                                + "старом кэше, например после входа с российского IP)."),
+                        new Paragraph("1. Включите VPN другой страны.",
+                                "Выберите страну, где SoundCloud работает полностью (например, Швецию, Германию "
+                                        + "или Нидерланды), и подождите пару секунд."),
+                        new Paragraph("2. Сбросьте данные SoundCloud.",
+                                "Иначе приложение помнит старые ограничения из кэша. Откройте настройки Arsound ("
+                                        + path + "), раздел «Обновления и данные», кнопка «Сбросить данные SoundCloud». "
+                                        + "Вход в аккаунт, настройки Arsound, скачанные и импортированные треки и порядок "
+                                        + "плейлистов останутся."),
+                        new Paragraph("3. Закройте дорогу российскому IP.",
+                                "В настройках Arsound откройте раздел «Сеть» и включите «Не выходить в сеть с IP выбранных "
+                                        + "стран» (Россия отмечена по умолчанию), чтобы аккаунт не пометили снова."),
+                };
+            }
+            return new Paragraph[]{
+                    new Paragraph("", "This is NOT a Go+ subscription track: it has no subscription tier flag. "
+                            + "SoundCloud blocked or snipped it for your connection/account country (or this mark stayed "
+                            + "in the cache from a restricted IP)."),
+                    new Paragraph("1. Turn on a VPN in another country.",
+                            "Pick a country where SoundCloud works in full, such as Sweden, Germany, or the "
+                                    + "Netherlands, and wait a few seconds."),
+                    new Paragraph("2. Reset SoundCloud data.",
+                            "Otherwise the app keeps the old restriction in its cache. Open Arsound settings (" + path
+                                    + "), \"Updates and data\", \"Reset SoundCloud data\". Your login, Arsound settings, "
+                                    + "downloaded and imported tracks and playlist order stay."),
+                    new Paragraph("3. Shut the door on a Russian IP.",
+                            "In the Arsound settings open \"Network\" and turn on \"Stay offline on IPs of chosen "
+                                    + "countries\" (Russia is ticked by default) so the account is not marked again."),
+            };
+        }
+        if (reason == Reason.SUBSCRIPTION_GO || reason == Reason.SUBSCRIPTION_GO_PLUS) {
+            String plan = reason == Reason.SUBSCRIPTION_GO ? "Go" : "Go+";
+            if (russian) {
+                return new Paragraph[]{
+                        new Paragraph("", "Это трек по платной подписке SoundCloud " + plan + ". Без подписки сервер "
+                                + "SoundCloud отдаёт только 30-секундный отрывок — полного трека у приложения нет."),
+                        new Paragraph("1. Смена региона не поможет.",
+                                "Это ограничение подписки, а не региональная блокировка: VPN или смена страны его не снимут."),
+                        new Paragraph("2. Где послушать целиком.",
+                                "Обойти это в приложении нельзя — попробуйте найти этот же трек в поиске на вкладке «Arsound»."),
+                };
+            }
+            return new Paragraph[]{
+                    new Paragraph("", "This track requires a paid SoundCloud " + plan + " subscription. Without it, the "
+                            + "SoundCloud server serves only a 30-second preview — the app never receives the full track."),
+                    new Paragraph("1. Changing region will not help.",
+                            "This is a subscription limit, not a regional block: a VPN or another country will not lift it."),
+                    new Paragraph("2. Where to listen in full.",
+                            "This cannot be bypassed in the app — try finding the same track in Search under the \"Arsound\" tab."),
+            };
+        }
         if (russian) {
             return new Paragraph[]{
                     new Paragraph("", "Трек с пометкой Go+, надписью «Недоступно в вашей стране» или серой подложкой "

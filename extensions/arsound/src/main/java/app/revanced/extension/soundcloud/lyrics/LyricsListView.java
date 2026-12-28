@@ -286,6 +286,20 @@ final class LyricsListView extends ScrollView {
         requestLayout();
     }
 
+    /**
+     * Replaces timings in place without rebuilding line views (used while dragging the live sync slider).
+     *
+     * @return True when updated in place; false when timed/untimed mode or line count changed and a full rebuild is needed.
+     */
+    boolean updateTimings(Lyrics updated) {
+        if (lyrics == null || updated == null || lyrics.isTimed() != updated.isTimed()
+                || lyrics.lines.length != updated.lines.length) {
+            return false;
+        }
+        lyrics = updated;
+        return true;
+    }
+
     private LinearLayout.LayoutParams pillParams() {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);

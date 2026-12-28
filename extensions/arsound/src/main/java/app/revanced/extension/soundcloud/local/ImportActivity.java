@@ -141,11 +141,22 @@ public final class ImportActivity extends LocalActivity {
         }
     }
 
-    /** The system photo picker needs no permission; older systems get the "choose an image" screen. */
+    /**
+     * Opens the media picker: for imported tracks both images and videos are allowed (animated covers);
+     * for playlists images are picked. On Android 13+, {@code PICK_IMAGES} without a type filter shows both
+     * photos and videos in the system photo picker without needing storage permissions.
+     */
     private void openGallery() {
+        boolean allowVideo = getIntent().hasExtra(EXTRA_COVER_FILE);
         Intent picker = new Intent("android.provider.action.PICK_IMAGES");
+        if (!allowVideo) picker.setType("image/*");
         if (Build.VERSION.SDK_INT < 33 || picker.resolveActivity(getPackageManager()) == null) {
-            picker = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            picker = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE);
+            if (allowVideo) {
+                picker.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+            } else {
+                picker.setType("image/*");
+            }
         }
         try {
             startActivityForResult(picker, REQUEST_COVER);
@@ -180,18 +191,22 @@ public final class ImportActivity extends LocalActivity {
         String playlistUrn = getIntent().getStringExtra(EXTRA_COVER_PLAYLIST);
         Utils.runOnBackgroundThread(() -> {
             boolean saved = false;
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                // Read at once: the access to the picture goes with this screen. LocalCovers makes a big picture smaller.
-                byte[] image = input == null ? null : readLimited(input, MAX_PICTURE_BYTES);
-                if (image == null) {
-                    Logger.printInfo(() -> "The picked picture is missing or bigger than " + MAX_PICTURE_BYTES + " bytes");
+            try {
+                if (file != null) {
+                    saved = LocalCovers.setUserCoverFromUri(context, new File(file), uri);
                 } else {
-                    saved = file != null
-                            ? LocalCovers.setUserCover(new File(file), image)
-                            : LocalCovers.setPlaylistCover(playlistUrn, image);
+                    try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                        // Read at once: the access to the picture goes with this screen. LocalCovers makes a big picture smaller.
+                        byte[] image = input == null ? null : readLimited(input, MAX_PICTURE_BYTES);
+                        if (image == null) {
+                            Logger.printInfo(() -> "The picked picture is missing or bigger than " + MAX_PICTURE_BYTES + " bytes");
+                        } else {
+                            saved = LocalCovers.setPlaylistCover(playlistUrn, image);
+                        }
+                    }
                 }
             } catch (Exception | OutOfMemoryError ex) {
-                Logger.printException(() -> "Could not read the picked picture", ex);
+                Logger.printException(() -> "Could not read the picked cover", ex);
             }
             boolean done = saved;
             Utils.runOnMainThread(() -> {

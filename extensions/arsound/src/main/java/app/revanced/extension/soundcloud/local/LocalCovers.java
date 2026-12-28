@@ -3,13 +3,23 @@ package app.revanced.extension.soundcloud.local;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.LruCache;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.HashMap;
@@ -42,8 +52,21 @@ public final class LocalCovers {
     private static final String PREVIOUS_PREFIX = "previous:";
     /** Keys of playlist covers: the prefix and the playlist urn. */
     private static final String PLAYLIST_PREFIX = "playlist:";
+    /** Keys of animated covers (video / GIF / animated WebP) of imported tracks: prefix + audio filename -> media filename. */
+    private static final String ANIM_PREFIX = "anim:";
     /** Set once the covers saved before cutting to a square are cut. */
     private static final String SQUARED_KEY = "covers_squared";
+
+    /** Stored animated cover file of an imported track, paired with whether it is a video or an animated image. */
+    public static final class AnimatedCover {
+        public final File file;
+        public final boolean video;
+
+        public AnimatedCover(File file, boolean video) {
+            this.file = file;
+            this.video = video;
+        }
+    }
 
     /** Cover hash to bytes, the least recently used dropped first; bounded by size, not by count. */
     private static final LruCache<String, byte[]> memory = new LruCache<String, byte[]>(MEMORY_LIMIT_BYTES) {
@@ -262,24 +285,233 @@ public final class LocalCovers {
      * Blocks: call it off the main thread.
      */
     public static boolean setUserCover(File audio, byte[] image) {
+        return setUserCoverWithMedia(audio, image, null);
+    }
+
+    /**
+     * Sets a photo, GIF/animated WebP, or video picked by the user as the cover of an imported file.
+     * Streams from {@code uri} to disk so videos of any size are handled without loading them into memory.
+     * Blocks: call it off the main thread.
+     */
+    public static boolean setUserCoverFromUri(Context context, File audio, Uri uri) {
+        if (context == null || audio == null || uri == null) return false;
+        File temp = null;
         try {
-            String hash = storeAndRecord(CoverImages.square(image), (preferences, stored) -> {
+            temp = File.createTempFile("arsound-cover-", ".tmp", context.getCacheDir());
+            try (InputStream input = context.getContentResolver().openInputStream(uri);
+                 OutputStream output = new FileOutputStream(temp)) {
+                if (input == null) return false;
+                byte[] buffer = new byte[64 * 1024];
+                long copied = 0;
+                for (int read; (read = input.read(buffer)) != -1; ) {
+                    output.write(buffer, 0, read);
+                    copied += read;
+                }
+                if (copied == 0) return false;
+            }
+
+            // 1. Standard image or animated image (GIF / animated WebP / AVIF).
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(temp.getPath(), bounds);
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                if (isAnimatedImage(temp)) {
+                    byte[] poster = decodeStillPoster(temp);
+                    if (poster == null) return false;
+                    String mediaName = storeMediaFile(temp, CoverImages.ANIM_EXTENSION);
+                    if (mediaName == null) return false;
+                    return setUserCoverWithMedia(audio, poster, mediaName);
+                }
+                byte[] bytes = Files.readAllBytes(temp.toPath());
+                return setUserCoverWithMedia(audio, bytes, null);
+            }
+
+            // 2. HEIC / AVIF still or animated image decoded via ImageDecoder (API 28+).
+            byte[] decodedImage = decodeWithImageDecoder(temp);
+            if (decodedImage != null) {
+                String mediaName = isAnimatedImage(temp) ? storeMediaFile(temp, CoverImages.ANIM_EXTENSION) : null;
+                return setUserCoverWithMedia(audio, decodedImage, mediaName);
+            }
+
+            // 3. Video (MP4, WebM, MKV, MOV, etc.): extract a poster frame for lists/notifications and keep the video.
+            byte[] frame = extractVideoPoster(temp);
+            if (frame == null) {
+                Logger.printInfo(() -> "Picked cover is neither a readable image nor a supported video");
+                return false;
+            }
+            String mediaName = storeMediaFile(temp, CoverImages.VIDEO_EXTENSION);
+            if (mediaName == null) return false;
+            return setUserCoverWithMedia(audio, frame, mediaName);
+        } catch (Exception | OutOfMemoryError ex) {
+            Logger.printException(() -> "Could not set the cover of " + audio, ex);
+            return false;
+        } finally {
+            if (temp != null) {
+                //noinspection ResultOfMethodCallIgnored
+                temp.delete();
+            }
+        }
+    }
+
+    private static boolean setUserCoverWithMedia(File audio, byte[] posterImage, String animatedMediaName) {
+        try {
+            String hash = storeAndRecord(CoverImages.square(posterImage), (preferences, stored) -> {
                 SharedPreferences.Editor editor = preferences.edit();
                 String previous = preferences.getString(audio.getName(), null);
                 if (previous != null && !isUserCover(preferences, audio)) editor.putString(PREVIOUS_PREFIX + audio.getName(), previous);
-                editor.putString(audio.getName(), stored).putBoolean(USER_PREFIX + audio.getName(), true).commit();
+                editor.putString(audio.getName(), stored).putBoolean(USER_PREFIX + audio.getName(), true);
+                if (animatedMediaName != null) editor.putString(ANIM_PREFIX + audio.getName(), animatedMediaName);
+                else editor.remove(ANIM_PREFIX + audio.getName());
+                editor.commit();
             });
             if (hash == null) return false;
             removeUnused();
             LocalTrackLoader.forget(audio);
             ImportedTrackPicker.forgetCover(audio);
             firstTrackRequests.removeIf(req -> req.endsWith('/' + audio.getName()));
-            Logger.printInfo(() -> "User cover set for " + audio.getName() + ": " + hash);
+            app.revanced.extension.soundcloud.player.AnimatedTrackCover.onCoverChanged(audio);
+            Logger.printInfo(() -> "User cover set for " + audio.getName() + ": " + hash
+                    + (animatedMediaName == null ? "" : " (animated: " + animatedMediaName + ")"));
             return true;
         } catch (Exception | OutOfMemoryError ex) {
             Logger.printException(() -> "Could not set the cover of " + audio, ex);
             return false;
         }
+    }
+
+    private static synchronized String storeMediaFile(File source, String extension) throws Exception {
+        File directory = directory();
+        if (directory == null) return null;
+        String hash = CoverImages.hashFile(source);
+        String fileName = hash + extension;
+        File target = CoverImages.animatedCoverFile(directory, fileName);
+        if (target.isFile() && target.length() == source.length()) return fileName;
+        File part = new File(directory, fileName + ".tmp");
+        try (InputStream input = new FileInputStream(source);
+             FileOutputStream output = new FileOutputStream(part)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int read; (read = input.read(buffer)) != -1; ) {
+                output.write(buffer, 0, read);
+            }
+            output.getFD().sync();
+        } catch (IOException ex) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw ex;
+        }
+        if (target.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            target.delete();
+        }
+        if (!part.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw new IOException("Could not move animated cover into place: " + target);
+        }
+        return fileName;
+    }
+
+    private static boolean isAnimatedImage(File file) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false;
+        try {
+            Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),
+                    (decoder, info, source) -> decoder.setTargetSampleSize(8));
+            return drawable instanceof AnimatedImageDrawable;
+        } catch (Exception | OutOfMemoryError ex) {
+            return false;
+        }
+    }
+
+    private static byte[] decodeStillPoster(File file) {
+        Bitmap bitmap = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), bounds);
+            int sample = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1280) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            bitmap = BitmapFactory.decodeFile(file.getPath(), opts);
+            if (bitmap == null) return decodeWithImageDecoder(file);
+            return compressJpeg(bitmap);
+        } catch (Exception | OutOfMemoryError ex) {
+            return null;
+        } finally {
+            if (bitmap != null) bitmap.recycle();
+        }
+    }
+
+    private static byte[] decodeWithImageDecoder(File file) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
+        Bitmap bitmap = null;
+        try {
+            bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                int longSide = Math.max(w, h);
+                if (longSide > 1280) {
+                    float scale = 1280f / longSide;
+                    decoder.setTargetSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+                }
+            });
+            return bitmap == null ? null : compressJpeg(bitmap);
+        } catch (Exception | OutOfMemoryError ex) {
+            return null;
+        } finally {
+            if (bitmap != null) bitmap.recycle();
+        }
+    }
+
+    private static byte[] extractVideoPoster(File file) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        Bitmap frame = null;
+        try {
+            retriever.setDataSource(file.getPath());
+            if (!"yes".equals(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))) return null;
+            long duration = 0;
+            try {
+                duration = Long.parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+            } catch (RuntimeException ignored) {
+            }
+            long atUs = duration > 2500 ? 1_000_000L : 0L;
+            frame = retriever.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) frame = retriever.getFrameAtTime();
+            return frame == null ? null : compressJpeg(frame);
+        } catch (Exception | OutOfMemoryError ex) {
+            Logger.printException(() -> "Could not extract video cover frame", ex);
+            return null;
+        } finally {
+            if (frame != null) frame.recycle();
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static byte[] compressJpeg(Bitmap bitmap) {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        boolean ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output);
+        return ok ? output.toByteArray() : null;
+    }
+
+    /** Returns the animated cover of an imported audio file, or null if it has only a static cover. */
+    public static AnimatedCover animatedCoverFor(File audio) {
+        if (audio == null) return null;
+        SharedPreferences preferences = preferences();
+        File directory = directory();
+        if (preferences == null || directory == null) return null;
+        String fileName = preferences.getString(ANIM_PREFIX + audio.getName(), null);
+        if (fileName == null || fileName.isEmpty()) return null;
+        File file = CoverImages.animatedCoverFile(directory, fileName);
+        if (!file.isFile()) return null;
+        return new AnimatedCover(file, CoverImages.isVideoFileName(fileName));
+    }
+
+    /** Decodes a local track URN string to its imported audio file, or null for non-local tracks. */
+    public static File localFileForUrnText(String urn) {
+        return Urns.decodeLocalFileUrn(urn);
     }
 
     public static boolean hasUserCover(File audio) {
@@ -294,7 +526,8 @@ public final class LocalCovers {
         String previous = preferences.getString(PREVIOUS_PREFIX + audio.getName(), null);
         SharedPreferences.Editor editor = preferences.edit()
                 .remove(USER_PREFIX + audio.getName())
-                .remove(PREVIOUS_PREFIX + audio.getName());
+                .remove(PREVIOUS_PREFIX + audio.getName())
+                .remove(ANIM_PREFIX + audio.getName());
         if (previous != null) {
             editor.putString(audio.getName(), previous);
         } else {
@@ -304,6 +537,7 @@ public final class LocalCovers {
         removeUnused();
         LocalTrackLoader.forget(audio);
         ImportedTrackPicker.forgetCover(audio);
+        app.revanced.extension.soundcloud.player.AnimatedTrackCover.onCoverChanged(audio);
         Logger.printInfo(() -> "User cover removed for " + audio.getName());
     }
 
@@ -872,7 +1106,7 @@ public final class LocalCovers {
         // local music screen and the clean-up of unplayed downloads) run in the background; a caller on the main
         // thread would have to move removeUnused off it, as it lists the folder of covers.
         preferences.edit().remove(audio.getName()).remove(USER_PREFIX + audio.getName())
-                .remove(PREVIOUS_PREFIX + audio.getName()).apply();
+                .remove(PREVIOUS_PREFIX + audio.getName()).remove(ANIM_PREFIX + audio.getName()).apply();
         removeUnused();
     }
 
@@ -882,10 +1116,16 @@ public final class LocalCovers {
         File directory = directory();
         if (preferences == null || directory == null) return;
         Set<String> used = new HashSet<>();
-        for (Object hash : preferences.getAll().values()) used.add(String.valueOf(hash));
+        for (Object value : preferences.getAll().values()) used.add(String.valueOf(value));
         File[] covers = directory.listFiles();
         if (covers == null) return;
         for (File cover : covers) {
+            if (CoverImages.isAnimatedCoverFile(cover)) {
+                if (used.contains(cover.getName())) continue;
+                //noinspection ResultOfMethodCallIgnored
+                cover.delete();
+                continue;
+            }
             String hash = CoverImages.hashOf(cover);
             if (used.contains(hash)) continue;
             memory.remove(hash);

@@ -101,7 +101,7 @@ public final class AccountSwitch {
     /** SoundCloud's account on this phone, or null when nobody is signed in. */
     static Account current(Context context) {
         try {
-            Account[] accounts = AccountManager.get(context).getAccountsByType(accountType(context));
+            Account[] accounts = SignInAccount.getAccountsByType(AccountManager.get(context), accountType(context));
             return accounts.length == 0 ? null : accounts[0];
         } catch (Exception ex) {
             Logger.printException(() -> "Accounts: could not read the account manager", ex);
@@ -132,12 +132,12 @@ public final class AccountSwitch {
             AccountManager manager = AccountManager.get(context);
             SavedAccount saved = new SavedAccount(
                     account.name,
-                    manager.getUserData(account, USER_ID),
-                    manager.peekAuthToken(account, ACCESS_TOKEN),
-                    manager.peekAuthToken(account, REFRESH_TOKEN),
-                    manager.getUserData(account, SCOPE),
-                    manager.getUserData(account, EXPIRES_IN),
-                    manager.getUserData(account, EMAIL),
+                    SignInAccount.getUserData(manager, account, USER_ID),
+                    SignInAccount.peekAuthToken(manager, account, ACCESS_TOKEN),
+                    SignInAccount.peekAuthToken(manager, account, REFRESH_TOKEN),
+                    SignInAccount.getUserData(manager, account, SCOPE),
+                    SignInAccount.getUserData(manager, account, EXPIRES_IN),
+                    SignInAccount.getUserData(manager, account, EMAIL),
                     System.currentTimeMillis());
             AccountVault.setLastCurrent(context, account.name);
             if (!saved.usable()) {
@@ -164,26 +164,31 @@ public final class AccountSwitch {
             AccountManager manager = AccountManager.get(context);
             String type = accountType(context);
             // Another account left there (a switch that broke off) would be the one SoundCloud reads.
-            for (Account other : manager.getAccountsByType(type)) {
-                if (!other.name.equals(saved.name)) manager.removeAccountExplicitly(other);
+            for (Account other : SignInAccount.getAccountsByType(manager, type)) {
+                if (!other.name.equals(saved.name)) SignInAccount.removeAccountExplicitly(manager, other);
             }
             Account account = new Account(saved.name, type);
-            if (!manager.addAccountExplicitly(account, null, null) && current(context) == null) {
-                Logger.printInfo(() -> "Accounts: the account manager refused the account");
-                return false;
+            Account added = SignInAccount.add(manager, account, null, null);
+            if (added == null) {
+                if (current(context) == null) {
+                    Logger.printInfo(() -> "Accounts: the account manager refused the account");
+                    return false;
+                }
+            } else {
+                account = added;
             }
-            manager.setUserData(account, USER_ID, saved.userId);
-            if (saved.email != null) manager.setUserData(account, EMAIL, saved.email);
-            if (saved.scope != null) manager.setUserData(account, SCOPE, saved.scope);
-            if (saved.expiresIn != null) manager.setUserData(account, EXPIRES_IN, saved.expiresIn);
-            if (saved.accessToken != null) manager.setAuthToken(account, ACCESS_TOKEN, saved.accessToken);
-            if (saved.refreshToken != null) manager.setAuthToken(account, REFRESH_TOKEN, saved.refreshToken);
+            SignInAccount.setUserData(manager, account, USER_ID, saved.userId);
+            if (saved.email != null) SignInAccount.setUserData(manager, account, EMAIL, saved.email);
+            if (saved.scope != null) SignInAccount.setUserData(manager, account, SCOPE, saved.scope);
+            if (saved.expiresIn != null) SignInAccount.setUserData(manager, account, EXPIRES_IN, saved.expiresIn);
+            if (saved.accessToken != null) SignInAccount.setAuthToken(manager, account, ACCESS_TOKEN, saved.accessToken);
+            if (saved.refreshToken != null) SignInAccount.setAuthToken(manager, account, REFRESH_TOKEN, saved.refreshToken);
             int authority = AppResources.identifier(context, "account_authority", "string");
             if (authority != 0) {
                 String name = context.getString(authority);
-                ContentResolver.setIsSyncable(account, name, 1);
-                ContentResolver.setSyncAutomatically(account, name, true);
-                ContentResolver.addPeriodicSync(account, name, new Bundle(), SYNC_EVERY_SECONDS);
+                SignInAccount.setIsSyncable(account, name, 1);
+                SignInAccount.setSyncAutomatically(account, name, true);
+                SignInAccount.addPeriodicSync(account, name, new Bundle(), SYNC_EVERY_SECONDS);
             }
             UptimeLogs.refreshAccountMask();
             AccountVault.setLastCurrent(context, saved.name);
@@ -340,7 +345,7 @@ public final class AccountSwitch {
             Logger.printInfo(() -> "Accounts: removing the current account");
             // Not SoundCloud's sign-out: that ends the session on the server too. This only takes the account off the
             // phone; SoundCloud's authenticator then wipes the user's data (subscribePurge hears when it is done).
-            AccountManager.get(context).removeAccount(account, null, null);
+            SignInAccount.removeAccount(AccountManager.get(context), account, null, null);
         });
     }
 

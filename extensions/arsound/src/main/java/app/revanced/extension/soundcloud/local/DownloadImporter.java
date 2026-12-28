@@ -18,6 +18,7 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.download.DownloadIndex;
 import app.revanced.extension.soundcloud.download.DownloadTrackPatch;
+import app.revanced.extension.soundcloud.download.EarlierDownloadNames;
 
 /**
  * Downloaded tracks that SoundCloud deleted become imported tracks: the downloaded file is copied into the imported
@@ -69,12 +70,22 @@ final class DownloadImporter {
             int dot = name.lastIndexOf('.');
             String extension = dot > 0 ? name.substring(dot) : ".mp3";
             String title = getTitle(id);
+            if (title == null && EarlierDownloadNames.trackIdOf(name) == null) {
+                String base = dot > 0 ? name.substring(0, dot).trim() : name.trim();
+                if (!base.isEmpty()) title = base;
+            }
             // Through the media store where the path is closed to the app (Android 10).
             File target = LocalMusic.importThroughPart(context, (title != null ? title : "SoundCloud " + id) + extension, output -> {
                 try (InputStream input = download.open(context)) {
                     FileIo.copy(input, output);
                 }
             });
+            // Keep the download's original date so deleted old tracks stay at their place in "Your likes"
+            // instead of jumping to the very top.
+            long modifiedMs = download.modifiedMs();
+            if (modifiedMs > 0 && !target.setLastModified(modifiedMs)) {
+                Logger.printInfo(() -> "Could not keep original timestamp of deleted track " + id);
+            }
             converted.put(id, target.getPath());
             // Written at once: a kill before the write would leave the copy unknown, and the next import would make a second one.
             preferences.edit().putString(CONVERTED, converted.toString()).commit();

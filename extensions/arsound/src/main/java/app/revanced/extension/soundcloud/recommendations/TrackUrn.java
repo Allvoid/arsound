@@ -14,10 +14,13 @@ final class TrackUrn {
     }
 
     /**
-     * Whether the urn is of a SoundCloud track, of either kind. Asked before the urn was normalized, "sounds" was
-     * turned away as "not a track".
+     * Whether the urn is of a remote SoundCloud track, of either kind. Asked before the urn was normalized,
+     * "sounds" was turned away as "not a track". Local imported files ({@code sc-local:tracks:local_...} or
+     * legacy {@code soundcloud:tracks:local_...}) are excluded because SoundCloud's API has no metadata for them.
      */
     static boolean isTrack(Object urn) {
-        return urn != null && normalize(urn).contains(":tracks:");
+        if (urn == null) return false;
+        String normalized = normalize(urn);
+        return normalized.startsWith(TRACKS) && !normalized.contains(":local_");
     }
 }

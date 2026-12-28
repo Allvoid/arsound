@@ -219,6 +219,11 @@ val playModePatch = bytecodePatch {
         notificationManagerStartMethod.addInstructions(0, "invoke-static { }, $PACE_CLASS_DESCRIPTOR->onStart()V")
         notificationManagerStopMethod.addInstructions(0, "invoke-static { }, $PACE_CLASS_DESCRIPTOR->onStop()V")
         queueManagerConstructorMethod.hookConstructorEnd("$EXTENSION_CLASS_DESCRIPTOR->setQueueManager(Ljava/lang/Object;)V")
+        // A rapid double-tap on unshuffle calls PlayQueueManager.F() after the queue is no longer shuffled.
+        queueManagerUnshuffleMethod.insertGuard(
+            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS_DESCRIPTOR->skipUnshuffleIfNotShuffled(Ljava/lang/Object;)Z",
+            GuardExit.ReturnVoid,
+        )
 
         // Android 13 and later: a custom action of the playback state. The state goes through the extension where it
         // is handed to the session, after SoundCloud added its like: the like keeps its place, the button comes after.

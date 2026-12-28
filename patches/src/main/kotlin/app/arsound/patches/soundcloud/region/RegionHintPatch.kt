@@ -100,6 +100,14 @@ private val BytecodePatchContext.buildMetaLabelsMethod by gettingFirstMethodDecl
     returnType("Ljava/util/List;")
 }
 
+/** Binds a track row in Search Autocomplete, where SoundCloud always passes null MetaLabel.ViewState. */
+private val BytecodePatchContext.trackSuggestionBindMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/soundcloud/android/search/suggestions/TrackSuggestionItemRenderer\$ViewHolder;")
+    name("bindItem")
+    parameterTypes("Lcom/soundcloud/android/search/suggestions/SuggestionItem\$SearchSuggestionItem\$Track;")
+    returnType("V")
+}
+
 /** The register of the value a call returns, from the `move-result-object` right after the call. */
 private fun MutableMethod.resultRegister(callIndex: Int): Int {
     val register = getInstruction<OneRegisterInstruction>(callIndex + 1).registerA
@@ -188,7 +196,13 @@ val regionHintPatch = bytecodePatch {
         // Remember Go+ (UPSELLABLE) and greyed-out unavailable (BLOCKED / NOT_FOR_SALE) tracks even when
         // SoundCloud does not emit the "Not available in your country" lock label.
         trackMetaLabelsFullMethod.apply {
-            addInstructions(0, "invoke-static/range { p2 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V")
+            addInstructions(
+                0,
+                """
+                    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackItem(Ljava/lang/Object;)V
+                    invoke-static/range { p2 .. p2 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V
+                """,
+            )
             wrapEveryReturn(
                 Opcode.RETURN_OBJECT,
                 "$EXTENSION_CLASS_DESCRIPTOR->rememberTrackAccess(Ljava/lang/Object;)Ljava/lang/Object;",
@@ -197,7 +211,13 @@ val regionHintPatch = bytecodePatch {
             )
         }
         trackMetaLabelsCompactMethod.apply {
-            addInstructions(0, "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V")
+            addInstructions(
+                0,
+                """
+                    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackItem(Ljava/lang/Object;)V
+                    invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS_DESCRIPTOR->onTrackAccess(Ljava/lang/Object;)V
+                """,
+            )
             wrapEveryReturn(
                 Opcode.RETURN_OBJECT,
                 "$EXTENSION_CLASS_DESCRIPTOR->rememberTrackAccess(Ljava/lang/Object;)Ljava/lang/Object;",
@@ -212,6 +232,21 @@ val regionHintPatch = bytecodePatch {
                 "$EXTENSION_CLASS_DESCRIPTOR->onBuildLabelsEnd(Ljava/lang/Object;)Ljava/lang/Object;",
                 castTo = "Ljava/util/List;",
                 useRange = true,
+            )
+        }
+
+        // Show the restriction label and "?" badge in Search Autocomplete too (SoundCloud sets MetaLabel to null there).
+        trackSuggestionBindMethod.apply {
+            val bindCellIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL && methodReference?.let {
+                    it.definingClass == "Lcom/soundcloud/android/ui/components/listviews/track/CellMicroTrack;" &&
+                        it.name == "n"
+                } == true
+            }
+            val cellRegister = getInstruction<FiveRegisterInstruction>(bindCellIndex).registerC
+            addInstructions(
+                bindCellIndex + 1,
+                "invoke-static { v$cellRegister, p1 }, $EXTENSION_CLASS_DESCRIPTOR->bindSuggestion(Landroid/view/View;Ljava/lang/Object;)V",
             )
         }
     }

@@ -11,7 +11,10 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
+import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.network.StreamText;
 
 /**
@@ -22,7 +25,11 @@ final class LastFm {
     private static final String API = "https://ws.audioscrobbler.com/2.0/";
     /** Last.fm asks clients to stay under five requests a second. */
     private static final long REQUEST_GAP_MS = 250;
+    /** Last.fm error code returned when a method requires an active Pro subscription for the API key. */
+    private static final int ERROR_PRO_REQUIRED = 33;
     private static long lastRequest;
+    /** Methods that returned error 33 in this process; skipped so My Wave does not keep hammering them. */
+    private static final Set<String> proBlockedMethods = ConcurrentHashMap.newKeySet();
 
     static final class Song {
         final String artist;
@@ -99,6 +106,9 @@ final class LastFm {
     }
 
     private static JSONObject call(String method, String... parameters) throws Exception {
+        if (proBlockedMethods.contains(method)) {
+            return new JSONObject();
+        }
         StringBuilder url = new StringBuilder(API).append("?method=").append(method)
                 .append("&format=json&api_key=").append(LastFmKey.API_KEY);
         for (int i = 0; i + 1 < parameters.length; i += 2) {
@@ -130,8 +140,19 @@ final class LastFm {
                 throw new IOException("Last.fm sent a reply that is not JSON, HTTP " + code);
             }
             // Unknown songs come back as error 6 ("not found"): no similar songs, not a failure.
-            if (json.has("error") && json.optInt("error") != 6) {
-                throw new IOException("Last.fm error " + json.optInt("error") + ": " + json.optString("message"));
+            // Error 33 means the API key lacks Last.fm Pro for this method: disable it for this process.
+            if (json.has("error")) {
+                int errorCode = json.optInt("error");
+                if (errorCode == ERROR_PRO_REQUIRED) {
+                    if (proBlockedMethods.add(method)) {
+                        Logger.printInfo(() -> "Last.fm method " + method + " disabled for this session: error 33 ("
+                                + json.optString("message") + ")");
+                    }
+                    return new JSONObject();
+                }
+                if (errorCode != 6) {
+                    throw new IOException("Last.fm error " + errorCode + ": " + json.optString("message"));
+                }
             }
             if (code / 100 != 2 && !json.has("error")) throw new IOException("Last.fm HTTP " + code);
             return json;

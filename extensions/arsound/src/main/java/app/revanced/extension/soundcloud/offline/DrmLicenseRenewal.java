@@ -179,7 +179,11 @@ public final class DrmLicenseRenewal {
                 cancelUniqueWork(context);
                 Logger.printInfo(() -> "Cancelled pending DRM license renewal after switching to a blocked IP");
             } catch (Throwable ex) {
-                Logger.printException(() -> "Could not cancel pending DRM license renewal", ex);
+                if (isWorkManagerUninitialized(ex)) {
+                    Logger.printInfo(() -> "Skipped cancelling DRM license renewal: WorkManager is not initialized yet");
+                } else {
+                    Logger.printException(() -> "Could not cancel pending DRM license renewal", ex);
+                }
             }
         });
     }

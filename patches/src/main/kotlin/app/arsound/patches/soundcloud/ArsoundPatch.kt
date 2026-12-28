@@ -18,6 +18,7 @@ import app.arsound.patches.soundcloud.misc.topFansPatch
 import app.arsound.patches.soundcloud.navbar.bottomTabsPatch
 import app.arsound.patches.soundcloud.misc.account.accountTypePatch
 import app.arsound.patches.soundcloud.misc.account.accountSwitchPatch
+import app.arsound.patches.soundcloud.misc.account.fileProviderAuthorityPatch
 import app.arsound.patches.soundcloud.misc.account.signInAccountPatch
 import app.arsound.patches.soundcloud.misc.account.signInStagesPatch
 import app.arsound.patches.soundcloud.misc.minsdk.legacyEdgeToEdgePatch
@@ -42,6 +43,7 @@ import app.arsound.patches.soundcloud.offline.offlineFirstPatch
 import app.arsound.patches.soundcloud.power.powerSavingPatch
 import app.arsound.patches.soundcloud.player.allowAudioPlaybackCapturePatch
 import app.arsound.patches.soundcloud.player.currentPlayStatePatch
+import app.arsound.patches.soundcloud.player.trackPageRecoveryPatch
 import app.arsound.patches.soundcloud.player.equalizerPatch
 import app.arsound.patches.soundcloud.player.feedMarqueePatch
 import app.arsound.patches.soundcloud.player.feedMuteIconPatch
@@ -88,6 +90,7 @@ private val basePatch = bytecodePatch {
         settingsPatch,
         streamingQualityHelpPatch,
         accountTypePatch,
+        fileProviderAuthorityPatch,
         legacyEdgeToEdgePatch,
         removePhonePermissionPatch,
         playServicesDialogPatch,
@@ -125,6 +128,7 @@ val arsoundBaseGroup = arsoundGroup(
     bottomTabsPatch,
     playModePatch,
     currentPlayStatePatch,
+    trackPageRecoveryPatch,
     vivoMusicCardPatch,
     likesWidgetPatch,
     playerWidgetHeartPatch,
