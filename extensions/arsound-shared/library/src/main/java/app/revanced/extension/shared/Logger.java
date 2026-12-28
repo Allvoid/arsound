@@ -154,7 +154,8 @@ public class Logger {
     }
 
     private static boolean shouldShowErrorToast() {
-        return shouldShowErrorToast(Utils.context != null, DEBUG.get(), DEBUG_TOAST_ON_ERROR.get());
+        if (Utils.context == null) return false;
+        return shouldShowErrorToast(true, DEBUG.get(), DEBUG_TOAST_ON_ERROR.get());
     }
 
     private static boolean includeStackTrace() {
