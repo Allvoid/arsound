@@ -67,7 +67,7 @@ public final class LyricsImportActivity extends Activity {
                     .setType("*/*")
                     .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
                             "text/yaml", "application/yaml", "text/x-yaml", "application/x-yaml",
-                            "text/plain", "application/octet-stream"}), REQUEST_PICK);
+                            "text/plain", "text/lrc", "application/x-lrc", "application/octet-stream"}), REQUEST_PICK);
         } catch (RuntimeException ex) {
             Logger.printException(() -> "Lyrics: could not open the file picker", ex);
             finishWithFailure(LyricsFile.Failure.NOT_LYRICSFILE);
@@ -138,10 +138,10 @@ public final class LyricsImportActivity extends Activity {
             String document = readText(resolver, file);
             LyricsFile.Result parsed;
             try {
-                parsed = LyricsFile.parse(document, track == null ? 0 : track.durationMs);
+                parsed = LyricsFile.parseImport(document, track == null ? 0 : track.durationMs);
             } catch (LyricsFile.Refused refused) {
                 if (refused.reason != LyricsFile.Failure.OTHER_VERSION || track == null) throw refused;
-                LyricsFile.Result preview = LyricsFile.parse(document, 0);
+                LyricsFile.Result preview = LyricsFile.parseImport(document, 0);
                 Utils.runOnMainThread(() -> LyricsFileImport.confirmDifferentRecording(track, preview));
                 return;
             }

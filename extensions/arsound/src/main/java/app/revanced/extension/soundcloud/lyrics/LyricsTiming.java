@@ -9,14 +9,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.Locale;
 import java.lang.ref.WeakReference;
-import java.util.WeakHashMap;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.Utils;
@@ -39,7 +40,7 @@ final class LyricsTiming {
         /** Optional per-line timestamps (before {@link #offsetMs}); null when only a global offset is stored. */
         final long[] customTimes;
 
-        final String baseId;
+        private final String baseId;
 
         Adjustment(long offsetMs, long[] customTimes) {
             this(offsetMs, customTimes, "");
@@ -53,6 +54,10 @@ final class LyricsTiming {
 
         static Adjustment edited(Lyrics base, long offset, long[] times) {
             return new Adjustment(offset, times, times == null ? "" : fingerprint(base));
+        }
+
+        Adjustment withOffset(long offset) {
+            return new Adjustment(offset, customTimes, baseId);
         }
 
         Adjustment forBase(Lyrics base) {
@@ -220,28 +225,34 @@ final class LyricsTiming {
 
     static final class Track {
         final String urn;
-        private volatile Revision revision = new Revision(null);
+        private final AtomicReference<Revision> revision = new AtomicReference<>(new Revision(null));
 
         Track(String urn) {
             this.urn = urn;
         }
 
-        Revision revision() { return revision; }
+        Revision revision() { return revision.get(); }
 
         synchronized Adjustment load(Lyrics base) {
             File folder = folder();
-            Adjustment current = revision.adjustment;
+            Adjustment current = revision.get().adjustment;
             if (current == null) current = folder == null ? Adjustment.NONE : read(folder, urn);
             return current.forBase(base);
         }
 
         // Called on the UI thread, including for reset. Supersede any read or write already queued.
         Revision edit(Adjustment next) {
-            return revision = new Revision(next);
+            Revision value = new Revision(next);
+            revision.set(value);
+            return value;
+        }
+
+        void discard(Revision previous) {
+            if (previous != null) revision.compareAndSet(previous, new Revision(null));
         }
 
         synchronized void save(Revision expected, File folder) {
-            if (folder == null || expected != revision || expected.adjustment == null) return;
+            if (folder == null || expected != revision.get() || expected.adjustment == null) return;
             Adjustment adjustment = expected.adjustment;
             try {
                 if (adjustment.isEmpty()) {
@@ -258,7 +269,7 @@ final class LyricsTiming {
 
         // Import supersedes even edits of identical words and times, including the global offset.
         synchronized boolean imported(File folder) {
-            revision = new Revision(null);
+            revision.set(new Revision(null));
             return folder != null && delete(folder, urn);
         }
     }

@@ -84,6 +84,21 @@ final class LyricsFile {
     private LyricsFile() {
     }
 
+    /** The picker accepts timestamped LRC as well as LRCLIB's YAML format. */
+    static Result parseImport(String text, long durationMs) throws Refused {
+        if (text == null || text.isEmpty() || text.length() > MAX_CHARS) return parse(text, durationMs);
+        String document = text.charAt(0) == '\uFEFF' ? text.substring(1) : text;
+        if (document.trim().startsWith("[")) {
+            Lyrics lrc = LrcParser.parseSynced(document);
+            if (lrc == null) throw new Refused(Failure.NOT_LYRICSFILE);
+            if (durationMs > 0 && lrc.times[lrc.times.length - 1] - durationMs > END_SLACK_MS) {
+                throw new Refused(Failure.OTHER_VERSION);
+            }
+            return new Result(lrc.lines, lrc.times, String.join("\n", lrc.lines), "", "", false);
+        }
+        return parse(document, durationMs);
+    }
+
     /**
      * Reads a Lyricsfile.
      *

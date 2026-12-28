@@ -143,7 +143,7 @@ final class LyricsAi implements TranscriptionManager.Listener {
         if (track == null) return;
         panel.offerPaste(text("Вставить текст", "Paste the lyrics"), () -> pasteDialog(track));
         // Next to it, the same words with their own times: a Lyricsfile that LRCLIB gives for every record of its own.
-        panel.offerFile(text("Загрузить файл .yaml", "Load a .yaml file"), () -> importFile(track));
+        panel.offerFile(text("Загрузить .yaml или .lrc", "Load .yaml or .lrc"), () -> importFile(track));
     }
 
     /**
@@ -198,8 +198,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
             case EMPTY:
                 return text("Файл пустой", "The file is empty");
             case TOO_LARGE:
-                return text("Файл Lyricsfile больше 512 КБ",
-                        "The Lyricsfile is larger than 512 KB");
+                return text("Файл текста больше 512 КБ",
+                        "The lyrics file is larger than 512 KB");
             case UNSUPPORTED_VERSION:
                 return text("Файл нового формата: эта версия его не читает. Обновите Arsound.",
                         "The file is of a newer format: this version does not read it. Update Arsound.");
@@ -218,8 +218,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
                         "The words were read but could not be kept on the phone");
             case NOT_LYRICSFILE:
             default:
-                return text("Это не файл Lyricsfile (.yaml): такой можно скачать на LRCLIB и выбрать здесь",
-                        "This is not a Lyricsfile (.yaml): one can be downloaded from LRCLIB and picked here");
+                return text("Выберите Lyricsfile (.yaml) или текст с метками времени (.lrc)",
+                        "Choose a Lyricsfile (.yaml) or timed lyrics (.lrc)");
         }
     }
 
@@ -301,8 +301,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
         // The same place for a text that already has its times: the dialog goes away, the picker takes its place.
         final android.app.Dialog[] open = new android.app.Dialog[1];
         android.widget.TextView fromFile = new android.widget.TextView(context);
-        fromFile.setText(text("Загрузить файл Lyricsfile (.yaml) с готовым временем строк",
-                "Load a Lyricsfile (.yaml) whose lines are already timed"));
+        fromFile.setText(text("Загрузить текст с метками времени (.yaml или .lrc)",
+                "Load timed lyrics (.yaml or .lrc)"));
         fromFile.setTextColor(app.revanced.extension.soundcloud.theme.ArsoundTheme.palette(context, "special"));
         fromFile.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
         fromFile.setPadding(0, pad / 4, 0, pad / 2);

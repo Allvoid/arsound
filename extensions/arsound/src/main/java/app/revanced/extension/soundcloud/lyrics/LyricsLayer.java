@@ -110,6 +110,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     private LyricsSyncDock syncDock;
     private boolean syncDockOpen;
     private LyricsTiming.Track timingTrack;
+    private LyricsTiming.Revision lastEdit;
     private Runnable pendingSave;
     private final Runnable flushTimingSave = () -> {
         Runnable save = pendingSave;
@@ -555,6 +556,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         ai.release();
         loadedSignature = null;
         timingTrack = null;
+        lastEdit = null;
         baseLyrics = null;
         lyrics = null;
         timingAdjustment = LyricsTiming.Adjustment.NONE;
@@ -848,7 +850,8 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
                 || !java.util.Arrays.equals(baseLyrics.times, words.times))) {
             removeCallbacks(flushTimingSave);
             pendingSave = null;
-            timingTrack.edit(null);
+            timingTrack.discard(lastEdit);
+            lastEdit = null;
         }
         baseLyrics = words;
         timingAdjustment = LyricsTiming.Adjustment.NONE;
@@ -894,7 +897,8 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
             LyricsTiming.Adjustment saved = storage.load(expectedBase);
             if (saved == null || saved.isEmpty()) return;
             Utils.runOnMainThread(() -> {
-                if (revision != storage.revision() || token != timingLoadToken || baseLyrics != expectedBase || info == null || !track.urn.equals(info.urn)) {
+                if (revision != storage.revision() || token != timingLoadToken || baseLyrics != expectedBase
+                        || info == null || !track.urn.equals(info.urn)) {
                     return;
                 }
                 applyAdjustment(saved, false);
@@ -921,6 +925,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         removeCallbacks(flushTimingSave);
         LyricsTiming.Track storage = timingTrack;
         LyricsTiming.Revision revision = storage.edit(adjustment);
+        lastEdit = revision;
         pendingSave = () -> storage.save(revision);
         postDelayed(flushTimingSave, 250L);
     }
@@ -975,7 +980,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
     @Override
     public void onOffsetChanged(long newOffsetMs) {
         if (info == null) return;
-        LyricsTiming.Adjustment next = LyricsTiming.Adjustment.edited(baseLyrics, newOffsetMs, timingAdjustment.customTimes);
+        LyricsTiming.Adjustment next = timingAdjustment.withOffset(newOffsetMs);
         applyAdjustment(next, true);
         scheduleTimingSave(next);
     }

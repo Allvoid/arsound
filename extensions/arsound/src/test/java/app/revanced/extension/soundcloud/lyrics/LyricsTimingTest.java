@@ -90,6 +90,8 @@ public class LyricsTimingTest {
             track.save(edit, folder);
             assertSame(base, LyricsTiming.apply(base, LyricsTiming.read(folder, track.urn)));
             LyricsTiming.Revision another = track.edit(edit.adjustment);
+            track.discard(edit);
+            assertSame(another, track.revision());
             track.save(another, folder);
             track.save(track.edit(LyricsTiming.Adjustment.NONE), folder);
             track.save(another, folder);

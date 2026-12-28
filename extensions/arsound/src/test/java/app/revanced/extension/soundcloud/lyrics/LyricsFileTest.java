@@ -13,6 +13,20 @@ import org.junit.Test;
  * ones it refuses, each with the reason the page shows. The samples are cut from records LRCLIB really returns.
  */
 public class LyricsFileTest {
+    @Test
+    public void pickerAcceptsLrcAndChecksRecordingLength() throws Exception {
+        String text = "[ar:test]\n[00:04.20] a\n[00:09.00] b";
+        LyricsFile.Result parsed = LyricsFile.parseImport(text, 10000);
+        assertArrayEquals(new long[]{4200, 9000}, parsed.times);
+        assertArrayEquals(new String[]{"a", "b"}, parsed.lines);
+        try {
+            LyricsFile.parseImport(text, 1000);
+            fail();
+        } catch (LyricsFile.Refused ex) {
+            assertEquals(LyricsFile.Failure.OTHER_VERSION, ex.reason);
+        }
+    }
+
     /** A lyricsfile as LRCLIB writes it, with word timings: the words themselves are what a line shows. */
     private static final String WITH_WORDS = "version: '1.0'\n"
             + "metadata:\n"
