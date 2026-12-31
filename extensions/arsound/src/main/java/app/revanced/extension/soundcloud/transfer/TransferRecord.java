@@ -19,6 +19,8 @@ public final class TransferRecord {
     public final List<String> playlists;
     /** "Artist — Title" of the tracks not found. */
     public final List<String> missing;
+    /** Top SoundCloud search candidates captured for {@link #missing}, if available. */
+    public final List<MissingCandidate> candidates;
     /** How many of the tracks found are liked, or {@link #LIKES_NOT_ASKED}. */
     public final int liked;
 
@@ -26,26 +28,51 @@ public final class TransferRecord {
 
     TransferRecord(String key, String title, long time, int total, int found, List<String> playlists, List<String> missing,
                    int liked) {
+        this(key, title, time, total, found, playlists, missing, liked, Collections.emptyList());
+    }
+
+    TransferRecord(String key, String title, long time, int total, int found, List<String> playlists, List<String> missing,
+                   int liked, List<MissingCandidate> candidates) {
         this.key = key;
         this.title = title;
         this.time = time;
         this.total = total;
         this.found = found;
-        this.playlists = playlists;
-        this.missing = missing;
+        this.playlists = playlists == null ? Collections.emptyList() : playlists;
+        this.missing = missing == null ? Collections.emptyList() : missing;
         this.liked = liked;
+        this.candidates = candidates == null ? Collections.emptyList() : candidates;
     }
 
     JSONObject toJson() throws Exception {
-        return new JSONObject().put("key", key).put("title", title).put("time", time).put("total", total)
+        JSONObject json = new JSONObject().put("key", key).put("title", title).put("time", time).put("total", total)
                 .put("found", found).put("playlists", new JSONArray(playlists)).put("missing", new JSONArray(missing))
                 .put("liked", liked);
+        if (!candidates.isEmpty()) {
+            JSONArray array = new JSONArray();
+            for (MissingCandidate candidate : candidates) {
+                if (candidate != null) array.put(candidate.toJson());
+            }
+            if (array.length() > 0) json.put("candidates", array);
+        }
+        return json;
     }
 
     static TransferRecord fromJson(JSONObject json) {
         return new TransferRecord(json.optString("key"), json.optString("title"), json.optLong("time"),
                 json.optInt("total"), json.optInt("found"), strings(json.optJSONArray("playlists")),
-                strings(json.optJSONArray("missing")), json.optInt("liked", LIKES_NOT_ASKED));
+                strings(json.optJSONArray("missing")), json.optInt("liked", LIKES_NOT_ASKED),
+                candidates(json.optJSONArray("candidates")));
+    }
+
+    private static List<MissingCandidate> candidates(JSONArray array) {
+        if (array == null || array.length() == 0) return Collections.emptyList();
+        List<MissingCandidate> values = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) {
+            MissingCandidate candidate = MissingCandidate.fromJson(array.optJSONObject(i));
+            if (candidate != null) values.add(candidate);
+        }
+        return values;
     }
 
     private static List<String> strings(JSONArray array) {

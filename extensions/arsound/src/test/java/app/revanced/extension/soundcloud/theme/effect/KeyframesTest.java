@@ -58,6 +58,14 @@ public class KeyframesTest {
     public void everyThemeIdOfAnEffectIsFound() {
         for (EffectKind kind : EffectKind.values()) assertEquals(kind, EffectKind.fromId(kind.id));
         assertNotNull(EffectKind.fromId("winter"));
+        assertNotNull(EffectKind.fromId("newyear"));
+    }
+
+    @Test
+    public void newYearGarlandSagPeaksAtCenter() {
+        assertEquals(0f, NewYearScene.garlandSag(0f), 1e-6f);
+        assertEquals(1f, NewYearScene.garlandSag(0.5f), 1e-6f);
+        assertEquals(0f, NewYearScene.garlandSag(1f), 1e-6f);
     }
 
     @Test

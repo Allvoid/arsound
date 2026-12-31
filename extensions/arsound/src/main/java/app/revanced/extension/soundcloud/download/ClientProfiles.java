@@ -161,6 +161,163 @@ public final class ClientProfiles {
         }
     }
 
+    /** Short-lived cache of verified playable stream URLs so preview playback starts immediately after verification. */
+    private static final long PLAYABLE_CACHE_TTL_MS = 4 * 60 * 1000L;
+    private static final int PLAYABLE_CACHE_MAX = 48;
+    private static final java.util.LinkedHashMap<String, CachedStream> PLAYABLE_CACHE =
+            new java.util.LinkedHashMap<>(16, 0.75f, true);
+
+    private static final class CachedStream {
+        final String url;
+        final long savedAt;
+
+        CachedStream(String url, long savedAt) {
+            this.url = url;
+            this.savedAt = savedAt;
+        }
+    }
+
+    /** User-Agent used when resolving and playing preview streams. */
+    public static String previewUserAgent() {
+        return USER_AGENTS[0];
+    }
+
+    /** Drops a cached stream URL if MediaPlayer failed to play it so a retry can re-resolve cleanly. */
+    public static void invalidatePlayableCache(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return;
+        synchronized (PLAYABLE_CACHE) {
+            PLAYABLE_CACHE.remove(trackId);
+        }
+    }
+
+    /**
+     * Verifies that {@code trackId} is a full, non-Go+, non-blocked, unencrypted track playable by Android's
+     * MediaPlayer and returns its resolved stream URL. Returns {@code null} for Go+ ({@code SNIP}), blocked
+     * ({@code BLOCK}), non-streamable, DRM-only, or Opus-only tracks so callers can skip to the next search result.
+     */
+    public static String resolveFullPlayableUrl(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return null;
+        long now = System.currentTimeMillis();
+        synchronized (PLAYABLE_CACHE) {
+            CachedStream cached = PLAYABLE_CACHE.get(trackId);
+            if (cached != null && now - cached.savedAt < PLAYABLE_CACHE_TTL_MS) {
+                return cached.url;
+            }
+        }
+        String resolved = resolvePlayableInternal(trackId, false);
+        if (resolved != null && !resolved.isEmpty()) {
+            synchronized (PLAYABLE_CACHE) {
+                PLAYABLE_CACHE.put(trackId, new CachedStream(resolved, System.currentTimeMillis()));
+                while (PLAYABLE_CACHE.size() > PLAYABLE_CACHE_MAX) {
+                    String oldest = PLAYABLE_CACHE.keySet().iterator().next();
+                    PLAYABLE_CACHE.remove(oldest);
+                }
+            }
+        }
+        return resolved;
+    }
+
+    /**
+     * Resolves an unencrypted playable stream URL for a SoundCloud track. Blocks: call off the main thread.
+     * Returns null on failure.
+     */
+    public static String resolvePlayableUrl(String trackId) {
+        return resolveFullPlayableUrl(trackId);
+    }
+
+    private static String resolvePlayableInternal(String trackId, boolean allowSnip) {
+        if (trackId == null || trackId.isEmpty()) return null;
+        try {
+            String clientId = clientId();
+            if (clientId == null) return null;
+            String userAgent = USER_AGENTS[0];
+            String body = get("https://api-v2.soundcloud.com/tracks/" + trackId + "?client_id=" + clientId,
+                    userAgent, clientId);
+            if (body == null) return null;
+            JSONObject track = new JSONObject(body);
+            String policy = track.optString("policy", "");
+            if ("BLOCK".equalsIgnoreCase(policy)) return null;
+            if (!allowSnip && !"ALLOW".equalsIgnoreCase(policy) && !"MONETIZE".equalsIgnoreCase(policy)) {
+                return null;
+            }
+            if (track.has("streamable") && !track.optBoolean("streamable", true)) return null;
+
+            String authorization = track.optString("track_authorization");
+            JSONObject media = track.optJSONObject("media");
+            org.json.JSONArray transcodings = media == null ? null : media.optJSONArray("transcodings");
+            if (transcodings == null || transcodings.length() == 0) return null;
+
+            // Ordered by preview speed & Android compatibility: progressive MP3 -> HLS MP3 -> progressive other ->
+            // HLS AAC (assembled locally into .m4a for MediaPlayer) -> plain AES-CTR/128 HLS (verified non-DRM).
+            // Skip Opus/Ogg HLS streams that Android MediaMuxer/MediaPlayer cannot remux or play cleanly.
+            String fullProgressiveMp3 = null;
+            String fullHlsMp3 = null;
+            String fullProgressiveOther = null;
+            String fullHlsAac = null;
+            String fullHlsEncrypted = null;
+            String snipProgressiveMp3 = null;
+            String snipHlsMp3 = null;
+            for (int i = 0; i < transcodings.length(); i++) {
+                JSONObject t = transcodings.optJSONObject(i);
+                if (t == null) continue;
+                String endpoint = t.optString("url", "");
+                if (endpoint.isEmpty()) continue;
+                JSONObject format = t.optJSONObject("format");
+                String protocol = format == null ? "" : format.optString("protocol", "").toLowerCase(java.util.Locale.ROOT);
+                String mime = format == null ? "" : format.optString("mime_type", "").toLowerCase(java.util.Locale.ROOT);
+                if (mime.contains("ogg") || mime.contains("opus")) continue;
+
+                boolean encrypted = protocol.contains("encrypted") || mime.contains("encrypted") || endpoint.contains("encrypted");
+                boolean snipped = t.optBoolean("snipped");
+                if (!snipped) {
+                    if (encrypted) {
+                        if (protocol.contains("hls") && fullHlsEncrypted == null) {
+                            fullHlsEncrypted = endpoint;
+                        }
+                    } else if ("progressive".equals(protocol) && mime.contains("mpeg") && fullProgressiveMp3 == null) {
+                        fullProgressiveMp3 = endpoint;
+                    } else if ("hls".equals(protocol) && mime.contains("mpeg") && fullHlsMp3 == null) {
+                        fullHlsMp3 = endpoint;
+                    } else if ("progressive".equals(protocol) && fullProgressiveOther == null) {
+                        fullProgressiveOther = endpoint;
+                    } else if ("hls".equals(protocol) && fullHlsAac == null) {
+                        fullHlsAac = endpoint;
+                    }
+                } else if (allowSnip && !encrypted) {
+                    if ("progressive".equals(protocol) && mime.contains("mpeg") && snipProgressiveMp3 == null) {
+                        snipProgressiveMp3 = endpoint;
+                    } else if ("hls".equals(protocol) && mime.contains("mpeg") && snipHlsMp3 == null) {
+                        snipHlsMp3 = endpoint;
+                    }
+                }
+            }
+            String[] candidates = allowSnip
+                    ? new String[]{fullProgressiveMp3, fullHlsMp3, fullProgressiveOther, fullHlsAac, fullHlsEncrypted, snipProgressiveMp3, snipHlsMp3}
+                    : new String[]{fullProgressiveMp3, fullHlsMp3, fullProgressiveOther, fullHlsAac, fullHlsEncrypted};
+            for (String endpoint : candidates) {
+                if (endpoint == null) continue;
+                String url = resolveStream(endpoint, clientId, authorization, userAgent);
+                if (url == null || !url.startsWith("http")) continue;
+                if (isHlsUrl(url) && !HlsDownloader.isPlayableHls(url)) {
+                    Logger.printInfo(() -> "Skipping DRM/unreadable HLS stream for " + trackId);
+                    continue;
+                }
+                return url;
+            }
+            return null;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Playable stream lookup failed for " + trackId + ": " + ex);
+            return null;
+        }
+    }
+
+    /** True if a resolved SoundCloud stream URL points to an HLS playlist (.m3u8). */
+    public static boolean isHlsUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains(".m3u8") || lower.contains("/playlist");
+    }
+
     /** A track found by the web search. */
     public static final class FoundTrack {
         public final String id;

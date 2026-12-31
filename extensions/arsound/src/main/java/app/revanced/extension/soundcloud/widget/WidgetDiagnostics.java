@@ -115,14 +115,23 @@ public final class WidgetDiagnostics {
         }
     }
 
+    /** Pure helper for tests: SoundCloud's receiver dereferences the deferred action extra without a null check. */
+    static boolean shouldSkipTap(boolean hasIntent, Object deferredAction) {
+        return !hasIntent || deferredAction == null;
+    }
+
     /**
      * Injection point. The start of {@code HomescreenWidgetBroadcastReceiver.onReceive}: a tap on pause, previous or
      * next arrived. The receiver is not yet filled by the app's injection here, so what the player did is read right
      * after the method ends and once more a moment later.
+     *
+     * @return {@code true} when the intent is missing {@code EXTRA_DEFERRED_MEDIA_ACTION} so SoundCloud's receiver
+     * returns cleanly instead of crashing with {@link NullPointerException} (seen on Huawei EMUI launchers).
      */
-    public static void onTap(BroadcastReceiver receiver, Context context, Intent intent) {
+    public static boolean onTap(BroadcastReceiver receiver, Context context, Intent intent) {
+        Object action = null;
         try {
-            Object action = intent == null ? null : intent.getSerializableExtra(DEFERRED_ACTION_EXTRA);
+            action = intent == null ? null : intent.getSerializableExtra(DEFERRED_ACTION_EXTRA);
             long age = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime();
             String sender = "unknown";
             if (Build.VERSION.SDK_INT >= 34) sender = receiver.getSentFromPackage() + " uid " + receiver.getSentFromUid();
@@ -137,11 +146,18 @@ public final class WidgetDiagnostics {
             Logger.printInfo(() -> "Widget: " + line);
             WidgetLog.append(context, line);
 
+            if (shouldSkipTap(intent != null, action)) {
+                Logger.printInfo(() -> "Widget: ignoring broadcast with missing deferred media action");
+                return true;
+            }
+
             Handler handler = new Handler(Looper.getMainLooper());
             handler.post(() -> logOutcome(context, receiver, "tap handled"));
             handler.postDelayed(() -> logOutcome(context, receiver, "tap " + RECHECK_MS + " ms later"), RECHECK_MS);
+            return false;
         } catch (Throwable ex) {
             Logger.printException(() -> "Widget: could not log the tap", ex);
+            return shouldSkipTap(intent != null, action);
         }
     }
 

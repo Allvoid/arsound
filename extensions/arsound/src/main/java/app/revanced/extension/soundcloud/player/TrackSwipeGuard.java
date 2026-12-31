@@ -34,9 +34,16 @@ public final class TrackSwipeGuard {
 
     /** Scroll state per {@code PlayerPagerScrollListener}: 0 = IDLE, 1 = DRAGGING, 2 = SETTLING. */
     private static final Map<Object, Integer> scrollStates = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Whether the current {@code SETTLING (2)} state for a listener came from {@code TrackPlayerPresenter.d()}. */
+    private static final Map<Object, Boolean> programmaticSettles = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Main-thread state carried across {@code TrackPlayerPresenter.d()} into {@code ViewPager.y()}. */
+    private static boolean syncResumed = true;
+    private static boolean inProgrammaticSync;
 
     private static volatile Field presenterScrollListenerField;
     private static volatile Field presenterHandlerField;
+    private static volatile Field presenterResumedField;
     private static volatile Field handlerPresenterField;
     private static volatile Field pagerListField;
     private static volatile Field pagerViewField;
@@ -49,11 +56,31 @@ public final class TrackSwipeGuard {
     public static void onScrollStateChanged(Object scrollListener, int state) {
         if (scrollListener == null) return;
         scrollStates.put(scrollListener, state);
+        if (state == 2) {
+            programmaticSettles.put(scrollListener, inProgrammaticSync);
+        } else {
+            programmaticSettles.remove(scrollListener);
+        }
     }
 
-    /** Pure helper for tests: whether a pager with this scroll state and pending handler should not be snapped back. */
-    static boolean isUserSwipeActive(int scrollState, boolean hasPendingChange) {
-        return scrollState != 0 || hasPendingChange;
+    /**
+     * Pure helper for tests: whether a pager scroll state represents an active user swipe/skip rather than
+     * a programmatic background/auto-advance sync.
+     */
+    static boolean isBlockingScrollState(int scrollState, boolean programmaticSettle) {
+        return scrollState == 1 || (scrollState == 2 && !programmaticSettle);
+    }
+
+    /** Pure helper for tests: whether a pager should not be snapped back to an older track. */
+    static boolean isUserSwipeActive(boolean resumed, int scrollState, boolean programmaticSettle,
+                                     boolean hasPendingChange) {
+        if (!resumed) return false;
+        return isBlockingScrollState(scrollState, programmaticSettle) || hasPendingChange;
+    }
+
+    /** Pure helper for tests: programmatic sync only smooth-scrolls while the player screen is resumed. */
+    static boolean shouldSmoothScrollSync(boolean resumed, boolean requestedSmoothScroll) {
+        return resumed && requestedSmoothScroll;
     }
 
     /**
@@ -77,14 +104,39 @@ public final class TrackSwipeGuard {
     /**
      * Injection point at the start of {@code TrackPlayerPresenter.d()}: skips syncing the pager to an older
      * {@code CurrentPlayQueueItemEvent} while the user is actively swiping or a swipe is waiting to commit.
+     * While the player screen is paused (minimized), never blocks sync so the pager tracks background advances
+     * instead of staying frozen on an earlier track and rewinding playback on resume.
      */
-    public static boolean shouldSkipPagerSync(Object presenter) {
+    public static boolean shouldSkipPagerSync(Object presenter, boolean resumed) {
+        inProgrammaticSync = false;
+        syncResumed = resumed;
         try {
-            return isSwipeActive(presenter);
+            if (!resumed) {
+                Handler handler = presenter == null ? null : presenterHandler(presenter);
+                if (handler != null) handler.removeMessages(0);
+                return false;
+            }
+            return isSwipeActive(presenter, true);
         } catch (Throwable ex) {
             Logger.printDebug(() -> "TrackSwipeGuard.shouldSkipPagerSync failed: " + ex);
             return false;
         }
+    }
+
+    /**
+     * Injection point immediately before {@code ViewPager.y(target, 0, smoothScroll, false)} inside
+     * {@code TrackPlayerPresenter.d()}: disables smooth scrolling while paused (preventing a frozen
+     * {@code SCROLL_STATE_SETTLING} scroller that would fire on resume and rewind playback) and marks any
+     * foreground sync smooth scroll as programmatic.
+     */
+    public static boolean prepareProgrammaticSync(boolean requestedSmoothScroll) {
+        inProgrammaticSync = true;
+        return shouldSmoothScrollSync(syncResumed, requestedSmoothScroll);
+    }
+
+    /** Injection point immediately after {@code ViewPager.y(...)} inside {@code TrackPlayerPresenter.d()}. */
+    public static void finishProgrammaticSync() {
+        inProgrammaticSync = false;
     }
 
     /**
@@ -95,7 +147,7 @@ public final class TrackSwipeGuard {
     public static int targetIndexForQueueUpdate(Object presenter, Object pagerPresenter, List<?> newItems,
                                                 int defaultIndex) {
         try {
-            if (!isSwipeActive(presenter)) return defaultIndex;
+            if (!isSwipeActive(presenter, isResumed(presenter))) return defaultIndex;
             List<?> oldItems = pagerItems(pagerPresenter);
             int currentPagerIndex = currentPagerItem(pagerPresenter);
             int resolved = resolveQueueUpdateIndex(true, oldItems, currentPagerIndex, newItems, defaultIndex);
@@ -123,7 +175,7 @@ public final class TrackSwipeGuard {
             Object presenter = handlerPresenter(changeTracksHandler);
             if (presenter == null) return false;
             Object listener = scrollListener(presenter);
-            if (scrollStateOf(listener) != 0) {
+            if (isBlockingScrollState(scrollStateOf(listener), isProgrammaticSettle(listener))) {
                 changeTracksHandler.removeMessages(0);
                 changeTracksHandler.sendEmptyMessageDelayed(0, SCROLL_DEFER_MS);
                 return true;
@@ -135,17 +187,35 @@ public final class TrackSwipeGuard {
         }
     }
 
-    private static boolean isSwipeActive(Object presenter) throws Exception {
-        if (presenter == null) return false;
-        int state = scrollStateOf(scrollListener(presenter));
+    private static boolean isSwipeActive(Object presenter, boolean resumed) throws Exception {
+        if (presenter == null || !resumed) return false;
+        Object listener = scrollListener(presenter);
+        int state = scrollStateOf(listener);
         Handler handler = presenterHandler(presenter);
-        return isUserSwipeActive(state, handler != null && handler.hasMessages(0));
+        return isUserSwipeActive(true, state, isProgrammaticSettle(listener),
+                handler != null && handler.hasMessages(0));
     }
 
     private static int scrollStateOf(Object scrollListener) {
         if (scrollListener == null) return 0;
         Integer state = scrollStates.get(scrollListener);
         return state == null ? 0 : state;
+    }
+
+    private static boolean isProgrammaticSettle(Object scrollListener) {
+        if (scrollListener == null) return false;
+        return Boolean.TRUE.equals(programmaticSettles.get(scrollListener));
+    }
+
+    private static boolean isResumed(Object presenter) throws Exception {
+        if (presenter == null) return true;
+        Field field = presenterResumedField;
+        if (field == null || field.getDeclaringClass() != presenter.getClass()) {
+            field = Reflect.field(presenter.getClass(),
+                    candidate -> candidate.getType() == boolean.class && "r".equals(candidate.getName()));
+            presenterResumedField = field;
+        }
+        return field == null || field.getBoolean(presenter);
     }
 
     private static Object scrollListener(Object presenter) throws Exception {

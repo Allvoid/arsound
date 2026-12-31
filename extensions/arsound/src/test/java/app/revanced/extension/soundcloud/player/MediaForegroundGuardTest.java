@@ -86,4 +86,22 @@ public class MediaForegroundGuardTest {
         assertFalse(MediaForegroundGuard.needsVisiblePromotion(36, media, false));
         assertFalse(MediaForegroundGuard.needsVisiblePromotion(37, -1, false));
     }
+
+    @Test
+    public void skipsNotificationUntilControllerAndMetadataExist() {
+        assertTrue(MediaForegroundGuard.shouldSkipNotification(false, false));
+        assertTrue(MediaForegroundGuard.shouldSkipNotification(true, false));
+        assertTrue(MediaForegroundGuard.shouldSkipNotification(false, true));
+        assertFalse(MediaForegroundGuard.shouldSkipNotification(true, true));
+    }
+
+    @Test
+    public void metadataArrivalPromotesDeferredActivePlayback() {
+        assertTrue(MediaForegroundGuard.shouldStartNotificationOnMetadata(3, false));
+        assertTrue(MediaForegroundGuard.shouldStartNotificationOnMetadata(6, false));
+        assertFalse(MediaForegroundGuard.shouldStartNotificationOnMetadata(3, true));
+        assertFalse(MediaForegroundGuard.shouldStartNotificationOnMetadata(6, true));
+        assertFalse(MediaForegroundGuard.shouldStartNotificationOnMetadata(2, false));
+        assertFalse(MediaForegroundGuard.shouldStartNotificationOnMetadata(0, false));
+    }
 }

@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.requests.HttpCall;
 import app.revanced.extension.soundcloud.transfer.TransferSource.NotAvailableException;
 import app.revanced.extension.soundcloud.transfer.TransferSource.SignInExpiredException;
@@ -68,41 +69,39 @@ final class YandexMusic {
         return text("Мне нравится из Яндекс Музыки", "Liked on Yandex Music");
     }
 
+    /** One decoded playlist page (pure Java so pagination policy is unit-tested without Android's org.json stub). */
+    static final class PlaylistPage {
+        final List<Object> slots;
+        final int itemCount;
+        final String pageSignature;
+
+        PlaylistPage(List<Object> slots, int itemCount, String pageSignature) {
+            this.slots = slots;
+            this.itemCount = itemCount;
+            this.pageSignature = pageSignature;
+        }
+    }
+
+    /** Fetches a subsequent decoded playlist page during pagination. */
+    interface PageFetcher {
+        PlaylistPage fetch(int page, int perPage) throws Exception;
+    }
+
     private static SourceCollection playlist(YandexLink link, String token) throws Exception {
         String path = link.owner == null ? "/playlist/" + link.id
                 : "/users/" + encode(link.owner) + "/playlists/" + link.id;
         JSONObject playlist = call(path, token, null);
-        List<Object> slots = new ArrayList<>();
-        JSONArray items = playlist.optJSONArray("tracks");
-        readItems(items, slots);
-        long received = items == null ? 0 : items.length();
-        // Long playlists may come in pages.
+        PlaylistPage first = parsePage(playlist);
         JSONObject pager = playlist.optJSONObject("pager");
+        int perPage = pager == null ? 0 : pager.optInt("perPage", 0);
+        long pageTotal = pager == null ? 0 : pager.optLong("total", 0);
         int total = playlist.optInt("trackCount", 0);
-        if (pager != null) {
-            int perPage = pager.optInt("perPage", 0);
-            long pageTotal = pager.optLong("total", 0);
-            if (pageTotal > received && perPage <= 0) throw new TransferSource.IncompleteReadException("Invalid Yandex Music pagination");
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            if (items != null && items.length() > 0) seen.add(pageIds(items));
-            for (int page = 1; pageTotal > 0 && perPage > 0 && page <= (pageTotal - 1) / perPage; page++) {
-                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Reading Yandex Music stopped");
-                if (page >= MAX_PAGES) throw new TransferSource.IncompleteReadException("Yandex Music playlist exceeds the request budget; reading is incomplete");
-                JSONObject next = call(path + "?page=" + page + "&pageSize=" + perPage, token, null);
-                JSONArray nextItems = next.optJSONArray("tracks");
-                if (nextItems == null || nextItems.length() == 0) {
-                    throw new TransferSource.IncompleteReadException("Yandex Music returned an empty page before the end of the playlist");
-                }
-                if (!seen.add(pageIds(nextItems))) throw new TransferSource.IncompleteReadException("Yandex Music repeated a playlist page");
-                readItems(nextItems, slots);
-                received += nextItems.length();
-            }
-            if (received < pageTotal) throw new TransferSource.IncompleteReadException("Yandex Music returned fewer playlist entries than declared");
-        }
-        if (received < total) throw new TransferSource.IncompleteReadException("Yandex Music returned fewer playlist entries than declared");
+        List<Object> slots = collectPlaylistSlots(first, total, pager != null, perPage, pageTotal,
+                (page, size) -> parsePage(call(path + "?page=" + page + "&pageSize=" + size, token, null)),
+                msg -> Logger.printInfo(() -> msg));
         List<String> bare = new ArrayList<>();
         for (Object slot : slots) if (slot instanceof String) bare.add((String) slot);
-        List<SourceTrack> tracks = inOrder(slots, tracksById(bare, token));
+        List<SourceTrack> tracks = inOrder(slots, tracksById(bare, token, slots.size() > bare.size()));
         if (tracks.isEmpty() && total > 0) {
             throw new NotAvailableException("The playlist lists " + total + " tracks but gave none");
         }
@@ -110,6 +109,75 @@ final class YandexMusic {
         // The likes as a playlist ("/users/<login>/playlists/3") have the same name as the likes of SoundCloud.
         if ("3".equals(link.id) && link.owner != null) title = likesTitle();
         return new SourceCollection(title.isEmpty() ? text("Плейлист из Яндекс Музыки", "Yandex Music playlist") : title, tracks);
+    }
+
+    private static PlaylistPage parsePage(JSONObject json) {
+        JSONArray items = json == null ? null : json.optJSONArray("tracks");
+        List<Object> slots = new ArrayList<>();
+        readItems(items, slots);
+        int count = items == null ? 0 : items.length();
+        String sig = items != null && count > 0 ? pageIds(items) : "";
+        return new PlaylistPage(slots, count, sig);
+    }
+
+    /**
+     * Collects the first page and any paged follow-ups of a Yandex Music playlist.
+     * Yandex Music's declared {@code trackCount} / {@code pager.total} often includes removed or unavailable entries,
+     * and pagination can stop early or repeat; every entry received is kept so the transfer still runs.
+     */
+    static List<Object> collectPlaylistSlots(PlaylistPage first, int total, boolean hasPager,
+                                             int perPage, long pageTotal, PageFetcher nextPage,
+                                             java.util.function.Consumer<String> log) throws Exception {
+        List<Object> slots = new ArrayList<>(first.slots);
+        long received = first.itemCount;
+        if (hasPager) {
+            if (pageTotal > received && perPage <= 0) {
+                log.accept("Yandex Music playlist has invalid pagination (total=" + pageTotal
+                        + ", received=" + received + "); continuing with received entries");
+            }
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            if (first.itemCount > 0 && !first.pageSignature.isEmpty()) seen.add(first.pageSignature);
+            for (int page = 1; pageTotal > 0 && perPage > 0 && page <= (pageTotal - 1) / perPage; page++) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Reading Yandex Music stopped");
+                if (page >= MAX_PAGES) {
+                    log.accept("Yandex Music playlist hit page budget (" + MAX_PAGES
+                            + "); continuing with " + received + " entries");
+                    break;
+                }
+                PlaylistPage next;
+                try {
+                    next = nextPage.fetch(page, perPage);
+                } catch (java.io.InterruptedIOException | SignInExpiredException ex) {
+                    throw ex;
+                } catch (Exception ex) {
+                    if (received == 0) throw ex;
+                    log.accept("Yandex Music playlist page " + page + " failed (" + ex.getMessage()
+                            + "); continuing with " + received + " entries");
+                    break;
+                }
+                if (next == null || next.itemCount == 0) {
+                    log.accept("Yandex Music playlist returned an empty page at page " + page
+                            + "; continuing with " + received + " entries");
+                    break;
+                }
+                if (!seen.add(next.pageSignature)) {
+                    log.accept("Yandex Music playlist repeated a page at page " + page
+                            + "; continuing with " + received + " entries");
+                    break;
+                }
+                slots.addAll(next.slots);
+                received += next.itemCount;
+            }
+            if (received > 0 && received < pageTotal) {
+                log.accept("Yandex Music playlist returned " + received + " of " + pageTotal
+                        + " paged entries; continuing with received tracks");
+            }
+        }
+        if (received > 0 && received < total) {
+            log.accept("Yandex Music playlist returned " + received + " of " + total
+                    + " declared entries; continuing with received tracks");
+        }
+        return slots;
     }
 
     private static String pageIds(JSONArray items) {
@@ -183,7 +251,7 @@ final class YandexMusic {
             // A closed profile shows an empty list to everyone else.
             throw new NotAvailableException(token == null ? "No public likes" : "No likes");
         }
-        return tracksById(keys, token);
+        return tracksById(keys, token, false);
     }
 
     /** "id:albumId", or the id alone, as {@code /tracks} takes them. */
@@ -193,14 +261,27 @@ final class YandexMusic {
         return album.isEmpty() ? id : id + ":" + album;
     }
 
-    /** The tracks for their numbers, in the same order. */
-    private static List<SourceTrack> tracksById(List<String> keys, String token) throws Exception {
+    /** The tracks for their numbers, in the same order. Keeps received batches if a later batch fails. */
+    private static List<SourceTrack> tracksById(List<String> keys, String token, boolean hasInlineTracks) throws Exception {
         List<SourceTrack> tracks = new ArrayList<>();
+        Exception batchFailure = null;
         for (int start = 0; start < keys.size(); start += TRACKS_PER_REQUEST) {
             List<String> part = keys.subList(start, Math.min(keys.size(), start + TRACKS_PER_REQUEST));
             String body = "track-ids=" + encode(String.join(",", part)) + "&with-positions=false";
-            JSONArray found = callArray("/tracks", token, body);
-            for (int i = 0; i < found.length(); i++) addTrack(tracks, found.optJSONObject(i));
+            try {
+                JSONArray found = callArray("/tracks", token, body);
+                for (int i = 0; i < found.length(); i++) addTrack(tracks, found.optJSONObject(i));
+            } catch (java.io.InterruptedIOException | SignInExpiredException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                batchFailure = ex;
+                final int batchStart = start;
+                Logger.printInfo(() -> "Yandex Music /tracks batch at " + batchStart + " failed (" + ex.getMessage()
+                        + "); keeping remaining tracks");
+            }
+        }
+        if (tracks.isEmpty() && !hasInlineTracks && batchFailure != null) {
+            throw batchFailure;
         }
         return tracks;
     }

@@ -413,12 +413,32 @@ public final class LocalCovers {
 
     private static boolean isAnimatedImage(File file) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false;
+        if (app.revanced.extension.soundcloud.shared.AnimatedImageProbe.isStillJpegOrPng(file)) return false;
+        boolean headerAnimated = app.revanced.extension.soundcloud.shared.AnimatedImageProbe.hasAnimatedHeader(file);
         try {
-            Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),
-                    (decoder, info, source) -> decoder.setTargetSampleSize(8));
-            return drawable instanceof AnimatedImageDrawable;
+            boolean[] infoAnimated = new boolean[1];
+            Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                infoAnimated[0] = info.isAnimated();
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                int longSide = Math.max(w, h);
+                if (longSide > 128) {
+                    float scale = 128f / longSide;
+                    decoder.setTargetSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+                }
+            });
+            return infoAnimated[0] || drawable instanceof AnimatedImageDrawable;
         } catch (Exception | OutOfMemoryError ex) {
-            return false;
+            if (!headerAnimated) return false;
+            Logger.printInfo(() -> "Animated cover probe fallback for " + file.getName() + ": " + ex);
+            try {
+                boolean[] infoAnimated = new boolean[1];
+                Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),
+                        (decoder, info, source) -> infoAnimated[0] = info.isAnimated());
+                return infoAnimated[0] || drawable instanceof AnimatedImageDrawable;
+            } catch (Exception | OutOfMemoryError fallbackEx) {
+                Logger.printInfo(() -> "Animated cover probe failed for " + file.getName() + ": " + fallbackEx);
+                return false;
+            }
         }
     }
 

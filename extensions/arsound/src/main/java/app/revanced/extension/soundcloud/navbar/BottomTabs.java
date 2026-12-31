@@ -56,10 +56,11 @@ public final class BottomTabs {
     public static List<?> arrange(List<?> tabs) {
         if (tabs == null) return null;
         try {
-            List<?> all = TabOrder.reorder(withWave(tabs), BottomTabs::keyOf, TabChoice.order());
-            TabOrder.Arranged<Object> arranged = TabOrder.arrange(all, BottomTabs::placementOf);
-            if (arranged.hiddenCount() == 0) return all;
-            Logger.printInfo(() -> "Bottom bar: " + arranged.hiddenCount() + " of " + tabs.size() + " tabs hidden");
+            TabOrder.Arranged<Object> arranged = TabOrder.arrangeAndReorder(
+                    withWave(tabs), BottomTabs::placementOf, BottomTabs::keyOf, TabChoice.order());
+            if (arranged.hiddenCount() > 0) {
+                Logger.printInfo(() -> "Bottom bar: " + arranged.hiddenCount() + " of " + tabs.size() + " tabs hidden");
+            }
             return arranged.tabs;
         } catch (Throwable ex) {
             Logger.printException(() -> "Could not arrange the tabs of the bottom bar", ex);

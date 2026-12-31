@@ -162,6 +162,9 @@ public final class LyricsRepository {
         // The user's own text wins over anything a search finds.
         Lyrics pasted = PastedLyrics.lookUp(info);
         if (pasted != null) return LyricsResult.found(pasted);
+        // A transcript the user explicitly asked the neural network to recognise also wins over cached site text.
+        Lyrics recognised = AiTranscripts.lookUp(info);
+        if (recognised != null) return LyricsResult.found(recognised);
         TrackQuery query = info.query();
         LyricsResult stored = cache().read(info.urn, query.signature);
         if (stored != null) return orRecognised(info, stored);
@@ -289,6 +292,7 @@ public final class LyricsRepository {
 
     /** The words the neural network just recognised, so a page that asks for the track gets them at once. */
     static void rememberRecognised(TrackInfo info, Lyrics lyrics) {
+        forget(info);
         remember(info, LyricsResult.found(lyrics));
     }
 

@@ -9,7 +9,7 @@ internal val arsoundVersionCodePatch = resourcePatch {
 
     apply {
         document("AndroidManifest.xml").use { document ->
-            document.documentElement.setAttribute("android:versionCode", "384072")
+            document.documentElement.setAttribute("android:versionCode", "384073")
         }
     }
 }

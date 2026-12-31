@@ -69,12 +69,30 @@ final class WallpaperMedia {
     /** Whether the picture moves. Only Android 9 and later can play one; before it the first frame is a still picture. */
     static boolean isAnimated(File file) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false;
+        if (app.revanced.extension.soundcloud.shared.AnimatedImageProbe.isStillJpegOrPng(file)) return false;
+        boolean headerAnimated = app.revanced.extension.soundcloud.shared.AnimatedImageProbe.hasAnimatedHeader(file);
         try {
-            Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),
-                    (decoder, info, source) -> decoder.setTargetSampleSize(16));
-            return drawable instanceof AnimatedImageDrawable;
+            boolean[] infoAnimated = new boolean[1];
+            Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                infoAnimated[0] = info.isAnimated();
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                int longSide = Math.max(w, h);
+                if (longSide > 128) {
+                    float scale = 128f / longSide;
+                    decoder.setTargetSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+                }
+            });
+            return infoAnimated[0] || drawable instanceof AnimatedImageDrawable;
         } catch (Exception | OutOfMemoryError ex) {
-            return false;
+            if (!headerAnimated) return false;
+            try {
+                boolean[] infoAnimated = new boolean[1];
+                Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),
+                        (decoder, info, source) -> infoAnimated[0] = info.isAnimated());
+                return infoAnimated[0] || drawable instanceof AnimatedImageDrawable;
+            } catch (Exception | OutOfMemoryError ignored) {
+                return false;
+            }
         }
     }
 

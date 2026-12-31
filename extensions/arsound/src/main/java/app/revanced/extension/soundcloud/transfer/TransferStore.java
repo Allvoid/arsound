@@ -71,6 +71,28 @@ final class TransferStore {
         }
     }
 
+    /** Saves confirmed matches (source track id -> SoundCloud track urn) so future transfers find them at once. */
+    static void rememberMatches(java.util.Map<String, String> confirmed) {
+        if (confirmed == null || confirmed.isEmpty()) return;
+        synchronized (LOCK) {
+            try {
+                JSONObject matches = loadMatches();
+                long now = System.currentTimeMillis();
+                boolean changed = false;
+                for (java.util.Map.Entry<String, String> item : confirmed.entrySet()) {
+                    String id = item.getKey();
+                    String urn = item.getValue();
+                    if (id == null || id.isEmpty() || urn == null || urn.isEmpty()) continue;
+                    matches.put(id, new JSONObject().put("urn", urn).put("time", now));
+                    changed = true;
+                }
+                if (changed) write(MATCHES, matches.toString());
+            } catch (Exception ex) {
+                Logger.printException(() -> "Transfer: could not remember confirmed matches", ex);
+            }
+        }
+    }
+
     /**
      * Marks a transfer as under way. A transfer whose app was closed in the middle stays marked, so the screen can say
      * so and offer to go on; the playlists it had made are reused then instead of made again.
@@ -201,12 +223,38 @@ final class TransferStore {
             for (int i = 0; i < Math.min(HISTORY_SIZE, history.size()); i++) {
                 TransferRecord kept = history.get(i);
                 List<String> missing = kept.missing.size() > MISSING_KEPT ? kept.missing.subList(0, MISSING_KEPT) : kept.missing;
+                List<MissingCandidate> candidates = kept.candidates.size() > MISSING_KEPT
+                        ? kept.candidates.subList(0, MISSING_KEPT) : kept.candidates;
                 entries.put(new TransferRecord(kept.key, kept.title, kept.time, kept.total, kept.found, kept.playlists, missing,
-                        kept.liked).toJson());
+                        kept.liked, candidates).toJson());
             }
             write(HISTORY, new JSONObject().put("entries", entries).toString());
         } catch (Exception ex) {
             Logger.printException(() -> "Transfer: could not save the history", ex);
+        }
+    }
+
+    /** Replaces an existing history record (matched by its {@link TransferRecord#time}) atomically. */
+    static void updateHistoryRecord(TransferRecord updated) {
+        if (updated == null) return;
+        synchronized (LOCK) {
+            try {
+                if (keepDamaged(HISTORY)) return;
+                List<TransferRecord> history = historyLocked();
+                JSONArray entries = new JSONArray();
+                boolean replaced = false;
+                for (TransferRecord entry : history) {
+                    if (!replaced && entry.time == updated.time) {
+                        entries.put(updated.toJson());
+                        replaced = true;
+                    } else {
+                        entries.put(entry.toJson());
+                    }
+                }
+                if (replaced) write(HISTORY, new JSONObject().put("entries", entries).toString());
+            } catch (Exception ex) {
+                Logger.printException(() -> "Transfer: could not update the history", ex);
+            }
         }
     }
 

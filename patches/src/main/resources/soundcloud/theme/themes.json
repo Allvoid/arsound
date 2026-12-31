@@ -91,6 +91,21 @@
       "colors": {"extended_palette_grey_950": "#121C25", "extended_palette_grey_900": "#1A242D", "extended_palette_grey_800": "#2B3741", "extended_palette_grey_700": "#3B4853", "extended_palette_grey_600": "#46535E", "extended_palette_grey_500": "#5B6A76", "extended_palette_grey_400": "#6F7F8C", "extended_palette_grey_300": "#94A6B4", "extended_palette_grey_200": "#B9C6D0", "extended_palette_grey_100": "#E6EBEE", "extended_palette_grey_50": "#F3F5F7", "extended_palette_orange_900": "#9FDDF0", "sdui_blue": "#9FDDF0", "sdui_green": "#CAECF7", "sdui_magenta": "#B7E6F4", "sdui_orange": "#77A6B4", "sdui_purple": "#94A6B4", "sdui_red": "#9FDDF0", "sdui_teal": "#CAECF7", "sdui_violet": "#B7E6F4", "sdui_yellow": "#77A6B4"}
     },
     {
+      "id": "newyear",
+      "name": {"ru": "Новый год", "en": "New Year"},
+      "description": {"ru": "Морозная новогодняя полночь, тёплое золото гирлянд, ёлочные игрушки и искрящийся снег. Шрифт Comfortaa.", "en": "Crisp frosty New Year's midnight, warm garland gold, holiday ornaments and sparkling snow. Comfortaa font."},
+      "dark": {"surface": "#08101A", "primary": "#F7F9FC", "secondary": "#9DB2C7", "highlight": "#17283B", "special": "#FFC94D", "error": "#FF5E6C", "overlay": "#040910B3", "imageBorders": "#D6ECFF29", "dialog": "#101D2C"},
+      "light": {"surface": "#F3F7FC", "primary": "#0F1D2C", "secondary": "#4E6278", "highlight": "#E6EFF8", "special": "#C4253B", "error": "#A3192C", "overlay": "#0F1D2C66", "imageBorders": "#0F1D2C21", "dialog": "#FFFFFF"},
+      "fonts": {"regular": "manrope_500", "semibold": "manrope_600", "bold": "comfortaa_700", "extrabold": "comfortaa_700", "numbers": "manrope_500"},
+      "radii": {"card": 12, "miniPlayer": 24},
+      "tokens": {"bg": "#08101A", "surface": "#101D2C", "surface2": "#1F3349", "deep": "#4D3512", "border": "#1F3349", "accent": "#FFC94D", "pink": "#FFE49E", "muted": "#9DB2C7", "text2": "#C9D8E6", "tabbar": "#0C1622", "mini": "#152536E8", "miniBorder": "#FFC94D59"},
+      "tokensLight": {"bg": "#F3F7FC", "surface": "#FFFFFF", "surface2": "#E3ECF5", "deep": "#FAE3BD", "border": "#D0DEEC", "accent": "#C4253B", "pink": "#C4253B", "muted": "#4E6278", "text2": "#2E4257", "tabbar": "#F8FBFE", "mini": "#EDF4FBEB", "miniBorder": "#C4253B45"},
+      "parts": ["lucideIcons", "homeGreeting", "libraryIcons", "miniPlayer", "playerButtons", "tabBar", "playerSkin"],
+      "decor": {"settingsGlow": "#2A3E59", "settingsBadge": "#FFC94D", "settingsStrips": ["#D93848", "#2B8A63", "#F0B83C", "#7CC8E8"], "homeHelloColor": "#FFE49E", "shortcutScrim": "#00000040"},
+      "decorLight": {"settingsGlow": "#DCE9F7", "settingsBadge": "#C4253B", "settingsStrips": ["#C4253B", "#26805A", "#D49B24", "#5EA8D6"], "homeHelloColor": "#C4253B"},
+      "colors": {"extended_palette_grey_950": "#101D2C", "extended_palette_grey_900": "#152436", "extended_palette_grey_800": "#1F3349", "extended_palette_grey_700": "#2F4761", "extended_palette_grey_600": "#3B5672", "extended_palette_grey_500": "#516D8A", "extended_palette_grey_400": "#6C89A6", "extended_palette_grey_300": "#9DB2C7", "extended_palette_grey_200": "#C9D8E6", "extended_palette_grey_100": "#E7EEF5", "extended_palette_grey_50": "#F3F7FC", "extended_palette_orange_900": "#FFC94D", "sdui_blue": "#7ED8FF", "sdui_green": "#3CE088", "sdui_magenta": "#FF5E6C", "sdui_orange": "#FFC94D", "sdui_purple": "#9DB2C7", "sdui_red": "#FF5E6C", "sdui_teal": "#FFE49E", "sdui_violet": "#FFC94D", "sdui_yellow": "#FFC94D"}
+    },
+    {
       "id": "storm",
       "name": {
         "ru": "Гроза",

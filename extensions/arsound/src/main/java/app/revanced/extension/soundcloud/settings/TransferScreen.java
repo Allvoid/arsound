@@ -69,6 +69,8 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
     private String[] interrupted;
     /** Bumped by every read of the history, so an older read that finishes late is dropped. */
     private int historyGeneration;
+    /** Timestamp of the finished transfer we already offered to compare, so duplicate events do not re-open it. */
+    private long promptedRecordTime;
 
     TransferScreen(SettingsUi ui) {
         super(ui);
@@ -140,7 +142,14 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
         if (phase != shownPhase && phase == TransferJob.Phase.DONE) {
             // The finished transfer is the first row of "Transferred" now.
             fillHistory();
-            Toast.makeText(activity, TransferJob.status(), Toast.LENGTH_LONG).show();
+            TransferRecord finished = TransferJob.lastDone();
+            if (finished != null && !finished.missing.isEmpty() && finished.time != promptedRecordTime
+                    && !activity.isFinishing() && !activity.isDestroyed()) {
+                promptedRecordTime = finished.time;
+                offerCompareAfterFinish(finished);
+            } else {
+                Toast.makeText(activity, TransferJob.status(), Toast.LENGTH_LONG).show();
+            }
         }
         shownPhase = phase;
     }
@@ -625,8 +634,8 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
                     + " · " + format.format(new Date(record.time)) + ". "
                     + (record.liked == TransferRecord.LIKES_NOT_ASKED ? "" : text("В лайках: ", "In likes: ") + record.liked + text(" из ", " of ") + record.found + ". ")
                     + (record.missing.isEmpty() ? text("Нашлись все.", "All were found.")
-                    : text("Не нашлись " + record.missing.size() + ": нажмите, чтобы посмотреть.",
-                    record.missing.size() + " not found: tap to see them."));
+                    : text("Не нашлись " + record.missing.size() + ": нажмите, чтобы сравнить.",
+                    record.missing.size() + " not found: tap to compare."));
             ActionRow row = ui.createActionRow(record.title, line, v -> showRecord(record));
             row.setOnLongClickListener(v -> {
                 askForget(record);
@@ -651,7 +660,39 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
                 .show();
     }
 
-    /** The tracks not found, to look for another way; they can be copied as text. */
+    /** Prompts right after a transfer finishes with missing tracks so the user can compare and listen right away. */
+    private void offerCompareAfterFinish(TransferRecord record) {
+        String message = text("Перенесено " + record.found + " из " + record.total + " в «" + record.title
+                        + "». Не нашлись точь-в-точь " + record.missing.size()
+                        + " треков — мы подберём первый доступный для воспроизведения результат поиска SoundCloud "
+                        + "(пропуская Go+ и заблокированные), чтобы вы могли прослушать и быстро добавить совпавшие.",
+                "Transferred " + record.found + " of " + record.total + " to \"" + record.title + "\". "
+                        + record.missing.size() + " tracks were not matched strictly — we will find the first playable "
+                        + "SoundCloud result for each (skipping Go+ and blocked tracks) so you can listen and quickly add matches.");
+        MissingTracksReviewDialog.showActionDialog(
+                activity,
+                text("Перенос завершён", "Transfer finished"),
+                message,
+                text("Сравнить похожие (" + record.missing.size() + ")",
+                        "Compare matches (" + record.missing.size() + ")"),
+                () -> openReview(record),
+                text("Экспортировать в .txt", "Export to .txt"),
+                () -> MissingTracksReviewDialog.exportToFile(activity, record.title,
+                        MissingTracksReviewDialog.joinLines(record.missing)),
+                text("Позже", "Later")
+        );
+    }
+
+    private void openReview(TransferRecord record) {
+        try {
+            new MissingTracksReviewDialog(activity, record, updated -> fillHistory()).show();
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "Transfer: could not open missing tracks review", ex);
+            showRecordFallback(record);
+        }
+    }
+
+    /** Opens the comparison UI for a transfer with unmatched tracks, or a summary when all tracks were found. */
     private void showRecord(TransferRecord record) {
         if (record.missing.isEmpty()) {
             new ArsoundDialog(activity)
@@ -664,23 +705,25 @@ final class TransferScreen extends ScrollingScreen implements TransferJob.Listen
                     .show();
             return;
         }
-        StringBuilder missing = new StringBuilder();
-        for (String label : record.missing) missing.append(label).append('\n');
+        openReview(record);
+    }
+
+    /** Zero-dependency text fallback if the review dialog ever fails to construct. */
+    private void showRecordFallback(TransferRecord record) {
+        String missingText = MissingTracksReviewDialog.joinLines(record.missing);
         String intro = text(record.found + " из " + record.total + " уже в плейлисте «" + record.title + "» в вашей "
                         + "библиотеке SoundCloud. Этих " + record.missing.size() + " в SoundCloud не нашлось: их там нет "
-                        + "или они залиты под другим названием. Список можно скопировать и поискать вручную.",
+                        + "или они залиты под другим названием. Список можно сохранить или скопировать.",
                 record.found + " of " + record.total + " are already in the playlist \"" + record.title + "\" in your "
                         + "SoundCloud library. These " + record.missing.size() + " were not found on SoundCloud: they are "
-                        + "not there or are uploaded under another name. Copy the list to look for them by hand.");
+                        + "not there or are uploaded under another name. Save or copy the list to look for them by hand.");
         new ArsoundDialog(activity)
                 .setTitle(text("Не нашлись в SoundCloud", "Not found on SoundCloud"))
-                .setMessage(intro + "\n\n" + missing.toString().trim())
-                .setPositiveButton(text("Скопировать список", "Copy the list"), (d, which) -> {
-                    ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (clipboard == null) return;
-                    clipboard.setPrimaryClip(ClipData.newPlainText(record.title, missing.toString().trim()));
-                    Toast.makeText(activity, text("Список скопирован", "List copied"), Toast.LENGTH_SHORT).show();
-                })
+                .setMessage(intro + "\n\n" + missingText)
+                .setPositiveButton(text("Сохранить .txt", "Save .txt"), (d, which) ->
+                        MissingTracksReviewDialog.exportToFile(activity, record.title, missingText))
+                .setNeutralButton(text("Скопировать", "Copy"), (d, which) ->
+                        MissingTracksReviewDialog.copyToClipboard(activity, record.title, missingText))
                 .setNegativeButton(text("Закрыть", "Close"), null)
                 .show();
     }

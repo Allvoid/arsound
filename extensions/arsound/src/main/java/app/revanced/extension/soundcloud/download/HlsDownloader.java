@@ -51,6 +51,10 @@ public final class HlsDownloader {
     private static final Pattern KEY_ATTRIBUTE = Pattern.compile("([A-Z0-9-]+)=(\"[^\"]*\"|[^,]*)");
     /** The start of the names of the cache files of an assembly. */
     static final String FILE_PREFIX = "arsound-hls-";
+    /** The start of the names of temporary preview audio files assembled for TrackPreviewPlayer. */
+    static final String PREVIEW_PREFIX = "arsound-preview-";
+    /** Number of audio segments fetched for a quick HLS preview (~35–40 seconds of audio). */
+    static final int PREVIEW_AUDIO_SEGMENTS = 4;
     /** Files of an assembly older than this were left by a process that was killed. */
     private static final long STALE_FILE_MS = 30 * 60 * 1000L;
     private static final AtomicBoolean cacheSwept = new AtomicBoolean();
@@ -171,6 +175,163 @@ public final class HlsDownloader {
         Packed(File file, String extension) {
             this.file = file;
             this.extension = extension;
+        }
+    }
+
+    /**
+     * Checks that an HLS playlist URL is readable, contains at least one audio segment, and is not locked by DRM
+     * (Widevine/FairPlay). Runs synchronously on a background thread.
+     */
+    public static boolean isPlayableHls(String playlistUrl) {
+        if (playlistUrl == null || playlistUrl.isEmpty()) return false;
+        try {
+            List<Segment> segments = parsePlaylist(playlistUrl);
+            for (Segment segment : segments) {
+                if (segment.sequence != INITIALISATION_SEGMENT) return true;
+            }
+            return false;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "HLS playlist not playable (" + ex.getMessage() + ")");
+            return false;
+        }
+    }
+
+    /**
+     * Picks the init segments ({@code #EXT-X-MAP}) plus up to {@code maxAudioSegments} audio segments from a parsed
+     * playlist so preview playback starts quickly without downloading the full track.
+     */
+    static List<Segment> selectPreviewSegments(List<Segment> all, int maxAudioSegments) {
+        List<Segment> out = new ArrayList<>();
+        int audioCount = 0;
+        for (Segment segment : all) {
+            if (segment.sequence == INITIALISATION_SEGMENT) {
+                out.add(segment);
+            } else if (audioCount < maxAudioSegments) {
+                out.add(segment);
+                audioCount++;
+            } else {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Assembles a short (~35–40s) locally playable audio file (.m4a/.mp3/.aac) from a SoundCloud HLS playlist
+     * (including fMP4 {@code aac_160k} playlists with {@code #EXT-X-MAP} + {@code .m4s} segments that Android's stock
+     * {@code MediaPlayer} rejects with error -1007). The caller owns and must delete the returned file when done.
+     */
+    public static File assemblePreview(Context context, String trackId, String playlistUrl, BooleanSupplier cancelled) {
+        if (context == null || playlistUrl == null || playlistUrl.isEmpty()) return null;
+        sweepPreviewFiles(context);
+        File cache = context.getCacheDir();
+        String safeId = trackId == null ? "track" : trackId.replaceAll("[^A-Za-z0-9_-]", "");
+        String stem = PREVIEW_PREFIX + safeId + "-" + System.nanoTime();
+        File raw = new File(cache, stem + ".raw");
+        File packed = new File(cache, stem + ".m4a");
+        File stripped = new File(cache, stem + "-strip.m4a");
+        File chosen = null;
+        try {
+            if (cancelled != null && cancelled.getAsBoolean()) return null;
+            List<Segment> all = parsePlaylist(playlistUrl);
+            List<Segment> preview = selectPreviewSegments(all, PREVIEW_AUDIO_SEGMENTS);
+            boolean hasAudio = false;
+            for (Segment segment : preview) hasAudio |= segment.sequence != INITIALISATION_SEGMENT;
+            if (!hasAudio) return null;
+
+            BooleanSupplier stop = cancelled != null ? cancelled : () -> false;
+            writeDecrypted(preview, raw, stop);
+            if (stop.getAsBoolean()) return null;
+
+            if (isFragmentedMp4(raw)) {
+                if (remux(raw, packed)) {
+                    chosen = packed;
+                } else if (dropSegmentIndexes(raw, stripped)) {
+                    chosen = stripped;
+                } else {
+                    chosen = raw;
+                }
+            } else if (remux(raw, packed)) {
+                chosen = packed;
+            } else {
+                String ext = looksLikeMp3(raw) ? ".mp3" : ".aac";
+                File renamed = new File(cache, stem + ext);
+                chosen = raw.renameTo(renamed) ? renamed : raw;
+            }
+            return chosen;
+        } catch (CancelledException ex) {
+            return null;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "HLS preview assembly failed for " + trackId + ": " + ex);
+            return null;
+        } finally {
+            if (chosen != raw) delete(raw);
+            if (chosen != packed) delete(packed);
+            if (chosen != stripped) delete(stripped);
+        }
+    }
+
+    /** Removes leftover preview temp files from older sessions. */
+    public static void sweepPreviewFiles(Context context) {
+        if (context == null) return;
+        try {
+            File[] stale = context.getCacheDir().listFiles((dir, name) -> name.startsWith(PREVIEW_PREFIX));
+            if (stale == null) return;
+            long now = System.currentTimeMillis();
+            for (File file : stale) {
+                if (now - file.lastModified() > 5 * 60 * 1000L) delete(file);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Downloads the first ~512 KB of a progressive audio stream into a local cache file as a fallback when Android's
+     * MediaPlayer HTTP stack cannot stream the remote URL directly (for instance with custom proxy/TLS setups).
+     */
+    public static File downloadProgressivePreview(Context context, String trackId, String streamUrl,
+                                                  String userAgent, BooleanSupplier cancelled) {
+        if (context == null || streamUrl == null || streamUrl.isEmpty()) return null;
+        File cache = context.getCacheDir();
+        String safeId = trackId == null ? "track" : trackId.replaceAll("[^A-Za-z0-9_-]", "");
+        File target = new File(cache, PREVIEW_PREFIX + safeId + "-" + System.nanoTime() + ".mp3");
+        java.net.HttpURLConnection conn = null;
+        try {
+            conn = DownloadHttp.open(streamUrl, 0, userAgent);
+            try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buf = new byte[32 * 1024];
+                int remaining = 640 * 1024;
+                while (remaining > 0) {
+                    if (cancelled != null && cancelled.getAsBoolean()) {
+                        delete(target);
+                        return null;
+                    }
+                    int read = in.read(buf, 0, Math.min(buf.length, remaining));
+                    if (read < 0) break;
+                    out.write(buf, 0, read);
+                    remaining -= read;
+                }
+            }
+            if (target.length() > 4096) return target;
+            delete(target);
+            return null;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Progressive preview download failed for " + trackId + ": " + ex);
+            delete(target);
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static boolean looksLikeMp3(File file) {
+        try (InputStream input = new java.io.FileInputStream(file)) {
+            byte[] h = new byte[3];
+            if (input.read(h) < 3) return false;
+            if (h[0] == 'I' && h[1] == 'D' && h[2] == '3') return true;
+            return (h[0] & 0xFF) == 0xFF && (h[1] & 0xE0) == 0xE0;
+        } catch (Exception ex) {
+            return false;
         }
     }
 

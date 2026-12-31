@@ -46,6 +46,13 @@ public enum EffectKind {
             return new SnowScene(brush, density);
         }
     },
+    /** Festive garland lights, golden sparkles and gentle snow. */
+    NEW_YEAR("newyear") {
+        @Override
+        public EffectScene scene(EffectBrush brush, float density) {
+            return new NewYearScene(brush, density);
+        }
+    },
     /** Rain, rings on the water and a rare forked bolt. */
     STORM("storm") {
         @Override

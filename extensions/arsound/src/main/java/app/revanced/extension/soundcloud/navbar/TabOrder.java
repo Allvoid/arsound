@@ -109,6 +109,34 @@ final class TabOrder {
         return new Arranged<>(ordered, shown);
     }
 
+    /**
+     * Partitions tabs by {@link Placement} first and then applies {@link #reorder} within each placement group.
+     * <p>
+     * Partitioning before reordering keeps the operation strictly idempotent even when an unkeyed action button
+     * (such as SoundCloud's Create/{@code PlusButton} target) is present alongside hidden tabs and a custom order.
+     * Reordering first would pull hidden tabs back ahead of the action button on a second pass and shift the action
+     * button left, desynchronizing {@code MainNavigationView} and {@code MainNavController}.
+     */
+    static <T> Arranged<T> arrangeAndReorder(List<? extends T> tabs,
+                                             Function<? super T, Placement> placement,
+                                             Function<? super T, String> key,
+                                             List<String> order) {
+        List<T> ordered = new ArrayList<>(tabs.size());
+        List<Boolean> shown = new ArrayList<>(tabs.size());
+        for (Placement wanted : Placement.values()) {
+            List<T> group = new ArrayList<>();
+            for (T tab : tabs) {
+                if (placement.apply(tab) == wanted) group.add(tab);
+            }
+            List<T> placed = order.isEmpty() ? group : reorder(group, key, order);
+            for (T tab : placed) {
+                ordered.add(tab);
+                shown.add(wanted.shown);
+            }
+        }
+        return new Arranged<>(ordered, shown);
+    }
+
     /** Whether two lists of tabs are the same once the tabs {@code ignored} accepts are left out of both. */
     static boolean sameWithout(List<?> a, List<?> b, Predicate<Object> ignored) {
         List<Object> left = new ArrayList<>(a.size());

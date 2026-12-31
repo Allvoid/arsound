@@ -131,4 +131,39 @@ public class TabOrderTest {
         assertEquals(Arrays.asList("library", "home", "feed", "search"),
                 TabOrder.reorder(Arrays.asList("home", "feed", "search", "library"), tab -> tab, Arrays.asList("library")));
     }
+
+    @Test
+    public void arrangeAndReorderIsIdempotentWithPlusButtonHiddenTabAndCustomOrder() {
+        List<String> serverTabs = Arrays.asList("home", "feed", "plus", "search", "library");
+        List<String> order = Arrays.asList("home", "feed", "search", "library");
+        Set<String> hidden = new HashSet<>(Arrays.asList("home"));
+        java.util.function.Function<String, Placement> placement = tab -> "upgrade".equals(tab) ? Placement.LAST
+                : hidden.contains(tab) ? Placement.HIDDEN : Placement.STAYS;
+        java.util.function.Function<String, String> key = tab -> "plus".equals(tab) || "upgrade".equals(tab) ? null : tab;
+
+        TabOrder.Arranged<String> first = TabOrder.arrangeAndReorder(serverTabs, placement, key, order);
+        TabOrder.Arranged<String> second = TabOrder.arrangeAndReorder(first.tabs, placement, key, order);
+
+        // MainNavController gets first.tabs and MainNavigationView runs arrange a second time via filterNavigationTabs:
+        // both must agree on every index, including where the non-selectable "plus" button sits.
+        assertEquals(Arrays.asList("feed", "plus", "search", "library", "home"), first.tabs);
+        assertEquals(first.tabs, second.tabs);
+        assertEquals(first.shown, second.shown);
+    }
+
+    @Test
+    public void arrangeAndReorderKeepsIndicesAlignedWhenUpgradeIsDroppedBeforeSecondPass() {
+        List<String> serverTabs = Arrays.asList("home", "feed", "plus", "search", "library", "upgrade");
+        List<String> order = Arrays.asList("library", "home", "search", "feed");
+        Set<String> hidden = new HashSet<>(Arrays.asList("home"));
+        java.util.function.Function<String, Placement> placement = tab -> "upgrade".equals(tab) ? Placement.LAST
+                : hidden.contains(tab) ? Placement.HIDDEN : Placement.STAYS;
+        java.util.function.Function<String, String> key = tab -> "plus".equals(tab) || "upgrade".equals(tab) ? null : tab;
+
+        TabOrder.Arranged<String> controllerTabs = TabOrder.arrangeAndReorder(serverTabs, placement, key, order);
+        List<String> withoutUpgrade = controllerTabs.tabs.subList(0, controllerTabs.tabs.size() - 1);
+        TabOrder.Arranged<String> viewTabs = TabOrder.arrangeAndReorder(withoutUpgrade, placement, key, order);
+
+        assertEquals(controllerTabs.tabs.subList(0, viewTabs.tabs.size()), viewTabs.tabs);
+    }
 }

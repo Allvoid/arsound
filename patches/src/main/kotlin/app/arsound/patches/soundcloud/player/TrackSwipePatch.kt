@@ -25,6 +25,7 @@ import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patcher.returnType
 import app.revanced.patcher.string
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
@@ -127,15 +128,53 @@ val trackSwipePatch = bytecodePatch {
             )
         }
 
+        val resumedField = changeTracksHandleMessageMethod.run {
+            val readIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.IGET_BOOLEAN &&
+                    ((this as ReferenceInstruction).reference as? FieldReference)?.definingClass == TRACK_PLAYER_PRESENTER
+            }
+            (getInstruction<ReferenceInstruction>(readIndex).reference as FieldReference).name
+        }
+        if (resumedField != "r") {
+            throw PatchException("TrackPlayerPresenter resumed field renamed from r to $resumedField")
+        }
+
         pagerScrollStateMethod.addInstruction(
             0,
             "invoke-static { p0, p1 }, $SWIPE_GUARD_DESCRIPTOR->onScrollStateChanged(Ljava/lang/Object;I)V",
         )
 
-        syncPagerToCurrentTrackMethod.insertGuard(
-            "invoke-static { p0 }, $SWIPE_GUARD_DESCRIPTOR->shouldSkipPagerSync(Ljava/lang/Object;)Z",
-            GuardExit.ReturnVoid,
-        )
+        syncPagerToCurrentTrackMethod.apply {
+            val setCurrentItemIndex = indexOfFirstInstructionOrThrow {
+                opcode == Opcode.INVOKE_VIRTUAL &&
+                    methodReference?.let {
+                        it.definingClass == "Landroidx/viewpager/widget/ViewPager;" &&
+                            it.name == "y" &&
+                            it.parameterTypes.map(CharSequence::toString) == listOf("I", "I", "Z", "Z")
+                    } == true
+            }
+            val smoothReg = getInstruction<FiveRegisterInstruction>(setCurrentItemIndex).registerF
+            if (smoothReg > 0xF) {
+                throw PatchException("TrackPlayerPresenter.d smoothScroll register v$smoothReg exceeds 4-bit range")
+            }
+            // Add after-call first, then before-call, then entry guard so earlier indices remain valid.
+            addInstruction(
+                setCurrentItemIndex + 1,
+                "invoke-static {}, $SWIPE_GUARD_DESCRIPTOR->finishProgrammaticSync()V",
+            )
+            addInstructions(
+                setCurrentItemIndex,
+                """
+                    invoke-static { v$smoothReg }, $SWIPE_GUARD_DESCRIPTOR->prepareProgrammaticSync(Z)Z
+                    move-result v$smoothReg
+                """,
+            )
+            insertGuard(
+                prelude = "iget-boolean v0, p0, $TRACK_PLAYER_PRESENTER->$resumedField:Z",
+                call = "invoke-static { p0, v0 }, $SWIPE_GUARD_DESCRIPTOR->shouldSkipPagerSync(Ljava/lang/Object;Z)Z",
+                exit = GuardExit.ReturnVoid,
+            )
+        }
 
         setFullQueueMethod.apply {
             val targetIndexPut = indexOfFirstInstructionOrThrow {

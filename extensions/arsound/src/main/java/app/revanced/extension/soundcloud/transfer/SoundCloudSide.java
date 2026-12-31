@@ -17,7 +17,7 @@ import app.revanced.extension.soundcloud.local.SongChoice;
 import app.revanced.extension.soundcloud.shared.Rx;
 
 /** What a transfer does on SoundCloud: finding each track and making the playlists. Blocks: off the main thread. */
-final class SoundCloudSide {
+public final class SoundCloudSide {
     /** SoundCloud keeps at most this many tracks in a playlist. */
     static final int PLAYLIST_LIMIT = 500;
     /** A title-only search is tried for titles at least this long: a short one finds too many other songs. */
@@ -45,22 +45,222 @@ final class SoundCloudSide {
     }
 
     /** SoundCloud's playlists or likes could not be used: the app has not set up that service yet. */
-    static final class NotReadyException extends IOException {
+    public static final class NotReadyException extends IOException {
         NotReadyException() {
             super("The SoundCloud service is not set up yet");
         }
     }
 
+    /** Result of a lookup: either an exact match, or the top search candidate when no exact match passed. */
+    static final class LookupOutcome {
+        final ClientProfiles.FoundTrack exact;
+        final ClientProfiles.FoundTrack candidate;
+
+        LookupOutcome(ClientProfiles.FoundTrack exact, ClientProfiles.FoundTrack candidate) {
+            this.exact = exact;
+            this.candidate = candidate;
+        }
+    }
+
     /** The SoundCloud upload of the track, or null if there is none. */
     static ClientProfiles.FoundTrack find(SourceTrack track) throws Exception {
-        ClientProfiles.FoundTrack pick = SongChoice.pick(search(track.query()), track.artists, track.wantedTitle(),
+        return findWithCandidate(track).exact;
+    }
+
+    /**
+     * Looks up the track on SoundCloud and, when no strict match is accepted, also keeps the very first search
+     * result as a candidate for manual comparison — without making any extra network requests.
+     */
+    static LookupOutcome findWithCandidate(SourceTrack track) throws Exception {
+        List<ClientProfiles.FoundTrack> firstResults = search(track.query());
+        ClientProfiles.FoundTrack pick = SongChoice.pick(firstResults, track.artists, track.wantedTitle(),
                 track.durationMs);
-        if (pick != null || track.durationMs <= 0 || track.artists.isEmpty()
+        if (pick != null) return new LookupOutcome(pick, null);
+        ClientProfiles.FoundTrack firstCandidate = MissingCandidate.pickFirstCandidate(firstResults);
+        if (track.durationMs <= 0 || track.artists.isEmpty()
                 || track.title.replaceAll("[^\\p{L}\\p{N}]", "").length() < TITLE_ONLY_MIN) {
-            return pick;
+            return new LookupOutcome(null, firstCandidate);
         }
         // The uploader may write the artist another way ("Земфира" and "Zemfira"): the title alone, held to the length.
-        return SongChoice.pick(search(track.title), track.artists, track.wantedTitle(), track.durationMs);
+        List<ClientProfiles.FoundTrack> secondResults = search(track.title);
+        ClientProfiles.FoundTrack secondPick = SongChoice.pick(secondResults, track.artists, track.wantedTitle(),
+                track.durationMs);
+        if (secondPick != null) return new LookupOutcome(secondPick, null);
+        ClientProfiles.FoundTrack candidate = firstCandidate != null
+                ? firstCandidate : MissingCandidate.pickFirstCandidate(secondResults);
+        return new LookupOutcome(null, candidate);
+    }
+
+    /** Maximum number of full search results probed for actual playability per query before giving up. */
+    private static final int PLAYABLE_PROBE_LIMIT = 8;
+
+    /**
+     * Searches SoundCloud on demand for a single unmatched track and returns the first genuinely playable full track
+     * (skipping Go+ {@code SNIP}, {@code BLOCK}, DRM-only, geo-blocked, or otherwise unplayable results).
+     * Throws on network/interrupted errors so the caller can distinguish a failed lookup from 0 playable results.
+     */
+    public static ClientProfiles.FoundTrack searchTopCandidate(String query, String titleFallback) throws Exception {
+        Set<String> triedIds = new java.util.HashSet<>();
+        if (query != null && !query.trim().isEmpty()) {
+            List<ClientProfiles.FoundTrack> results = search(query.trim());
+            ClientProfiles.FoundTrack hit = pickFirstVerifiedPlayable(results, triedIds);
+            if (hit != null) return hit;
+        }
+        if (titleFallback != null && !titleFallback.trim().isEmpty()
+                && !titleFallback.trim().equalsIgnoreCase(query == null ? "" : query.trim())) {
+            List<ClientProfiles.FoundTrack> results = search(titleFallback.trim());
+            return pickFirstVerifiedPlayable(results, triedIds);
+        }
+        return null;
+    }
+
+    /**
+     * Verifies that an existing candidate is full (not Go+ preview) and actually resolves to a playable stream;
+     * if it is Go+, blocked, or fails stream resolution, automatically searches SoundCloud and skips to the first
+     * playable full track.
+     */
+    public static ClientProfiles.FoundTrack verifyOrFindPlayable(MissingCandidate current) throws Exception {
+        if (current == null) return null;
+        if (current.hasCandidate() && !current.previewOnly) {
+            if (ClientProfiles.resolveFullPlayableUrl(current.trackId) != null) {
+                return new ClientProfiles.FoundTrack(current.trackId, current.title, current.artist, "ALLOW",
+                        current.durationMs);
+            }
+            Logger.printInfo(() -> "Transfer review: skipping unplayable candidate " + current.trackId
+                    + " for " + current.sourceLabel);
+        }
+        return searchTopCandidate(current.query, current.titleFallback);
+    }
+
+    private static ClientProfiles.FoundTrack pickFirstVerifiedPlayable(
+            List<ClientProfiles.FoundTrack> results, Set<String> triedIds) throws InterruptedException {
+        int probed = 0;
+        for (ClientProfiles.FoundTrack track : MissingCandidate.fullCandidates(results)) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (!triedIds.add(track.id)) continue;
+            if (probed++ >= PLAYABLE_PROBE_LIMIT) break;
+            if (ClientProfiles.resolveFullPlayableUrl(track.id) != null) {
+                return track;
+            }
+            Logger.printInfo(() -> "Transfer review: skipping unplayable/blocked search result " + track.id);
+        }
+        return null;
+    }
+
+    /**
+     * Appends user-confirmed tracks to the transfer's SoundCloud playlist (or creates a continuation playlist when
+     * full or when no playlist exists yet). Returns the updated list of playlist URNs.
+     */
+    static List<String> addTracksToPlaylists(String title, List<String> existingPlaylists, List<String> newTrackUrns)
+            throws Exception {
+        Object operations = SavedPlaylist.playlistOperations();
+        if (operations == null) throw new NotReadyException();
+        ClassLoader loader = operations.getClass().getClassLoader();
+        Class<?> urnClass = Class.forName("com.soundcloud.android.foundation.domain.Urn", false, loader);
+        java.lang.reflect.Method forTrack = urnClass.getMethod("forTrack", String.class);
+        java.lang.reflect.Method forPlaylist = urnClass.getMethod("forPlaylist", String.class);
+
+        List<String> playlists = new ArrayList<>();
+        if (existingPlaylists != null) playlists.addAll(existingPlaylists);
+        List<String> remaining = new ArrayList<>(new java.util.LinkedHashSet<>(newTrackUrns));
+        if (remaining.isEmpty()) return playlists;
+
+        // First try appending to the last playlist created by this transfer if it has room below the 500-track cap.
+        if (!playlists.isEmpty()) {
+            String targetUrnText = playlists.get(playlists.size() - 1);
+            try {
+                String playlistId = targetUrnText.substring(targetUrnText.lastIndexOf(':') + 1);
+                Object targetUrn = forPlaylist.invoke(null, playlistId);
+                Object trackUrnsSingle = operations.getClass().getMethod("playlistTrackUrns", urnClass)
+                        .invoke(operations, targetUrn);
+                Object stored = Rx.blockingFirst(trackUrnsSingle, 20, TimeUnit.SECONDS);
+                if (stored instanceof List) {
+                    List<?> current = (List<?>) stored;
+                    Set<String> already = new java.util.HashSet<>();
+                    for (Object item : current) already.add(String.valueOf(item));
+                    List<String> toAdd = new ArrayList<>();
+                    for (String urn : remaining) {
+                        if (!already.contains(urn)) toAdd.add(urn);
+                    }
+                    if (toAdd.isEmpty()) return playlists;
+                    int room = PLAYLIST_LIMIT - current.size();
+                    if (room > 0) {
+                        int take = Math.min(room, toAdd.size());
+                        Set<Object> merged = new java.util.LinkedHashSet<>(current);
+                        for (int i = 0; i < take; i++) {
+                            String urn = toAdd.get(i);
+                            merged.add(forTrack.invoke(null, urn.substring(urn.lastIndexOf(':') + 1)));
+                        }
+                        Object completable = operations.getClass()
+                                .getMethod("editPlaylistTracks", urnClass, Set.class)
+                                .invoke(operations, targetUrn, merged);
+                        Throwable failure = Rx.awaitCompletable(completable, 30, TimeUnit.SECONDS);
+                        if (failure != null) throw new IOException("Could not update playlist: " + failure, failure);
+                        try {
+                            operations.getClass().getMethod("syncPlaylist", urnClass).invoke(operations, targetUrn);
+                        } catch (Exception ex) {
+                            Logger.printInfo(() -> "Transfer: could not trigger sync for " + targetUrnText + ": " + ex);
+                        }
+                        try {
+                            operations.getClass().getMethod("notifyPlaylistsUpdated", Set.class, Set.class)
+                                    .invoke(operations, java.util.Collections.singleton(targetUrn),
+                                            java.util.Collections.emptySet());
+                        } catch (Exception ignored) {
+                        }
+                        Logger.printInfo(() -> "Transfer: added " + take + " confirmed tracks to " + targetUrnText);
+                        remaining = new ArrayList<>(toAdd.subList(take, toAdd.size()));
+                    } else {
+                        remaining = toAdd;
+                    }
+                }
+            } catch (InterruptedException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                Logger.printException(() -> "Transfer: could not append to " + targetUrnText + ", creating a new playlist", ex);
+            }
+        }
+
+        // Any overflow (or if no existing playlist could be updated) goes into a new private playlist part.
+        while (!remaining.isEmpty()) {
+            int take = Math.min(PLAYLIST_LIMIT, remaining.size());
+            List<String> chunk = remaining.subList(0, take);
+            int partNumber = playlists.size() + 1;
+            String name = partNumber == 1 ? title : title + " (" + partNumber + ")";
+            String urn = createPart(operations, urnClass, name, chunk);
+            playlists.add(urn);
+            remaining = new ArrayList<>(remaining.subList(take, remaining.size()));
+        }
+        return playlists;
+    }
+
+    /** Best-effort liking for confirmed tracks; never throws so playlist updates are never lost. */
+    static int likeBestEffort(List<String> trackUrns) {
+        if (trackUrns == null || trackUrns.isEmpty()) return 0;
+        try {
+            if (!SoundCloudLikes.isReady()) return 0;
+            Set<String> already = SoundCloudLikes.alreadyLiked(trackUrns);
+            if (already == null) return 0;
+            List<String> plan = LikePlan.of(trackUrns, already, LIKE_LIMIT);
+            int liked = 0;
+            int failures = 0;
+            for (String urn : plan) {
+                if (Thread.currentThread().isInterrupted()) break;
+                Throwable failure = DailyLikeQueue.likeCounted(urn);
+                if (failure == null) {
+                    liked++;
+                    failures = 0;
+                    Thread.sleep(LIKE_PAUSE_MS);
+                } else {
+                    Logger.printInfo(() -> "Transfer review: could not like " + urn + ": " + failure);
+                    if (++failures >= LIKE_FAILURES) break;
+                    Thread.sleep(LIKE_FAILURE_PAUSE_MS);
+                }
+            }
+            return liked;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Transfer review: liking skipped: " + ex);
+            return 0;
+        }
     }
 
     /** The search, asked again after a pause when it fails: a busy server must not lose the track. */

@@ -1,6 +1,8 @@
 package app.arsound.patches.soundcloud.widget
 
 import app.arsound.patches.soundcloud.misc.SOUNDCLOUD_VERSION
+import app.arsound.patches.soundcloud.misc.hooks.GuardExit
+import app.arsound.patches.soundcloud.misc.hooks.insertGuard
 import app.arsound.patches.soundcloud.misc.manifest.addApplicationComponent
 import app.revanced.patcher.patch.resourcePatch
 import app.revanced.patcher.patch.PatchException
@@ -97,9 +99,9 @@ val widgetDiagnosticsPatch = bytecodePatch {
             }
         }
         wireButtonsMethod.addInstructions(0, "invoke-static { p1, p2 }, $DIAGNOSTICS->onButtonsWired(Landroid/content/Context;Z)V")
-        tapReceiverMethod.addInstructions(
-            0,
-            "invoke-static { p0, p1, p2 }, $DIAGNOSTICS->onTap(Landroid/content/BroadcastReceiver;Landroid/content/Context;Landroid/content/Intent;)V",
+        tapReceiverMethod.insertGuard(
+            "invoke-static { p0, p1, p2 }, $DIAGNOSTICS->onTap(Landroid/content/BroadcastReceiver;Landroid/content/Context;Landroid/content/Intent;)Z",
+            GuardExit.ReturnVoid,
         )
         providerReceiveMethod.addInstructions(
             0,

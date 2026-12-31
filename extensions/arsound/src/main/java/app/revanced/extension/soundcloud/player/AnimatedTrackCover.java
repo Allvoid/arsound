@@ -5,6 +5,8 @@ import android.content.Context;
 import android.graphics.ImageDecoder;
 import android.graphics.Matrix;
 import android.graphics.Outline;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
@@ -31,36 +33,68 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.soundcloud.local.LocalCovers;
+import app.revanced.extension.soundcloud.lyrics.LyricsClock;
 import app.revanced.extension.soundcloud.shared.Dimens;
 
 /**
  * Plays animated covers (video or GIF / animated WebP) set on imported tracks inside the full-screen player.
  * <p>
  * Lives inside {@code artwork_holder} aligned exactly over {@code artwork_image_view}, so it works seamlessly with both
- * the rounded square cover ({@link WholeCover}) and SoundCloud's stretched full-bleed cover. The still poster frame stays
- * underneath for instant display, lists, notifications, widgets and {@link WholeCover}'s blurred backdrop, and the
- * animated layer crossfades in once its first frame is ready. Muted, looping, taking no audio focus, and released as soon
- * as the player collapses, switches track or leaves the foreground.
+ * the rounded square cover ({@link WholeCover}) and SoundCloud's stretched full-bleed cover. When {@link WholeCover} is
+ * enabled and the cover is a GIF / animated WebP, a lightweight blurred and darkened backdrop animation also plays
+ * behind the square cover so the whole player background animates too. The still poster frame stays underneath for
+ * instant display, lists, notifications, widgets and battery-saver fallback.
  */
 public final class AnimatedTrackCover {
     private static final float WHOLE_COVER_CORNER_DP = 10f;
+    /** Dark veil matching {@link CoverBackdrop#KEEP} (0.55 brightness -> 0.45 black veil). */
+    private static final int BACKDROP_SCRIM_COLOR = 0x73000000;
+    private static final int COVER_MAX_SHORT_SIDE = 720;
+    private static final int BACKDROP_BLUR_SIDE_S = 48;
+    private static final int BACKDROP_BLUR_SIDE_LEGACY = 24;
+    private static final float BACKDROP_BLUR_SIGMA = 24f;
+
     private static final Map<View, WeakReference<Slot>> SLOTS = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Tracks every bound local-file player page so picking a GIF cover animates an already-open page at once. */
+    private static final Map<View, PageBinding> BOUND_PAGES = Collections.synchronizedMap(new WeakHashMap<>());
+
     private static int artworkId = -1, holderId, imageId;
     private static volatile boolean appResumed = true;
+    private static volatile boolean expandKnown;
     private static volatile float lastExpand = 1f;
+    private static volatile String playingUrn;
+    private static volatile String playingAudioName;
 
     private AnimatedTrackCover() {
+    }
+
+    private static final class PageBinding {
+        final String urn;
+        final File audio;
+        final boolean flagCurrent;
+
+        PageBinding(String urn, File audio, boolean flagCurrent) {
+            this.urn = urn;
+            this.audio = audio;
+            this.flagCurrent = flagCurrent;
+        }
     }
 
     /** Called from {@code LyricsHooks.onBind} for every player page bind (even when lyrics are disabled). */
     public static void onBind(View page, String urn, boolean current) {
         if (page == null) return;
         try {
+            syncPlayingFromClockIfUnknown();
             File audio = LocalCovers.localFileForUrnText(urn);
+            if (audio != null) {
+                BOUND_PAGES.put(page, new PageBinding(urn, audio, current));
+            } else {
+                BOUND_PAGES.remove(page);
+            }
             LocalCovers.AnimatedCover media = audio == null ? null : LocalCovers.animatedCoverFor(audio);
             Slot slot = slotFor(page);
             if (media == null) {
-                if (slot != null) slot.bind(null, null, false);
+                if (slot != null) slot.bind(null, null, null, false);
                 return;
             }
             if (slot == null) {
@@ -68,7 +102,7 @@ public final class AnimatedTrackCover {
                 if (slot == null) return;
                 SLOTS.put(page, new WeakReference<>(slot));
             }
-            slot.bind(audio, media, current);
+            slot.bind(urn, audio, media, current);
         } catch (Throwable ex) {
             Logger.printException(() -> "Animated cover: could not bind page", ex);
         }
@@ -76,6 +110,7 @@ public final class AnimatedTrackCover {
 
     /** Called from {@code LyricsHooks.onSlide} as the player sheet opens or closes. */
     public static void onSlide(View page, float fraction) {
+        expandKnown = true;
         lastExpand = fraction;
         Slot slot = slotFor(page);
         if (slot != null) slot.onSlide(fraction);
@@ -94,12 +129,14 @@ public final class AnimatedTrackCover {
     }
 
     /** Called from {@code LyricsManager.onClockChanged} when the active playing track changes. */
-    public static void onClockChanged(String playingUrn) {
-        if (playingUrn == null) return;
-        File playingAudio = LocalCovers.localFileForUrnText(playingUrn);
+    public static void onClockChanged(String urn) {
+        if (urn == null) return;
+        playingUrn = urn;
+        File playingAudio = LocalCovers.localFileForUrnText(urn);
+        playingAudioName = playingAudio == null ? null : playingAudio.getName();
         for (Slot slot : snapshotSlots()) {
             try {
-                slot.onPlayingAudioChanged(playingAudio);
+                slot.onPlayingTrackChanged();
             } catch (Throwable ex) {
                 Logger.printException(() -> "Animated cover: could not follow clock change", ex);
             }
@@ -109,8 +146,31 @@ public final class AnimatedTrackCover {
     /** Called when an imported track's cover is set or removed so an open player page updates immediately. */
     public static void onCoverChanged(File audio) {
         if (audio == null) return;
+        final String targetName = audio.getName();
         Utils.runOnMainThread(() -> {
             LocalCovers.AnimatedCover updated = LocalCovers.animatedCoverFor(audio);
+            List<Map.Entry<View, PageBinding>> pages = snapshotBoundPages();
+            for (Map.Entry<View, PageBinding> entry : pages) {
+                View page = entry.getKey();
+                PageBinding binding = entry.getValue();
+                if (page == null || binding == null || binding.audio == null) continue;
+                if (!targetName.equals(binding.audio.getName())) continue;
+                try {
+                    Slot slot = slotFor(page);
+                    if (updated == null) {
+                        if (slot != null) slot.bind(null, null, null, false);
+                    } else {
+                        if (slot == null) {
+                            slot = Slot.create(page);
+                            if (slot == null) continue;
+                            SLOTS.put(page, new WeakReference<>(slot));
+                        }
+                        slot.bind(binding.urn, audio, updated, binding.flagCurrent);
+                    }
+                } catch (Throwable ex) {
+                    Logger.printException(() -> "Animated cover: could not refresh cover", ex);
+                }
+            }
             for (Slot slot : snapshotSlots()) {
                 try {
                     slot.onCoverUpdated(audio, updated);
@@ -119,6 +179,16 @@ public final class AnimatedTrackCover {
                 }
             }
         });
+    }
+
+    private static void syncPlayingFromClockIfUnknown() {
+        if (playingUrn != null) return;
+        String clockUrn = LyricsClock.urn();
+        if (clockUrn != null) {
+            playingUrn = clockUrn;
+            File file = LocalCovers.localFileForUrnText(clockUrn);
+            playingAudioName = file == null ? null : file.getName();
+        }
     }
 
     private static void refreshAll() {
@@ -148,6 +218,12 @@ public final class AnimatedTrackCover {
         }
     }
 
+    private static List<Map.Entry<View, PageBinding>> snapshotBoundPages() {
+        synchronized (BOUND_PAGES) {
+            return new ArrayList<>(BOUND_PAGES.entrySet());
+        }
+    }
+
     private static void loadIds() {
         if (artworkId >= 0) return;
         artworkId = Utils.getResourceIdentifier(ResourceType.ID, "artwork_view");
@@ -156,13 +232,30 @@ public final class AnimatedTrackCover {
         imageId = Utils.getResourceIdentifier(ResourceType.ID, "artwork_image_view");
     }
 
+    private static final class DecodedAnimation {
+        final AnimatedImageDrawable cover;
+        final AnimatedImageDrawable backdrop;
+
+        DecodedAnimation(AnimatedImageDrawable cover, AnimatedImageDrawable backdrop) {
+            this.cover = cover;
+            this.backdrop = backdrop;
+        }
+    }
+
     /** One animated cover overlay attached to a player page's {@code artwork_holder}. */
     private static final class Slot extends FrameLayout implements View.OnLayoutChangeListener {
+        private final View page;
+        private final FrameLayout artwork;
         private final FrameLayout holder;
         private final View image;
+        private final FrameLayout backdropLayer;
+        private final ImageView backdropImage;
+
+        private String boundUrn;
         private File boundAudio;
         private LocalCovers.AnimatedCover boundMedia;
         private String mediaStamp = "";
+        private boolean flagCurrent;
         private boolean current;
         private float expand = lastExpand;
         private boolean windowVisible = true;
@@ -174,6 +267,7 @@ public final class AnimatedTrackCover {
         private SurfaceTexture texture;
         private int videoWidth, videoHeight;
         private AnimatedImageDrawable animation;
+        private AnimatedImageDrawable backdropAnimation;
         private WeakReference<Slot> pendingDecode;
 
         static Slot create(View page) {
@@ -181,11 +275,18 @@ public final class AnimatedTrackCover {
             View holderView = holderId == 0 ? null : page.findViewById(holderId);
             View imageView = imageId == 0 ? null : page.findViewById(imageId);
             if (!(holderView instanceof FrameLayout) || imageView == null) return null;
-            return new Slot((FrameLayout) holderView, imageView);
+            FrameLayout holderFrame = (FrameLayout) holderView;
+            FrameLayout artworkFrame = holderFrame.getParent() instanceof FrameLayout
+                    ? (FrameLayout) holderFrame.getParent()
+                    : (artworkId != 0 && page.findViewById(artworkId) instanceof FrameLayout
+                    ? (FrameLayout) page.findViewById(artworkId) : null);
+            return new Slot(page, artworkFrame, holderFrame, imageView);
         }
 
-        private Slot(FrameLayout holder, View image) {
+        private Slot(View page, FrameLayout artwork, FrameLayout holder, View image) {
             super(holder.getContext());
+            this.page = page;
+            this.artwork = artwork;
             this.holder = holder;
             this.image = image;
             setClickable(false);
@@ -201,6 +302,39 @@ public final class AnimatedTrackCover {
                     }
                 });
                 setClipToOutline(true);
+            }
+            if (WholeCover.isEnabled() && artwork != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                backdropLayer = new FrameLayout(getContext());
+                backdropLayer.setClickable(false);
+                backdropLayer.setFocusable(false);
+                backdropLayer.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                backdropLayer.setVisibility(GONE);
+
+                backdropImage = new ImageView(getContext());
+                backdropImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                backdropImage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    backdropImage.setRenderEffect(RenderEffect.createBlurEffect(
+                            BACKDROP_BLUR_SIGMA, BACKDROP_BLUR_SIGMA, Shader.TileMode.CLAMP));
+                }
+                backdropLayer.addView(backdropImage, new LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                View scrim = new View(getContext());
+                scrim.setBackgroundColor(BACKDROP_SCRIM_COLOR);
+                scrim.setClickable(false);
+                scrim.setFocusable(false);
+                backdropLayer.addView(scrim, new LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                // Placed right beneath artwork_holder (above WholeCover's static backdrop at index 0) regardless of init order.
+                int holderIndex = artwork.indexOfChild(holder);
+                int insertIndex = holderIndex >= 0 ? holderIndex : 0;
+                artwork.addView(backdropLayer, insertIndex, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            } else {
+                backdropLayer = null;
+                backdropImage = null;
             }
             holder.addView(this, copyImageParams());
         }
@@ -237,9 +371,29 @@ public final class AnimatedTrackCover {
             setLayoutParams(to);
         }
 
-        void bind(File audio, LocalCovers.AnimatedCover media, boolean isCurrent) {
+        private float guessExpand() {
+            if (page.getHeight() == 0 || !page.isShown()) return expand;
+            int[] position = new int[2];
+            page.getLocationInWindow(position);
+            View root = page.getRootView();
+            return root != null && root.getHeight() > 0 && position[1] < root.getHeight() * 0.35f ? 1f : 0f;
+        }
+
+        private void resyncState() {
+            expand = AnimatedCoverPolicy.effectiveExpand(expandKnown, lastExpand, guessExpand());
+            current = AnimatedCoverPolicy.isCurrentTrack(
+                    boundUrn,
+                    boundAudio == null ? null : boundAudio.getName(),
+                    flagCurrent,
+                    playingUrn,
+                    playingAudioName);
+        }
+
+        void bind(String urn, File audio, LocalCovers.AnimatedCover media, boolean isCurrent) {
+            boundUrn = urn;
             boundAudio = audio;
-            current = isCurrent;
+            flagCurrent = isCurrent;
+            resyncState();
             String nextStamp = media == null ? ""
                     : media.file.getPath() + "/" + media.file.lastModified() + "/" + media.file.length() + "/" + media.video;
             if (!nextStamp.equals(mediaStamp)) {
@@ -255,6 +409,7 @@ public final class AnimatedTrackCover {
             }
             if (media == null) {
                 setVisibility(GONE);
+                hideBackdrop();
                 return;
             }
             setVisibility(VISIBLE);
@@ -264,7 +419,7 @@ public final class AnimatedTrackCover {
 
         void onCoverUpdated(File audio, LocalCovers.AnimatedCover updated) {
             if (boundAudio == null || !boundAudio.getName().equals(audio.getName())) return;
-            bind(audio, updated, current);
+            bind(boundUrn, audio, updated, flagCurrent);
         }
 
         void onSlide(float fraction) {
@@ -272,11 +427,11 @@ public final class AnimatedTrackCover {
             updatePlayback();
         }
 
-        void onPlayingAudioChanged(File playingAudio) {
+        void onPlayingTrackChanged() {
             if (boundAudio == null) return;
-            boolean nextCurrent = playingAudio != null && playingAudio.getName().equals(boundAudio.getName());
-            if (nextCurrent != current) {
-                current = nextCurrent;
+            boolean wasCurrent = current;
+            resyncState();
+            if (wasCurrent != current) {
                 updatePlayback();
             }
         }
@@ -296,6 +451,7 @@ public final class AnimatedTrackCover {
             image.addOnLayoutChangeListener(this);
             syncBounds();
             windowVisible = getWindowVisibility() == VISIBLE;
+            resyncState();
             updatePlayback();
         }
 
@@ -303,6 +459,7 @@ public final class AnimatedTrackCover {
         protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
             windowVisible = visibility == VISIBLE;
+            resyncState();
             updatePlayback();
         }
 
@@ -363,16 +520,24 @@ public final class AnimatedTrackCover {
             }
             mediaView = null;
             animation = null;
+            backdropAnimation = null;
+            if (backdropImage != null) backdropImage.setImageDrawable(null);
+            hideBackdrop();
             texture = null;
             videoWidth = videoHeight = 0;
             mediaStamp = "";
         }
 
+        private void hideBackdrop() {
+            if (backdropLayer != null) backdropLayer.setVisibility(GONE);
+        }
+
         private boolean mayPlay() {
-            if (boundMedia == null || broken || mediaView == null) return false;
-            if (!current || !appResumed || !windowVisible || !isAttachedToWindow() || expand <= 0.25f) return false;
             PowerManager power = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-            return power == null || !power.isPowerSaveMode();
+            boolean powerSave = power != null && power.isPowerSaveMode();
+            return AnimatedCoverPolicy.mayPlay(
+                    boundMedia != null, broken, mediaView != null,
+                    current, appResumed, windowVisible, isAttachedToWindow(), expand, powerSave);
         }
 
         void updatePlayback() {
@@ -385,6 +550,7 @@ public final class AnimatedTrackCover {
         }
 
         private void startVideo(File file) {
+            hideBackdrop();
             if (player != null || texture == null) return;
             MediaPlayer created = new MediaPlayer();
             try {
@@ -440,29 +606,43 @@ public final class AnimatedTrackCover {
         private void startAnimation(File file) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
             if (animation != null) {
+                // Stop then start so an AnimatedImageDrawable detached and re-attached always restarts its frame loop.
+                animation.stop();
                 animation.start();
+                if (backdropAnimation != null && backdropLayer != null) {
+                    backdropLayer.setVisibility(VISIBLE);
+                    backdropAnimation.stop();
+                    backdropAnimation.start();
+                }
                 return;
             }
             if (pendingDecode != null) return;
             pendingDecode = new WeakReference<>(this);
-            decode(file, pendingDecode);
+            decode(file, backdropImage != null, pendingDecode);
         }
 
         // Each request is its own identity. Neither the decoder nor its completion owns the page.
-        private static void decode(File file, WeakReference<Slot> request) {
+        private static void decode(File file, boolean withBackdrop, WeakReference<Slot> request) {
             Utils.runOnBackgroundThread(() -> {
                 try {
-                    Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
-                        int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                        int shortSide = Math.min(w, h);
-                        if (shortSide > 720) {
-                            float scale = 720f / shortSide;
-                            decoder.setTargetSize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
+                    Drawable coverDrawable = decodeOne(file, COVER_MAX_SHORT_SIDE, false);
+                    AnimatedImageDrawable cover = coverDrawable instanceof AnimatedImageDrawable
+                            ? (AnimatedImageDrawable) coverDrawable : null;
+                    AnimatedImageDrawable backdrop = null;
+                    if (cover != null && withBackdrop) {
+                        int side = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                ? BACKDROP_BLUR_SIDE_S : BACKDROP_BLUR_SIDE_LEGACY;
+                        try {
+                            Drawable bg = decodeOne(file, side, true);
+                            if (bg instanceof AnimatedImageDrawable) backdrop = (AnimatedImageDrawable) bg;
+                        } catch (Exception | OutOfMemoryError bgEx) {
+                            Logger.printInfo(() -> "Animated cover: backdrop decode skipped: " + bgEx);
                         }
-                    });
+                    }
+                    DecodedAnimation decoded = cover == null ? null : new DecodedAnimation(cover, backdrop);
                     Utils.runOnMainThread(() -> {
                         Slot slot = request.get();
-                        if (slot != null) slot.finishDecode(request, drawable);
+                        if (slot != null) slot.finishDecode(request, decoded);
                     });
                 } catch (Exception | OutOfMemoryError ex) {
                     Logger.printException(() -> "Animated cover: could not decode animation", ex);
@@ -474,25 +654,48 @@ public final class AnimatedTrackCover {
             });
         }
 
-        private void finishDecode(WeakReference<Slot> request, Drawable drawable) {
+        private static Drawable decodeOne(File file, int limit, boolean byLongSide) throws Exception {
+            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                int[] target = byLongSide
+                        ? AnimatedCoverPolicy.scaledSizeByLongSide(w, h, limit)
+                        : AnimatedCoverPolicy.scaledSizeByShortSide(w, h, limit);
+                if (target != null) {
+                    decoder.setTargetSize(target[0], target[1]);
+                }
+            });
+        }
+
+        private void finishDecode(WeakReference<Slot> request, DecodedAnimation decoded) {
             if (pendingDecode != request) return;
             pendingDecode = null;
-            if (!(drawable instanceof AnimatedImageDrawable)) {
+            if (decoded == null) {
+                Logger.printInfo(() -> "Animated cover: file did not decode as AnimatedImageDrawable");
                 broken = true;
                 return;
             }
             if (!mayPlay() || !(mediaView instanceof ImageView)) return;
-            animation = (AnimatedImageDrawable) drawable;
+            animation = decoded.cover;
             animation.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
             ((ImageView) mediaView).setImageDrawable(animation);
             animation.start();
+
+            if (decoded.backdrop != null && backdropImage != null && backdropLayer != null) {
+                backdropAnimation = decoded.backdrop;
+                backdropAnimation.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+                backdropImage.setImageDrawable(backdropAnimation);
+                backdropLayer.setVisibility(VISIBLE);
+                backdropAnimation.start();
+            }
         }
 
         private void stopPlaying() {
             pendingDecode = null;
-            if (animation != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                animation.stop();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (animation != null) animation.stop();
+                if (backdropAnimation != null) backdropAnimation.stop();
             }
+            hideBackdrop();
             MediaPlayer old = player;
             player = null;
             if (old != null) {

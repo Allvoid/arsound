@@ -191,7 +191,8 @@ public final class TransferJob {
             phase = Phase.SEARCHING;
             changed();
             List<String> missing = new ArrayList<>();
-            List<String> urns = search(collection.tracks, missing);
+            List<MissingCandidate> candidates = new ArrayList<>();
+            List<String> urns = search(collection.tracks, missing, candidates);
             if (urns.isEmpty()) {
                 fail(from, text("Ни один трек не нашёлся в SoundCloud", "None of the tracks was found on SoundCloud"));
                 return;
@@ -212,7 +213,7 @@ public final class TransferJob {
                 });
             }
             TransferRecord entry = new TransferRecord(link.key(), collection.title, System.currentTimeMillis(),
-                    total, urns.size(), playlists, missing, likes);
+                    total, urns.size(), playlists, missing, likes, candidates);
             TransferStore.addToHistory(entry);
             TransferStore.clearRunning();
             result = entry;
@@ -292,14 +293,87 @@ public final class TransferJob {
         TransferStore.removeFromHistory(record.time);
     }
 
+    /** The record of the transfer that just finished, or null unless the phase is DONE. */
+    public static TransferRecord lastDone() {
+        return phase == Phase.DONE ? result : null;
+    }
+
+    /**
+     * Adds user-confirmed missing track candidates to the transfer's SoundCloud playlist, optionally likes them,
+     * remembers their matches for future transfers, and updates the history record. Blocks: call off the main thread.
+     */
+    public static TransferRecord confirmMissing(TransferRecord record, List<MissingCandidate> accepted, boolean alsoLike)
+            throws Exception {
+        List<String> trackUrns = new ArrayList<>();
+        java.util.Set<String> acceptedLabels = new java.util.HashSet<>();
+        java.util.Map<String, String> confirmedMatches = new java.util.LinkedHashMap<>();
+        for (MissingCandidate item : accepted) {
+            if (item == null || !item.hasCandidate()) continue;
+            trackUrns.add(item.urn);
+            acceptedLabels.add(item.sourceLabel);
+            if (!item.sourceId.isEmpty()) confirmedMatches.put(item.sourceId, item.urn);
+        }
+        if (trackUrns.isEmpty()) return record;
+
+        List<String> updatedPlaylists = SoundCloudSide.addTracksToPlaylists(record.title, record.playlists, trackUrns);
+        int extraLikes = alsoLike ? SoundCloudSide.likeBestEffort(trackUrns) : 0;
+        TransferStore.rememberMatches(confirmedMatches);
+
+        List<String> remainingMissing = new ArrayList<>();
+        for (String label : record.missing) {
+            if (!acceptedLabels.contains(label)) remainingMissing.add(label);
+        }
+        List<MissingCandidate> remainingCandidates = new ArrayList<>();
+        for (MissingCandidate candidate : record.candidates) {
+            if (candidate != null && !acceptedLabels.contains(candidate.sourceLabel)) {
+                remainingCandidates.add(candidate);
+            }
+        }
+        int newFound = Math.min(record.total > 0 ? record.total : record.found + acceptedLabels.size(),
+                record.found + acceptedLabels.size());
+        int newLiked = record.liked == TransferRecord.LIKES_NOT_ASKED
+                ? (alsoLike && extraLikes > 0 ? extraLikes : TransferRecord.LIKES_NOT_ASKED)
+                : Math.min(newFound, record.liked + extraLikes);
+        TransferRecord updated = new TransferRecord(record.key, record.title, record.time, record.total,
+                newFound, updatedPlaylists, remainingMissing, newLiked, remainingCandidates);
+        TransferStore.updateHistoryRecord(updated);
+        if (result != null && result.time == updated.time) result = updated;
+        return updated;
+    }
+
+    /** Saves resolved on-demand candidates into the history record so reopening the dialog does not re-search them. */
+    public static void saveResolvedCandidates(TransferRecord record, List<MissingCandidate> resolved) {
+        if (record == null || resolved == null || resolved.isEmpty()) return;
+        try {
+            TransferRecord updated = new TransferRecord(record.key, record.title, record.time, record.total,
+                    record.found, record.playlists, record.missing, record.liked, resolved);
+            TransferStore.updateHistoryRecord(updated);
+            if (result != null && result.time == updated.time) result = updated;
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "Transfer: could not save resolved candidates: " + ex);
+        }
+    }
+
     /** The urns found, in the order of the collection, each once; the labels of the tracks not found go to missing. */
-    private static List<String> search(List<SourceTrack> tracks, List<String> missing) throws Exception {
+    private static List<String> search(List<SourceTrack> tracks, List<String> missing,
+                                       List<MissingCandidate> candidatesOut) throws Exception {
         TrackSearch search = new TrackSearch(SEARCH_THREADS,
                 text(" (не проверен: ошибка сети)", " (not checked: network error)"));
-        return search.run(tracks, TransferStore.loadMatches(), track -> {
+        java.util.Map<String, ClientProfiles.FoundTrack> topByTrackId = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Set<String> freshlySearchedIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        List<String> urns = search.run(tracks, TransferStore.loadMatches(), track -> {
             try {
-                ClientProfiles.FoundTrack hit = SoundCloudSide.find(track);
-                return hit == null ? "" : "soundcloud:tracks:" + hit.id;
+                SoundCloudSide.LookupOutcome outcome = SoundCloudSide.findWithCandidate(track);
+                if (outcome.exact != null) return "soundcloud:tracks:" + outcome.exact.id;
+                try {
+                    if (track.id != null && !track.id.isEmpty()) {
+                        freshlySearchedIds.add(track.id);
+                        if (outcome.candidate != null) topByTrackId.put(track.id, outcome.candidate);
+                    }
+                } catch (RuntimeException ignored) {
+                    // Capturing candidates must never break the main transfer.
+                }
+                return "";
             } catch (Exception ex) {
                 Logger.printInfo(() -> "Transfer: search failed for " + track.label() + ": " + ex);
                 throw ex;
@@ -317,6 +391,28 @@ public final class TransferJob {
                 TransferStore.saveMatches(matches);
             }
         });
+        // Build candidate list safely for all missing tracks; any unexpected error leaves it empty without failing transfer.
+        try {
+            java.util.Map<String, SourceTrack> byLabel = new java.util.HashMap<>();
+            for (SourceTrack track : tracks) {
+                if (track != null) byLabel.putIfAbsent(track.label(), track);
+            }
+            for (String missingLabel : missing) {
+                String clean = MissingCandidate.cleanLabel(missingLabel);
+                SourceTrack src = byLabel.get(clean);
+                if (src != null) {
+                    boolean searched = src.id != null && freshlySearchedIds.contains(src.id);
+                    ClientProfiles.FoundTrack hit = src.id == null ? null : topByTrackId.get(src.id);
+                    candidatesOut.add(MissingCandidate.fromSource(src, missingLabel, hit, searched));
+                } else {
+                    candidatesOut.add(MissingCandidate.fromLabel(missingLabel));
+                }
+            }
+        } catch (RuntimeException ex) {
+            Logger.printInfo(() -> "Transfer: could not build candidate list: " + ex);
+            candidatesOut.clear();
+        }
+        return urns;
     }
 
     private static void fail(TransferSource from, String message) {

@@ -746,7 +746,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
                 public void run() {
                     if (displayed != fading) {
                         fading.setVisibility(GONE);
-                        if (fading == list && lyrics == null) list.setLyrics(null, null, null, null, null, null, null);
+                        if (fading == list && lyrics == null) list.setLyrics(null, null, null, null, null, null, null, null, null, null);
                     }
                 }
             }).start();
@@ -858,6 +858,7 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
         lyrics = words;
         phase = Phase.LIST;
         removeCallbacks(showShimmer);
+        if (info != null) ai.attachTrack(info, words);
         bindList(words);
         status.setClickable(false);
         // Put at the singing line before it is seen, then faded in.
@@ -870,18 +871,27 @@ final class LyricsLayer extends FrameLayout implements LyricsListView.Host, Lyri
 
     private void bindList(Lyrics words) {
         Typeface face = titleFace();
-        // Words a network heard can be heard again, in another language when the first answer was wrong.
-        boolean neural = words.source == Lyrics.Source.NEURAL;
-        boolean pasted = words.isPasted();
         final TrackInfo forTrack = info;
-        list.setLyrics(words, face, words.source.caption(), neural ? this::hearAgain : null,
-                pasted ? text("Изменить текст", "Edit the text") : text("Вставить свой текст", "Paste your own text"),
-                neural || pasted ? () -> {
-                    if (forTrack != null) ai.pasteDialog(forTrack);
-                } : null,
-                pasted ? () -> {
-                    if (forTrack != null) ai.removePasted(forTrack);
-                } : null);
+        boolean canOfferAi = forTrack != null
+                && app.revanced.extension.soundcloud.lyrics.transcribe.TranscriptionManager.canOffer(forTrack.urn, forTrack.durationMs);
+        LyricsFooterPlan plan = LyricsFooterPlan.forLyrics(words.source, canOfferAi);
+        Runnable onAgain = null;
+        if (plan.showRecognise) {
+            onAgain = plan.redoLanguage ? this::hearAgain : () -> {
+                if (forTrack != null) ai.recogniseInstead(forTrack, words);
+            };
+        }
+        Runnable onPaste = plan.showPaste ? () -> {
+            if (forTrack != null) ai.pasteDialog(forTrack);
+        } : null;
+        Runnable onImport = plan.showImportFile ? () -> {
+            if (forTrack != null) ai.importFile(forTrack);
+        } : null;
+        Runnable onRemove = plan.showRemove ? () -> {
+            if (forTrack != null) ai.removePasted(forTrack);
+        } : null;
+        list.setLyrics(words, face, words.source.caption(), plan.recogniseLabel(), onAgain,
+                plan.pasteLabel(), onPaste, plan.importLabel(), onImport, onRemove);
     }
 
     private Typeface titleFace() {

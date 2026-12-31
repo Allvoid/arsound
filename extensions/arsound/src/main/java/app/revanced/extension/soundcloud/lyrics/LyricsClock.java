@@ -240,7 +240,7 @@ public final class LyricsClock {
     }
 
     /** The URN of the track the player has, or null if it has none or has not told yet. */
-    static String urn() {
+    public static String urn() {
         Snapshot current = currentSnapshot();
         return current == null ? null : current.urn;
     }

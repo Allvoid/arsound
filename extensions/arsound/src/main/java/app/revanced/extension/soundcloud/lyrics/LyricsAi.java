@@ -45,6 +45,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
     private final AiPanel panel;
     /** The song the panel is about; null when the page has none or lets it go. */
     private TrackInfo info;
+    /** Previous words shown on screen (e.g. from a site) to restore if overriding recognition is cancelled or fails. */
+    private Lyrics fallbackWords;
 
     LyricsAi(Context context, int accent, Host host) {
         this.host = host;
@@ -101,11 +103,18 @@ final class LyricsAi implements TranscriptionManager.Listener {
         });
     }
 
+    /** Notes the song currently shown on screen so paste, file import and AI override work on site-matched lyrics too. */
+    void attachTrack(TrackInfo track, Lyrics shownWords) {
+        info = track;
+        fallbackWords = shownWords;
+    }
+
     /** The page lets go of the song (another track, or the page closes): the work goes on, but nobody is told. */
     void release() {
         TranscriptionManager.detach(this);
         LyricsFileImport.release(info);
         info = null;
+        fallbackWords = null;
     }
 
     // region The offer
@@ -113,7 +122,7 @@ final class LyricsAi implements TranscriptionManager.Listener {
     private final Runnable ask = new Runnable() {
         @Override
         public void run() {
-            askLanguage(false);
+            askLanguage(false, false);
         }
     };
 
@@ -433,29 +442,44 @@ final class LyricsAi implements TranscriptionManager.Listener {
     void redo(TrackInfo track) {
         if (TranscriptionManager.isRunningFor(track.urn)) return;
         info = track;
-        askLanguage(true);
+        askLanguage(true, false);
+    }
+
+    /**
+     * The words from a site do not match the playing song: asks the language and recognises the audio with AI.
+     * The previous words stay saved as {@link #fallbackWords} so cancelling or failing brings them back cleanly.
+     */
+    void recogniseInstead(TrackInfo track, Lyrics currentWords) {
+        if (TranscriptionManager.isRunningFor(track.urn)) return;
+        info = track;
+        fallbackWords = currentWords;
+        retrySearch = null;
+        askLanguage(false, true);
     }
 
     /** One recognition the user asked for: the language they named and the model that listens. */
     private static final class Request {
         final SongLanguage language;
         final AsrModel model;
-        /** Whether the song is heard anew although it has a text. */
+        /** Whether the song is heard anew although it already has an AI text. */
         final boolean again;
+        /** Whether the user is replacing site-matched lyrics that do not match the track. */
+        final boolean replacingSite;
 
-        Request(SongLanguage language, AsrModel model, boolean again) {
+        Request(SongLanguage language, AsrModel model, boolean again, boolean replacingSite) {
             this.language = language;
             this.model = model;
             this.again = again;
+            this.replacingSite = replacingSite;
         }
 
         Request withModel(AsrModel lighter) {
-            return new Request(language, lighter, again);
+            return new Request(language, lighter, again, replacingSite);
         }
     }
 
     /** The user wants the song recognised: the language comes first, then the checks and questions, in this order. */
-    private void askLanguage(final boolean again) {
+    private void askLanguage(final boolean again, final boolean replacingSite) {
         if (info == null) return;
         final TrackInfo track = info;
         SongLanguage current = again ? languageOnScreen(track) : null;
@@ -463,7 +487,7 @@ final class LyricsAi implements TranscriptionManager.Listener {
         SongLanguageDialog.show(panel.getContext(), likely, current, language -> {
             if (info != track) return;
             TranscriptionManager.rememberLanguage(track.uploader, language);
-            check(new Request(language, language.model(), again));
+            check(new Request(language, language.model(), again, replacingSite));
         });
     }
 
@@ -492,12 +516,19 @@ final class LyricsAi implements TranscriptionManager.Listener {
 
     private void showOfferDialog(final Request request, final Advice advice) {
         StringBuilder body = new StringBuilder();
-        body.append(retrySearch != null
-                ? text("Текст этой песни сейчас не загрузился. ", "The lyrics of this song did not load now. ")
-                : text("Текст этой песни не нашёлся. ", "No lyrics were found for this song. "));
-        body.append(text("Нейросеть может послушать песню на вашем телефоне и записать слова. Это тяжёлая работа для "
-                + "телефона, почти как тяжёлая игра.\n\n", "A neural network can listen to the song on your phone and "
-                + "write down the words. It is heavy work for a phone, almost like a heavy game.\n\n"));
+        if (request.replacingSite) {
+            body.append(text("Если текст с сайта не подходит, нейросеть может послушать песню на вашем телефоне и записать слова. "
+                            + "Это тяжёлая работа для телефона, почти как тяжёлая игра.\n\n",
+                    "If the lyrics from the site do not match, a neural network can listen to the song on your phone and "
+                            + "write down the words. It is heavy work for a phone, almost like a heavy game.\n\n"));
+        } else {
+            body.append(retrySearch != null
+                    ? text("Текст этой песни сейчас не загрузился. ", "The lyrics of this song did not load now. ")
+                    : text("Текст этой песни не нашёлся. ", "No lyrics were found for this song. "));
+            body.append(text("Нейросеть может послушать песню на вашем телефоне и записать слова. Это тяжёлая работа для "
+                    + "телефона, почти как тяжёлая игра.\n\n", "A neural network can listen to the song on your phone and "
+                    + "write down the words. It is heavy work for a phone, almost like a heavy game.\n\n"));
+        }
         body.append(HeavyNotice.points(panel.getContext())).append("\n");
         if (request.language == SongLanguage.RUSSIAN) {
             body.append(text("• Текст приблизительный: на русских песнях в нашей проверке верно около шести слов из десяти, в "
@@ -586,7 +617,8 @@ final class LyricsAi implements TranscriptionManager.Listener {
         panel.showProgress(preparing(), cancel);
         // A text heard again: the page leaves the old words for the progress until the new ones come.
         host.showAiPanel();
-        TranscriptionManager.start(info.urn, info.durationMs, request.language, request.model, request.again, this);
+        TranscriptionManager.start(info.urn, info.durationMs, request.language, request.model,
+                request.again || request.replacingSite, this);
     }
 
     // endregion
@@ -647,13 +679,15 @@ final class LyricsAi implements TranscriptionManager.Listener {
     public void onFinished(Transcript transcript) {
         if (info == null) return;
         if (!transcript.isDone()) {
+            final Lyrics keep = fallbackWords;
             lookUpThen(info, earlier -> {
-                if (earlier == null) {
+                Lyrics restored = earlier != null ? earlier : keep;
+                if (restored == null) {
                     showOffer();
                 } else {
                     Utils.showToastLong(text("Нейросеть не разобрала слова на этом языке: оставлен прежний текст.",
                             "The network could not make out the words in this language: the earlier text stays."));
-                    host.showAiWords(earlier);
+                    host.showAiWords(restored);
                 }
             });
             return;
@@ -666,19 +700,27 @@ final class LyricsAi implements TranscriptionManager.Listener {
     @Override
     public void onFailed(Failure failure) {
         if (info == null) return;
+        if (fallbackWords != null) {
+            Utils.showToastLong(failure.message());
+            host.showAiWords(fallbackWords);
+            return;
+        }
         if (failure.isRetryable()) {
             panel.show(failure.message(), null, text("Повторить", "Try again"), ask);
         } else {
             panel.showNote(failure.message());
         }
+        offerPaste();
     }
 
     @Override
     public void onCancelled() {
         if (info == null) return;
-        // A text heard again and stopped: the earlier words are still there.
+        // A text heard again or overriding site lyrics and stopped: the earlier words stay.
+        final Lyrics keep = fallbackWords;
         lookUpThen(info, earlier -> {
-            if (earlier != null) host.showAiWords(earlier);
+            Lyrics restored = earlier != null ? earlier : keep;
+            if (restored != null) host.showAiWords(restored);
             else showOffer();
         });
     }

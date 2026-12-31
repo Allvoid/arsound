@@ -5,6 +5,7 @@ import android.view.View;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.soundcloud.player.AnimatedTrackCover;
 import app.revanced.extension.soundcloud.player.PlayerArtworkLayers;
+import app.revanced.extension.soundcloud.player.PlayerTitleCopy;
 import app.revanced.extension.soundcloud.player.VersionsButton;
 
 /**
@@ -33,6 +34,7 @@ public final class LyricsHooks {
             // The versions button is the player's, not the lyrics': it is there whatever the lyrics are set to.
             VersionsButton.attach(page);
             PlayerStateReader.TrackSnapshot snapshot = STATE_READER.readSnapshot(item);
+            PlayerTitleCopy.attach(page, snapshot != null ? snapshot.title : null, snapshot != null ? snapshot.uploader : null);
             if (snapshot != null) {
                 AnimatedTrackCover.onBind(page, snapshot.urn, snapshot.current);
             } else {

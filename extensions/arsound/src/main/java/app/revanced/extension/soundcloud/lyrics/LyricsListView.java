@@ -75,8 +75,9 @@ final class LyricsListView extends ScrollView {
     private final TextView credit;
     /** The button under the credit of words a network heard: hear them again in another language. */
     private final TextView again;
-    /** The buttons under the credit of words the user pasted (edit, remove) or that a network heard (paste your own). */
+    /** The buttons under the credit of words the user pasted (edit, import, remove) or found/heard (paste, import). */
     private final TextView pasteButton;
+    private final TextView importButton;
     private final TextView removeButton;
     private final DecelerateInterpolator ease = new DecelerateInterpolator(1.5f);
 
@@ -133,6 +134,7 @@ final class LyricsListView extends ScrollView {
         credit.setPadding(dp(16), dp(18), dp(20), dp(8));
         again = againButton(context);
         pasteButton = pill(context, "");
+        importButton = pill(context, Lang.text("Загрузить .yaml или .lrc", "Load .yaml or .lrc"));
         removeButton = pill(context, Lang.text("Удалить текст", "Remove the text"));
     }
 
@@ -195,15 +197,18 @@ final class LyricsListView extends ScrollView {
     /**
      * Fills the column with a song (or empties it with null).
      *
-     * @param face       The font of the player's title, so the words look like the rest of the screen.
-     * @param creditText The line of thanks under the words.
-     * @param onAgain    What the "recognise again" button under the credit does; null for no button.
-     * @param pasteLabel The label of the button that opens the paste dialog (paste your own text, or edit the pasted one).
-     * @param onPaste    What it does; null for no button.
-     * @param onRemove   What the "remove the text" button does, shown for pasted words; null for no button.
+     * @param face        The font of the player's title, so the words look like the rest of the screen.
+     * @param creditText  The line of thanks under the words.
+     * @param againLabel  The label of the recognise / recognise-again button; null to keep the default.
+     * @param onAgain     What the recognise button under the credit does; null for no button.
+     * @param pasteLabel  The label of the button that opens the paste dialog (paste your own text, or edit the pasted one).
+     * @param onPaste     What it does; null for no button.
+     * @param importLabel The label of the button that imports a timed .yaml/.lrc file; null to keep the default.
+     * @param onImport    What it does; null for no button.
+     * @param onRemove    What the "remove the text" button does, shown for pasted words; null for no button.
      */
-    void setLyrics(Lyrics next, Typeface face, String creditText, Runnable onAgain, String pasteLabel, Runnable onPaste,
-                   Runnable onRemove) {
+    void setLyrics(Lyrics next, Typeface face, String creditText, String againLabel, Runnable onAgain,
+                   String pasteLabel, Runnable onPaste, String importLabel, Runnable onImport, Runnable onRemove) {
         stopGlide();
         column.removeAllViews();
         lyrics = next;
@@ -225,6 +230,11 @@ final class LyricsListView extends ScrollView {
                 pasteButton.setText(pasteLabel);
                 pasteButton.setOnClickListener(v -> onPaste.run());
                 column.addView(pasteButton, pillParams());
+            }
+            if (onImport != null) {
+                if (importLabel != null) importButton.setText(importLabel);
+                importButton.setOnClickListener(v -> onImport.run());
+                column.addView(importButton, pillParams());
             }
             removeButton.setOnClickListener(v -> onRemove.run());
             column.addView(removeButton, pillParams());
@@ -262,6 +272,7 @@ final class LyricsListView extends ScrollView {
                     LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         if (onAgain != null) {
+            if (againLabel != null) again.setText(againLabel);
             again.setOnClickListener(v -> onAgain.run());
             LinearLayout.LayoutParams againParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -274,6 +285,11 @@ final class LyricsListView extends ScrollView {
             pasteButton.setText(pasteLabel);
             pasteButton.setOnClickListener(v -> onPaste.run());
             column.addView(pasteButton, pillParams());
+        }
+        if (!pastedHeader && onImport != null) {
+            if (importLabel != null) importButton.setText(importLabel);
+            importButton.setOnClickListener(v -> onImport.run());
+            column.addView(importButton, pillParams());
         }
         column.addView(bottomSpacer, new LinearLayout.LayoutParams(1, Math.round(getHeight() * (1 - FOCUS))));
 
@@ -589,7 +605,7 @@ final class LyricsListView extends ScrollView {
 
     private void tapped(float x, float y, long time) {
         // The buttons answer their own taps: they are not the cover's (pause and play).
-        if (isOn(again, x, y) || isOn(pasteButton, x, y) || isOn(removeButton, x, y)) return;
+        if (isOn(again, x, y) || isOn(pasteButton, x, y) || isOn(importButton, x, y) || isOn(removeButton, x, y)) return;
         int line = lineAt(Math.round(y) + getScrollY());
         boolean seekable = line >= 0 && isTimed() && !lyrics.lines[line].isEmpty();
         if (!seekable) {
@@ -602,9 +618,14 @@ final class LyricsListView extends ScrollView {
 
     /** How long the column waits after the reader lets go before it goes back to the singing line. */
     private long holdMs() {
-        if (again.getParent() != column) return HOLD_MS;
+        return isVisibleAction(again) || isVisibleAction(pasteButton) || isVisibleAction(importButton)
+                || isVisibleAction(removeButton) ? HOLD_AT_BUTTON_MS : HOLD_MS;
+    }
+
+    private boolean isVisibleAction(View child) {
+        if (child.getParent() != column) return false;
         Rect shown = new Rect();
-        return again.getLocalVisibleRect(shown) ? HOLD_AT_BUTTON_MS : HOLD_MS;
+        return child.getLocalVisibleRect(shown);
     }
 
     /** Whether a point of this view falls on a child of the column that is shown. */

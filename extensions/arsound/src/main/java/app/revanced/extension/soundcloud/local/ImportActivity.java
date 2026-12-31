@@ -39,6 +39,10 @@ public final class ImportActivity extends LocalActivity {
     private static final String EXTRA_EXPORT_PLAYLIST = "arsound_export_playlist";
     private static final String EXTRA_EXPORT_NAME = "arsound_export_name";
     private static final int REQUEST_EXPORT = 4;
+    private static final String EXTRA_EXPORT_TEXT_NAME = "arsound_export_text_name";
+    private static final int REQUEST_EXPORT_TEXT = 5;
+    /** Kept in-process rather than in Intent extras so long text lists cannot hit Binder's 1 MB limit. */
+    private static volatile String pendingExportText;
     /** A picked picture bigger than this is refused: it is read into memory before it is made smaller. */
     private static final int MAX_PICTURE_BYTES = 32 * 1024 * 1024;
 
@@ -49,6 +53,20 @@ public final class ImportActivity extends LocalActivity {
                     .putExtra(EXTRA_EXPORT_NAME, fileName));
         } catch (Exception ex) {
             Logger.printException(() -> "Could not open the save screen", ex);
+        }
+    }
+
+    /** Asks where to save plain UTF-8 text (e.g. a list of unmatched tracks from a transfer). */
+    public static void exportText(Context context, String fileName, String content) {
+        if (context == null || content == null) return;
+        pendingExportText = content;
+        try {
+            context.startActivity(newIntent(context).putExtra(EXTRA_EXPORT_TEXT_NAME, fileName));
+        } catch (Exception ex) {
+            pendingExportText = null;
+            Logger.printException(() -> "Could not open the save screen for text export", ex);
+            Toast.makeText(context, text("Не удалось открыть выбор файла", "Could not open the file saver"),
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -117,6 +135,20 @@ public final class ImportActivity extends LocalActivity {
                         .putExtra(Intent.EXTRA_TITLE, getIntent().getStringExtra(EXTRA_EXPORT_NAME)), REQUEST_EXPORT);
             } catch (Exception ex) {
                 Logger.printException(() -> "Could not open the save screen", ex);
+                finish();
+            }
+            return;
+        }
+        if (getIntent().hasExtra(EXTRA_EXPORT_TEXT_NAME)) {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TITLE, getIntent().getStringExtra(EXTRA_EXPORT_TEXT_NAME)),
+                        REQUEST_EXPORT_TEXT);
+            } catch (Exception ex) {
+                pendingExportText = null;
+                Logger.printException(() -> "Could not open the save screen for text export", ex);
                 finish();
             }
             return;
@@ -235,6 +267,12 @@ public final class ImportActivity extends LocalActivity {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 PlaylistExport.write(getApplicationContext(), getIntent().getStringExtra(EXTRA_EXPORT_PLAYLIST), data.getData());
             }
+        } else if (requestCode == REQUEST_EXPORT_TEXT) {
+            String content = pendingExportText;
+            pendingExportText = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
+                writeExportText(getApplicationContext(), data.getData(), content);
+            }
         } else if (requestCode == REQUEST_FOLDER) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) onFolderPicked(data.getData());
         } else if (requestCode == REQUEST_COVER) {
@@ -249,6 +287,24 @@ public final class ImportActivity extends LocalActivity {
             Logger.printException(() -> "Could not keep the folder access", ex);
         }
         WatchFolder.setFolder(getApplicationContext(), folder);
+    }
+
+    private static void writeExportText(Context context, Uri target, String content) {
+        Utils.runOnBackgroundThread(() -> {
+            boolean saved = false;
+            try (java.io.OutputStream out = context.getContentResolver().openOutputStream(target, "wt")) {
+                if (out != null) {
+                    out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    saved = true;
+                }
+            } catch (Exception ex) {
+                Logger.printException(() -> "Text export: could not write " + target, ex);
+            }
+            boolean ok = saved;
+            Utils.runOnMainThread(() -> Toast.makeText(context, ok
+                    ? text("Список сохранён в файл", "List saved to file")
+                    : text("Не удалось сохранить файл", "Could not save the file"), Toast.LENGTH_SHORT).show());
+        });
     }
 
     private void onFilesPicked(Intent data) {
